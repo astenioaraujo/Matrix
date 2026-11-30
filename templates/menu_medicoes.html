@@ -49,6 +49,16 @@
     background: #043d20;
     border-color: #043d20;
   }
+
+  .btn-emprestimo {
+    background: #8a5a00;
+    border: 1px solid #8a5a00;
+  }
+
+  .btn-emprestimo:hover {
+    background: #704800;
+    border-color: #704800;
+  }
 </style>
 
 <div class="pagina-titulo">Medições</div>
@@ -74,6 +84,12 @@
   {% if pode_perdas_sobras_motorista %}
     <a href="{{ url_for('operacoes.consultar_perdas_sobras_motorista') }}" class="btn-consultar">
       Perdas e Sobras por Motorista
+    </a>
+  {% endif %}
+
+  {% if pode_liberar_emprestimo %}
+    <a href="{{ url_for('operacoes.liberar_emprestimos_medicoes') }}" class="btn-emprestimo">
+      Liberar Descarrego de Empréstimo
     </a>
   {% endif %}
 

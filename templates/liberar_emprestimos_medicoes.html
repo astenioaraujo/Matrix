@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 34px; font-weight: 800; margin-bottom: 10px; }
+  .empresa { font-size: 22px; margin-bottom: 24px; }
+
+  .painel {
+    max-width: 1100px;
+    background: #fff;
+    border: 1px solid #d9d9d9;
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.06);
+    margin-bottom: 20px;
+  }
+
+  .linha-filtro {
+    display: flex;
+    gap: 14px;
+    align-items: end;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+
+  label { font-weight: 700; display: block; margin-bottom: 6px; }
+
+  input, select {
+    padding: 8px;
+    border: 1px solid #cfcfcf;
+    border-radius: 6px;
+    min-width: 200px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+
+  th, td {
+    border: 1px solid #dcdcdc;
+    padding: 8px;
+  }
+
+  th { background: #f1f1f1; font-weight: 800; }
+
+  .col-id { width: 70px; text-align: center; }
+  .col-qtd { width: 140px; text-align: right; }
+  .col-acoes { width: 130px; text-align: center; }
+
+  .btn {
+    padding: 8px 16px;
+    border-radius: 6px;
+    border: none;
+    background: #8a5a00;
+    color: #fff;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .btn-cancelar {
+    background: #fff;
+    color: #b00020;
+    border: 1px solid #b00020;
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .dica { color: #555; font-size: 13px; margin-bottom: 16px; }
+
+  .flash-msg { max-width: 1100px; padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600; }
+  .flash-success { background: #e6f4ea; color: #1e6b34; border: 1px solid #b7dfc2; }
+  .flash-error { background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; }
+</style>
+
+<div class="pagina-titulo">Liberar Descarrego de Empréstimo</div>
+
+<div class="empresa">
+  <strong>Empresa:</strong> {{ cod_empresa }} - {{ nome_empresa }}
+</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div class="flash-msg {% if category == 'success' %}flash-success{% else %}flash-error{% endif %}">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
+
+<div class="painel">
+  <p class="dica">
+    Use isso quando uma compra programada para uma filial for descarregada em outra
+    (ex.: caminhão de Bonito I desviado para Mauriti). Depois de liberada, a compra
+    some dos pendentes da filial de origem em Informar Medições e passa a aparecer
+    nos pendentes da filial de destino.
+  </p>
+
+  <form method="post">
+    <input type="hidden" name="acao" value="liberar">
+    <div class="linha-filtro">
+      <div>
+        <label for="id_compra">Compra (filial de origem)</label>
+        <select name="id_compra" id="id_compra" required>
+          <option value="">Selecione...</option>
+          {% for c in compras_disponiveis %}
+            <option value="{{ c.id_compra }}">
+              {{ c.id_compra }} — {{ c.nome_filial }} — {{ c.produto or c.cod_produto }}
+              — saldo {{ "%.0f"|format(c.saldo) }} L ({{ c.data_compra.strftime('%d/%m/%Y') }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div>
+        <label for="cod_filial_destino">Descarregar na filial</label>
+        <select name="cod_filial_destino" id="cod_filial_destino" required>
+          <option value="">Selecione...</option>
+          {% for f in filiais %}
+            <option value="{{ f.cod_filial }}">{{ f.cod_filial }} - {{ f.nome_filial }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div>
+        <label for="data_liberacao">Data</label>
+        <input type="date" name="data_liberacao" id="data_liberacao" value="{{ hoje_iso }}">
+      </div>
+
+      <button type="submit" class="btn">Liberar empréstimo</button>
+    </div>
+  </form>
+</div>
+
+<div class="painel">
+  <h3 style="margin-top:0;">Empréstimos ativos</h3>
+
+  <table>
+    <thead>
+      <tr>
+        <th class="col-id">Compra</th>
+        <th>Produto</th>
+        <th>Filial de origem</th>
+        <th>Filial de destino</th>
+        <th>Data</th>
+        <th>Liberado por</th>
+        <th class="col-acoes">Ações</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for e in emprestimos_ativos %}
+        <tr>
+          <td class="col-id">{{ e.id_compra }}</td>
+          <td>{{ e.produto or e.cod_produto }}</td>
+          <td>{{ e.cod_filial_origem }} - {{ e.nome_filial_origem }}</td>
+          <td>{{ e.cod_filial_destino }} - {{ e.nome_filial_destino }}</td>
+          <td>{{ e.data_liberacao.strftime('%d/%m/%Y') }}</td>
+          <td>{{ e.nome_usuario_criador or '—' }}</td>
+          <td class="col-acoes">
+            <form method="post" style="display:inline;" onsubmit="return confirm('Cancelar este empréstimo?');">
+              <input type="hidden" name="acao" value="cancelar">
+              <input type="hidden" name="id_emprestimo" value="{{ e.id_emprestimo }}">
+              <button type="submit" class="btn-cancelar">Cancelar</button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" style="text-align:center;color:#777;">Nenhum empréstimo ativo.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% endblock %}

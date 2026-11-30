@@ -1439,8 +1439,15 @@ def menu_medicoes():
     pode_informar = _pode_afericoes("INFORMAR_MEDICOES")
     pode_consultar = _pode_afericoes("CONSULTAR_MEDICOES")
     pode_perdas_sobras_motorista = _pode_afericoes("CONSULTAR_PERDAS_SOBRAS_MOTORISTA")
+    pode_liberar_emprestimo = _pode_afericoes("LIBERAR_EMPRESTIMOS_MEDICAO")
 
-    if not (_pode_afericoes("MENU_MEDICOES") or pode_informar or pode_consultar or pode_perdas_sobras_motorista):
+    if not (
+        _pode_afericoes("MENU_MEDICOES")
+        or pode_informar
+        or pode_consultar
+        or pode_perdas_sobras_motorista
+        or pode_liberar_emprestimo
+    ):
         flash("Você não tem acesso ao módulo de Medições.", "error")
         return redirect(url_for("operacoes.menu_operacoes"))
 
@@ -1453,6 +1460,259 @@ def menu_medicoes():
         pode_informar=pode_informar,
         pode_consultar=pode_consultar,
         pode_perdas_sobras_motorista=pode_perdas_sobras_motorista,
+        pode_liberar_emprestimo=pode_liberar_emprestimo,
+    )
+
+
+# ---------------------------------------
+# LIBERAR DESCARREGO DE EMPRÉSTIMO (MEDIÇÕES)
+# ---------------------------------------
+@operacoes_bp.route("/medicoes/emprestimos/liberar", methods=["GET", "POST"])
+@permissao_obrigatoria(
+    "OPERACOES",
+    "LIBERAR_EMPRESTIMOS_MEDICAO",
+    redirecionar_para="operacoes.menu_medicoes",
+)
+def liberar_emprestimos_medicoes():
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    id_usuario = session["id_usuario"]
+    cod_empresa = str(session["cod_empresa"]).strip()
+    nome_empresa = session.get("nome_empresa", "")
+    tipo_global = str(session.get("tipo_global") or "").strip().lower()
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+
+    try:
+        filiais = _filiais_do_usuario(cur, cod_empresa, id_usuario, tipo_global)
+        codigos_filiais = [int(f["cod_filial"]) for f in filiais]
+
+        if not codigos_filiais and tipo_global != "superusuario":
+            flash("Você não possui filiais habilitadas.", "error")
+            return redirect(url_for("operacoes.menu_medicoes"))
+
+        if request.method == "POST":
+            acao = (request.form.get("acao") or "liberar").strip()
+
+            if acao == "cancelar":
+                id_emprestimo_txt = (request.form.get("id_emprestimo") or "").strip()
+                if not id_emprestimo_txt.isdigit():
+                    flash("Empréstimo inválido.", "error")
+                    return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
+
+                id_emprestimo = int(id_emprestimo_txt)
+
+                cur.execute("""
+                    SELECT id_emprestimo, id_compra, cod_filial_origem, cod_filial_destino
+                    FROM emprestimos_medicoes_descarregos
+                    WHERE id_emprestimo = %s AND cod_empresa = %s AND status = 'ATIVO'
+                    FOR UPDATE
+                """, (id_emprestimo, cod_empresa))
+                emprestimo = cur.fetchone()
+
+                if not emprestimo:
+                    conn.rollback()
+                    flash("Empréstimo não encontrado.", "error")
+                    return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
+
+                if (tipo_global != "superusuario"
+                        and int(emprestimo["cod_filial_origem"]) not in codigos_filiais
+                        and int(emprestimo["cod_filial_destino"]) not in codigos_filiais):
+                    conn.rollback()
+                    flash("Você não tem acesso a esse empréstimo.", "error")
+                    return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
+
+                cur.execute("""
+                    SELECT 1 FROM medicoes_descarregos
+                    WHERE id_compra = %s AND cod_empresa = %s AND cod_filial = %s
+                    LIMIT 1
+                """, (emprestimo["id_compra"], cod_empresa, emprestimo["cod_filial_destino"]))
+
+                if cur.fetchone():
+                    conn.rollback()
+                    flash(
+                        "Já existe descarrego lançado pela filial de destino para essa "
+                        "compra; exclua-o em Informar Medições antes de cancelar o empréstimo.",
+                        "error",
+                    )
+                    return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
+
+                cur.execute("""
+                    UPDATE emprestimos_medicoes_descarregos
+                    SET status = 'CANCELADO', atualizado_em = NOW()
+                    WHERE id_emprestimo = %s
+                """, (id_emprestimo,))
+                conn.commit()
+                flash("Empréstimo cancelado.", "success")
+                return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
+
+            # acao == "liberar"
+            id_compra_txt = (request.form.get("id_compra") or "").strip()
+            cod_filial_destino_txt = (request.form.get("cod_filial_destino") or "").strip()
+            data_liberacao_txt = (request.form.get("data_liberacao") or "").strip()
+
+            if not id_compra_txt.isdigit() or not cod_filial_destino_txt.isdigit():
+                flash("Selecione a compra e a filial de destino.", "error")
+                return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
+
+            id_compra = int(id_compra_txt)
+            cod_filial_destino = int(cod_filial_destino_txt)
+
+            try:
+                data_liberacao = date.fromisoformat(data_liberacao_txt)
+            except ValueError:
+                data_liberacao = hoje_br()
+
+            if tipo_global != "superusuario" and cod_filial_destino not in codigos_filiais:
+                flash("Filial de destino não permitida para este usuário.", "error")
+                return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
+
+            cur.execute("""
+                SELECT id_compra, cod_filial, cod_produto, status
+                FROM compras_combustiveis
+                WHERE id_compra = %s AND cod_empresa = %s
+                FOR UPDATE
+            """, (id_compra, cod_empresa))
+            compra = cur.fetchone()
+
+            if not compra:
+                conn.rollback()
+                flash("Compra não encontrada.", "error")
+                return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
+
+            cod_filial_origem = compra["cod_filial"]
+
+            if cod_filial_origem is None:
+                conn.rollback()
+                flash("Essa compra não é de uma filial (é de coligada); não há empréstimo a liberar.", "error")
+                return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
+
+            cod_filial_origem = int(cod_filial_origem)
+
+            if tipo_global != "superusuario" and cod_filial_origem not in codigos_filiais:
+                flash("Você não tem acesso à filial de origem dessa compra.", "error")
+                return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
+
+            if cod_filial_origem == cod_filial_destino:
+                conn.rollback()
+                flash("A filial de destino tem que ser diferente da filial da compra.", "error")
+                return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
+
+            cur.execute("""
+                SELECT 1 FROM emprestimos_medicoes_descarregos
+                WHERE id_compra = %s AND cod_empresa = %s AND status = 'ATIVO'
+            """, (id_compra, cod_empresa))
+
+            if cur.fetchone():
+                conn.rollback()
+                flash("Essa compra já está emprestada para outra filial.", "error")
+                return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
+
+            cur.execute("""
+                INSERT INTO emprestimos_medicoes_descarregos (
+                    cod_empresa, id_compra, cod_filial_origem, cod_filial_destino,
+                    data_liberacao, status, id_usuario_criador, criado_em, atualizado_em
+                )
+                VALUES (%s, %s, %s, %s, %s, 'ATIVO', %s, NOW(), NOW())
+            """, (cod_empresa, id_compra, cod_filial_origem, cod_filial_destino,
+                  data_liberacao, id_usuario))
+
+            conn.commit()
+            flash("Empréstimo liberado com sucesso.", "success")
+            return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
+
+        # -----------------------------------
+        # GET — compras disponíveis para emprestar
+        # -----------------------------------
+        cur.execute("""
+            SELECT
+                cc.id_compra,
+                cc.data_compra,
+                cc.cod_filial,
+                f.nome_filial,
+                cc.cod_produto,
+                c.descricao AS produto,
+                cc.quantidade_comprada,
+                (cc.quantidade_comprada - COALESCE(SUM(d.quantidade_descarregada), 0)) AS saldo
+            FROM compras_combustiveis cc
+            JOIN filiais f ON f.cod_empresa = cc.cod_empresa AND f.cod_filial = cc.cod_filial
+            LEFT JOIN combustiveis c ON c.cod_empresa = cc.cod_empresa AND c.cod_produto = cc.cod_produto
+            LEFT JOIN descarregos_combustiveis d ON d.id_compra = cc.id_compra
+            LEFT JOIN emprestimos_medicoes_descarregos emp
+                ON emp.id_compra = cc.id_compra AND emp.status = 'ATIVO'
+            WHERE cc.cod_empresa = %s
+              AND cc.cod_filial = ANY(%s)
+              AND cc.status = 'ABERTA'
+              AND emp.id_emprestimo IS NULL
+            GROUP BY cc.id_compra, cc.data_compra, cc.cod_filial, f.nome_filial,
+                     cc.cod_produto, c.descricao, cc.quantidade_comprada
+            HAVING (cc.quantidade_comprada - COALESCE(SUM(d.quantidade_descarregada), 0)) > 0
+            ORDER BY cc.data_compra DESC, cc.id_compra DESC
+        """, (cod_empresa, codigos_filiais))
+        compras_disponiveis = cur.fetchall() or []
+
+        # -----------------------------------
+        # GET — empréstimos ativos
+        # -----------------------------------
+        cur.execute("""
+            SELECT
+                emp.id_emprestimo,
+                emp.id_compra,
+                emp.cod_filial_origem,
+                fo.nome_filial AS nome_filial_origem,
+                emp.cod_filial_destino,
+                fd.nome_filial AS nome_filial_destino,
+                emp.data_liberacao,
+                cc.cod_produto,
+                c.descricao AS produto,
+                cc.quantidade_comprada,
+                u.nome AS nome_usuario_criador,
+                emp.criado_em
+            FROM emprestimos_medicoes_descarregos emp
+            LEFT JOIN compras_combustiveis cc
+              ON cc.cod_empresa = emp.cod_empresa AND cc.id_compra = emp.id_compra
+            LEFT JOIN combustiveis c
+              ON c.cod_empresa = emp.cod_empresa AND c.cod_produto = cc.cod_produto
+            LEFT JOIN filiais fo
+              ON fo.cod_empresa = emp.cod_empresa AND fo.cod_filial = emp.cod_filial_origem
+            LEFT JOIN filiais fd
+              ON fd.cod_empresa = emp.cod_empresa AND fd.cod_filial = emp.cod_filial_destino
+            LEFT JOIN usuarios u
+              ON u.id_usuario = emp.id_usuario_criador
+            WHERE emp.cod_empresa = %s
+              AND emp.status = 'ATIVO'
+              AND (
+                    %s = 'superusuario'
+                 OR emp.cod_filial_origem = ANY(%s)
+                 OR emp.cod_filial_destino = ANY(%s)
+              )
+            ORDER BY emp.criado_em DESC
+        """, (cod_empresa, tipo_global, codigos_filiais, codigos_filiais))
+        emprestimos_ativos = cur.fetchall() or []
+
+    except Exception as e:
+        conn.rollback()
+        flash(f"Erro: {e}", "error")
+        compras_disponiveis = []
+        emprestimos_ativos = []
+        filiais = []
+
+    finally:
+        cur.close()
+        conn.close()
+
+    return render_template(
+        "liberar_emprestimos_medicoes.html",
+        cod_empresa=cod_empresa,
+        nome_empresa=nome_empresa,
+        hoje_iso=hoje_br().isoformat(),
+        filiais=filiais,
+        compras_disponiveis=compras_disponiveis,
+        emprestimos_ativos=emprestimos_ativos,
+        url_voltar=url_for("operacoes.menu_medicoes"),
+        texto_voltar="← Voltar",
     )
 
 
@@ -6509,7 +6769,9 @@ def api_medicoes_descarregos_pendentes():
                 cc.data_compra,
                 fc.nome_fornecedor,
                 cc.quantidade_comprada,
-                cc.quantidade_comprada - COALESCE(d.total_descarregado, 0) AS saldo
+                cc.quantidade_comprada - COALESCE(d.total_descarregado, 0) AS saldo,
+                emp.id_emprestimo IS NOT NULL AS emprestimo,
+                fo.nome_filial AS nome_filial_origem
             FROM compras_combustiveis cc
             LEFT JOIN (
                 SELECT id_compra, SUM(quantidade_descarregada) AS total_descarregado
@@ -6519,13 +6781,20 @@ def api_medicoes_descarregos_pendentes():
             ) d ON d.id_compra = cc.id_compra
             LEFT JOIN fornecedores_combustiveis fc
               ON fc.id_fornecedor = cc.id_fornecedor
+            LEFT JOIN emprestimos_medicoes_descarregos emp
+              ON emp.id_compra = cc.id_compra AND emp.status = 'ATIVO'
+            LEFT JOIN filiais fo
+              ON fo.cod_empresa = emp.cod_empresa AND fo.cod_filial = emp.cod_filial_origem
             WHERE cc.cod_empresa = %s
-              AND cc.cod_filial = %s
               AND cc.cod_produto = %s
               AND cc.status = 'ABERTA'
               AND cc.quantidade_comprada - COALESCE(d.total_descarregado, 0) > 0
+              AND (
+                    (emp.id_emprestimo IS NULL AND cc.cod_filial = %s)
+                 OR (emp.id_emprestimo IS NOT NULL AND emp.cod_filial_destino = %s)
+              )
             ORDER BY cc.data_compra, cc.id_compra
-        """, (cod_empresa, cod_empresa, cod_filial, cod_produto))
+        """, (cod_empresa, cod_empresa, cod_produto, cod_filial, cod_filial))
         linhas = cur.fetchall() or []
     finally:
         cur.close()
@@ -6537,6 +6806,8 @@ def api_medicoes_descarregos_pendentes():
         "fornecedor": l["nome_fornecedor"] or "",
         "quantidade_comprada": float(l["quantidade_comprada"] or 0),
         "saldo": float(l["saldo"] or 0),
+        "emprestimo": bool(l["emprestimo"]),
+        "filial_origem": l["nome_filial_origem"] or "",
     } for l in linhas]
 
     return {"ok": True, "pendentes": pendentes}
@@ -6715,9 +6986,21 @@ def api_medicoes_descarregos_salvar():
             conn.rollback()
             return {"ok": False, "erro": "A compra não é desse produto."}, 400
 
-        if compra["cod_filial"] is None or int(compra["cod_filial"]) != cod_filial:
-            conn.rollback()
-            return {"ok": False, "erro": "A compra não é dessa filial."}, 400
+        compra_e_da_filial = (
+            compra["cod_filial"] is not None and int(compra["cod_filial"]) == cod_filial
+        )
+
+        if not compra_e_da_filial:
+            # A compra pode não ser da filial de quem está lançando porque foi
+            # emprestada (Liberar Descarrego de Empréstimo) para ela.
+            cur.execute("""
+                SELECT 1 FROM emprestimos_medicoes_descarregos
+                WHERE id_compra = %s AND cod_empresa = %s
+                  AND cod_filial_destino = %s AND status = 'ATIVO'
+            """, (id_compra, cod_empresa, cod_filial))
+            if not cur.fetchone():
+                conn.rollback()
+                return {"ok": False, "erro": "A compra não é dessa filial."}, 400
 
         if id_descarrego is not None:
             cur.execute("""

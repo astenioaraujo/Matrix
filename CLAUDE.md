@@ -551,6 +551,45 @@ devolve uma data avulsa ao seletor por `HORAS_LIBERACAO_MEDICOES` = 4 horas. Tel
 - A trava está em `datas_medicao_permitidas`, que é lida tanto pelo GET da tela quanto pelo
   `POST /medicoes/ajax-salvar` (400) — não é só o `<select>`.
 
+## Liberar Descarrego de Empréstimo (Medições)
+
+Botão em **Operações → Medições**, ao lado de Informar/Consultar Medições e Perdas e
+Sobras por Motorista (30/11/2026). Resolve um caso diferente do empréstimo de
+Operações (`consultar_emprestimos`, abaixo): quando o caminhão programado para uma
+filial é desviado e descarregado em outra (ex.: compra de Bonito I descarregada em
+Mauriti), a filial de destino não via a compra nos **pendentes** do modal "Lançar /
+editar descarrego" de Informar Medições (`api_medicoes_descarregos_pendentes`), que só
+listava compras da própria filial, e `api_medicoes_descarregos_salvar` recusava
+("A compra não é dessa filial.") mesmo tentando forçar.
+
+- Tabela `emprestimos_medicoes_descarregos` (`migrations/criar_emprestimos_medicoes_descarregos.sql`):
+  `id_compra`, `cod_filial_origem` (capturado no momento da liberação), `cod_filial_destino`,
+  `data_liberacao`, `status` (`ATIVO`/`CANCELADO`). Índice único parcial em `id_compra` para
+  `status='ATIVO'` — uma compra só pode estar emprestada para **uma** filial por vez.
+- **Isolado de `descarregos_combustiveis`**, assim como `medicoes_descarregos` já é
+  (ver seção de Informar Medições/Descarrego): não baixa estoque nem compra, não é o
+  mesmo "empréstimo" que `consultar_emprestimos`/`consultar_saldo_emprestimos` reportam
+  (aquele é o descarrego físico real, que Operações já sabia mandar pra filial
+  diferente da compra). Dois controles de empréstimo, propositalmente separados.
+- Permissão nova `LIBERAR_EMPRESTIMOS_MEDICAO` (`migrations/permissao_liberar_emprestimos_medicoes.sql`,
+  ordem 535) — **não** é concedida a quem já tem `INFORMAR_MEDICOES`: exige visão de
+  mais de uma filial (quem empresta e quem recebe), público diferente do gerente do
+  posto. Concedida manualmente a quem decide o empréstimo (ex.: Heloísa, EMP010).
+- Tela `GET/POST /medicoes/emprestimos/liberar` (`liberar_emprestimos_medicoes`,
+  `templates/liberar_emprestimos_medicoes.html`): escolhe uma compra `ABERTA` com saldo
+  das próprias filiais, escolhe a filial de destino (também das próprias filiais) e uma
+  data (só informativa). Lista embaixo os empréstimos `ATIVO`s com botão **Cancelar**
+  — cancelar é recusado se a filial de destino já tiver lançado algum descarrego em
+  `medicoes_descarregos` para aquela compra (exclua lá antes).
+- `api_medicoes_descarregos_pendentes` passou a trazer, além das compras da própria
+  filial sem empréstimo ativo, as compras **emprestadas para ela** (join em
+  `emprestimos_medicoes_descarregos`, `status='ATIVO'`) — e por isso elas **saem** dos
+  pendentes da filial de origem. Cada pendente ganhou `emprestimo` (bool) e
+  `filial_origem`; o modal de Informar Medições mostra "🔄 Empréstimo de \<filial\>" na
+  linha quando `emprestimo` é `true`.
+- `api_medicoes_descarregos_salvar` aceita `cod_filial` diferente da compra quando
+  existe empréstimo `ATIVO` para essa compra com `cod_filial_destino` igual.
+
 ## Informar Compras — vários pedidos no mesmo dia
 
 Um posto pode ter **mais de um pedido do mesmo produto no mesmo dia** (caminhões e preços diferentes) — cada pedido é uma linha (`id_compra`), e é a ela que o descarrego se liga. Até 06/10/2026 um índice único `(empresa, data, filial, produto, fornecedor)` + `ON CONFLICT DO UPDATE` fazia o segundo pedido **sobrescrever** o primeiro, calado (Patos C1 e Pocinhos I C5 em 05/10/2026 têm `atualizado_em` diferente de `criado_em` — provável pedido perdido). `migrations/permitir_varios_pedidos_compra_mesmo_dia.sql` derrubou os dois índices únicos (filial e coligada). Agora o INSERT é simples; se já existe pedido do produto para a mesma ponta (filial ou coligada, qualquer fornecedor) na data, a tela pergunta pelo modal global (`confirmarPedidoRepetido`) e o servidor **recusa** o repetido sem `confirmar_repetido=1`. Nada de voltar a usar upsert nessa tabela.

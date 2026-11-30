@@ -744,6 +744,7 @@
         <div class="linha-pendente" data-id-compra="${p.id_compra}" onclick="selecionarPendenteModalDesc(${p.id_compra})">
           <div style="flex:1">
             Compra ${p.id_compra} — ${escModalDesc(p.fornecedor || "Sem fornecedor")}
+            ${p.emprestimo ? `<span style="color:#8a5a00;font-weight:700;">&nbsp;🔄 Empréstimo de ${escModalDesc(p.filial_origem || "outra filial")}</span>` : ""}
             <div class="sub">Comprado ${fmtLitrosModalDesc(p.quantidade_comprada)} L · Pendente ${p.data_compra}</div>
           </div>
           <div><strong>${fmtLitrosModalDesc(p.saldo)} L</strong></div>
