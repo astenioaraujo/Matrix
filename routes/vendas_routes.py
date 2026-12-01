@@ -3719,6 +3719,15 @@ def _agregar_diarias_sintetico(cur, cod_empresa, ate=None, sem_extras=False):
     fator_por_filial = {}
     if ate == mes_mais_recente:
         cur.execute("""
+            SELECT DISTINCT cod_filial
+            FROM vendas_diarias
+            WHERE cod_empresa = %s
+              AND NOT venda_extra
+              AND data < %s
+        """, (cod_empresa, date(ultimo_ano, ultimo_mes, 1)))
+        filiais_com_historico = {int(r["cod_filial"]) for r in cur.fetchall()}
+
+        cur.execute("""
             SELECT cod_filial, COUNT(DISTINCT data) AS dias
             FROM vendas_diarias
             WHERE cod_empresa = %s
@@ -3728,8 +3737,18 @@ def _agregar_diarias_sintetico(cur, cod_empresa, ate=None, sem_extras=False):
             GROUP BY cod_filial
         """, (cod_empresa, ultimo_ano, ultimo_mes))
         for r in cur.fetchall():
+            cod_filial_r = int(r["cod_filial"])
             dias_filial = int(r["dias"] or 0)
-            fator_por_filial[int(r["cod_filial"])] = (
+
+            # Posto sem nenhuma venda em mês anterior é posto que acabou de
+            # abrir: os poucos dias que ele tem SÃO o mês dele até agora, não
+            # uma amostra para extrapolar — projetar (ex.: 2 dias × 30/2)
+            # inventaria um mês inteiro que o posto não teve chance de fazer.
+            if cod_filial_r not in filiais_com_historico:
+                fator_por_filial[cod_filial_r] = 1.0
+                continue
+
+            fator_por_filial[cod_filial_r] = (
                 (dias_mes / dias_filial)
                 if dias_filial and dias_filial < dias_mes
                 else 1.0

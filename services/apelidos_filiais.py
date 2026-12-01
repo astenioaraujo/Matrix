@@ -19,6 +19,14 @@ entrada.
 """
 
 APELIDOS_FILIAL_IMPORTACAO = {
+    "EMP010": {
+        # Ribeira (filial 25) e Boqueirão (filial 27), postos novos: o
+        # WebPostos trouxe "POSTO CARIRI COMBUSTIVEIS" e "AUTO POSTO ALIANCA
+        # - BOQUEIRAO" nos primeiros dias e virou "RIBEIRA" e "BOQUEIRAO"
+        # em 01/12/2026.
+        "POSTO CARIRI COMBUSTIVEIS": "RIBEIRA",
+        "AUTO POSTO ALIANCA - BOQUEIRAO": "BOQUEIRAO",
+    },
     "EMP012": {
         # Carnaubais (filial 11): "AUTO POSTO SAO JOAO CARNAUBAIS" virou
         # "POSTO CARNAUBAIS" em novembro/2026.
