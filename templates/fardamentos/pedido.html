@@ -61,15 +61,8 @@
 
     <div class="barra">
       <button type="button" class="btn btn-cinza" onclick="adicionarLinha()">+ Funcionário</button>
-      {% if funcionarios %}
-        <button type="button" class="btn btn-cinza" onclick="trazerFuncionarios()">Trazer funcionários do posto ({{ funcionarios|length }})</button>
-      {% endif %}
     </div>
   </div>
-
-  <datalist id="lista-funcionarios">
-    {% for f in funcionarios %}<option value="{{ f.nome|upper }}">{% endfor %}
-  </datalist>
 
   <div class="barra">
     <button type="submit" class="btn btn-verde">Gravar Pedido</button>
@@ -84,7 +77,6 @@
     calca: {{ tamanhos_calca|tojson }},
     bota: {{ tamanhos_bota|tojson }},
   };
-  const FUNCIONARIOS = {{ funcionarios|map(attribute='nome')|map('upper')|list|tojson }};
   const LINHAS_INICIAIS = {{ linhas|tojson }};
 
   function opcoes(lista, valor, vazio) {
@@ -107,7 +99,7 @@
     const generos = Object.entries(GENEROS).map(([k, r]) =>
       `<option value="${k}" ${d.genero === k ? "selected" : ""}>${r}</option>`).join("");
     tr.innerHTML = `
-      <td><input class="nome" name="nome[]" list="lista-funcionarios" value="${esc(d.nome || d.nome_funcionario)}" placeholder="nome do funcionário" autocomplete="off"></td>
+      <td><input class="nome" name="nome[]" value="${esc(d.nome || d.nome_funcionario)}" placeholder="nome do funcionário" autocomplete="off"></td>
       <td><select class="gen" name="genero[]"><option value="">—</option>${generos}</select></td>
       <td><input class="qtd" name="qtd_camisas[]" inputmode="numeric" value="${qtd(d.qtd_camisas)}"></td>
       <td><select class="tam" name="tamanho_camisa[]">${opcoes(TAMANHOS.camisa, d.tamanho_camisa, "")}</select></td>
@@ -118,22 +110,6 @@
       <td><button type="button" class="btn-x" title="Tirar a linha" onclick="this.closest('tr').remove()">✕</button></td>`;
     document.getElementById("linhas").appendChild(tr);
     return tr;
-  }
-
-  function nomesNaTela() {
-    return new Set([...document.querySelectorAll('input[name="nome[]"]')]
-      .map(i => i.value.trim().toUpperCase()).filter(Boolean));
-  }
-
-  function trazerFuncionarios() {
-    const ja = nomesNaTela();
-    // aproveita as linhas vazias antes de criar novas
-    const vazias = [...document.querySelectorAll('input[name="nome[]"]')].filter(i => !i.value.trim());
-    for (const nome of FUNCIONARIOS) {
-      if (ja.has(nome)) continue;
-      const campo = vazias.shift();
-      if (campo) campo.value = nome; else adicionarLinha({ nome });
-    }
   }
 
   for (const l of LINHAS_INICIAIS) adicionarLinha(l);
