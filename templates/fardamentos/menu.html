@@ -92,6 +92,10 @@
     <a href="{{ url_for('rh.fardamentos_consultar') }}" class="btn-consultar">Consultar Fardamentos</a>
   {% endif %}
 
+  {% if pode_compra %}
+    <a href="{{ url_for('rh.fardamentos_compras') }}" class="btn-informar">Marcar Comprados</a>
+  {% endif %}
+
   {% if pode_enviar %}
     <a href="{{ url_for('rh.fardamentos_envios') }}" class="btn-consultar">Marcar Enviados</a>
   {% endif %}

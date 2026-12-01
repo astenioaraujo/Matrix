@@ -37,10 +37,49 @@ PECAS = [
     ("qtd_botas", "tamanho_bota", "Botas", TAMANHOS_BOTA),
 ]
 
+# Cada linha passa por: pedido → comprado → enviado (só se envia o comprado).
 SITUACOES = {
-    "PENDENTE": "Não enviados",
+    "A_COMPRAR": "A comprar",
+    "COMPRADO": "Comprados, a enviar",
     "ENVIADO": "Enviados",
     "TODOS": "Todos",
+}
+
+FILTRO_SITUACAO = {
+    "A_COMPRAR": "AND NOT i.comprado",
+    "COMPRADO": "AND i.comprado AND NOT i.enviado",
+    "ENVIADO": "AND i.enviado",
+}
+
+# As duas marcações têm a mesma tela; o que muda está aqui.
+ETAPAS = {
+    "compra": {
+        "permissao": "COMPRA_FARDAMENTOS",
+        "coluna": "comprado",
+        "titulo": "Marcar Fardamentos Comprados",
+        "rotulo_quem": "Quem comprou",
+        "rotulo_data": "Data da compra",
+        "verbo": "comprada(s)",
+        "situacao_padrao": "A_COMPRAR",
+        # pode marcar / pode desfazer (SQL sobre i.)
+        "marcavel": "NOT i.comprado",
+        "desfazivel": "i.comprado AND NOT i.enviado",
+        "msg_desfazer": "Compra desfeita: a linha voltou a \"a comprar\".",
+        "msg_nao_desfaz": "Linha não encontrada, não comprada ou já enviada (desfaça o envio antes).",
+    },
+    "envio": {
+        "permissao": "ENVIAR_FARDAMENTOS",
+        "coluna": "enviado",
+        "titulo": "Marcar Fardamentos Enviados",
+        "rotulo_quem": "Quem enviou",
+        "rotulo_data": "Data do envio",
+        "verbo": "enviada(s)",
+        "situacao_padrao": "COMPRADO",
+        "marcavel": "i.comprado AND NOT i.enviado",
+        "desfazivel": "i.enviado",
+        "msg_desfazer": "Envio desfeito: a linha voltou a \"comprado, a enviar\".",
+        "msg_nao_desfaz": "Linha não encontrada ou não enviada.",
+    },
 }
 
 
@@ -163,7 +202,8 @@ def fardamentos_solicitar():
                    COALESCE(SUM(i.qtd_calcas), 0)           AS calcas,
                    COALESCE(SUM(i.qtd_camisas), 0)          AS camisas,
                    COALESCE(SUM(i.qtd_botas), 0)            AS botas,
-                   COUNT(i.id_item) FILTER (WHERE i.enviado) AS enviados
+                   COUNT(i.id_item) FILTER (WHERE i.comprado) AS comprados,
+                   COUNT(i.id_item) FILTER (WHERE i.enviado)  AS enviados
               FROM fardamentos_pedidos p
               LEFT JOIN fardamentos_pedidos_itens i ON i.id_pedido = p.id_pedido
              WHERE p.cod_empresa = %s AND p.cod_filial = %s
@@ -308,7 +348,8 @@ def _carregar_pedido(cur, id_pedido, filiais):
          WHERE id_pedido = %s ORDER BY ordem, id_item
     """, (id_pedido,))
     pedido["itens"] = cur.fetchall()
-    pedido["algum_enviado"] = any(i["enviado"] for i in pedido["itens"])
+    # comprado já trava: o RH comprou pelo que estava pedido
+    pedido["algum_comprado"] = any(i["comprado"] for i in pedido["itens"])
     return pedido
 
 
@@ -328,8 +369,8 @@ def fardamentos_pedido(id_pedido=None):
             if not pedido:
                 flash("Pedido não encontrado.", "error")
                 return redirect(url_for("rh.fardamentos_solicitar"))
-            if pedido["algum_enviado"]:
-                flash("Este pedido já tem fardamento enviado e não pode mais ser alterado.", "error")
+            if pedido["algum_comprado"]:
+                flash("Este pedido já tem fardamento comprado e não pode mais ser alterado.", "error")
                 return redirect(url_for("rh.fardamentos_solicitar", filial=pedido["cod_filial"],
                                         ano=pedido["data_pedido"].year))
             cod_filial = pedido["cod_filial"]
@@ -372,15 +413,15 @@ def fardamentos_pedido(id_pedido=None):
                     for f in _funcionarios_do_posto(cur, cod_empresa, cod_filial)}
 
         if pedido:
-            # trava o pedido e confere de novo: o RH pode ter marcado envio
-            # enquanto o gerente editava
+            # trava o pedido e confere de novo: o RH pode ter marcado a
+            # compra enquanto o gerente editava
             cur.execute("SELECT id_pedido FROM fardamentos_pedidos WHERE id_pedido = %s FOR UPDATE",
                         (pedido["id_pedido"],))
-            cur.execute("SELECT 1 FROM fardamentos_pedidos_itens WHERE id_pedido = %s AND enviado LIMIT 1",
+            cur.execute("SELECT 1 FROM fardamentos_pedidos_itens WHERE id_pedido = %s AND comprado LIMIT 1",
                         (pedido["id_pedido"],))
             if cur.fetchone():
                 conn.rollback()
-                flash("Este pedido já tem fardamento enviado e não pode mais ser alterado.", "error")
+                flash("Este pedido já tem fardamento comprado e não pode mais ser alterado.", "error")
                 return redirect(url_for("rh.fardamentos_solicitar", filial=cod_filial,
                                         ano=data_pedido.year))
             id_final = pedido["id_pedido"]
@@ -437,11 +478,11 @@ def fardamentos_pedido_excluir(id_pedido):
                           ano=pedido["data_pedido"].year)
         cur.execute("SELECT id_pedido FROM fardamentos_pedidos WHERE id_pedido = %s FOR UPDATE",
                     (id_pedido,))
-        cur.execute("SELECT 1 FROM fardamentos_pedidos_itens WHERE id_pedido = %s AND enviado LIMIT 1",
+        cur.execute("SELECT 1 FROM fardamentos_pedidos_itens WHERE id_pedido = %s AND comprado LIMIT 1",
                     (id_pedido,))
         if cur.fetchone():
             conn.rollback()
-            flash("Este pedido já tem fardamento enviado e não pode ser excluído.", "error")
+            flash("Este pedido já tem fardamento comprado e não pode ser excluído.", "error")
             return redirect(destino)
         cur.execute("DELETE FROM fardamentos_pedidos WHERE id_pedido = %s", (id_pedido,))
         conn.commit()
@@ -472,10 +513,7 @@ def _itens(cur, filiais, data_ini, data_fim, cod_filial=None, situacao="TODOS"):
     codigos = [cod_filial] if cod_filial else [f["cod_filial"] for f in filiais]
     if not codigos:
         return []
-    filtro_situacao = {
-        "PENDENTE": "AND NOT i.enviado",
-        "ENVIADO": "AND i.enviado",
-    }.get(situacao, "")
+    filtro_situacao = FILTRO_SITUACAO.get(situacao, "")
     cur.execute(f"""
         SELECT i.*, p.data_pedido, p.cod_filial, p.nome_solicitante, f.nome_filial
           FROM fardamentos_pedidos_itens i
@@ -533,35 +571,57 @@ def fardamentos_consultar():
 
 
 # ------------------------------------------------------------------
-# Marcar enviados
+# Marcar comprados / enviados (mesma tela, etapa diferente)
 # ------------------------------------------------------------------
-@rh_bp.route("/fardamentos/envios")
-@permissao_obrigatoria("RH", "ENVIAR_FARDAMENTOS", redirecionar_para="rh.fardamentos_menu")
-def fardamentos_envios():
+def _tela_etapa(etapa):
+    cfg = ETAPAS[etapa]
+    if not _pode(cfg["permissao"]):
+        flash("Você não tem permissão para acessar esta opção.", "error")
+        return redirect(url_for("rh.fardamentos_menu"))
+
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         filiais = _filiais(cur)
         data_ini, data_fim, cod_filial, situacao = _contexto_filtros(filiais)
         if situacao not in SITUACOES:
-            situacao = "PENDENTE"
+            situacao = cfg["situacao_padrao"]
         itens = _itens(cur, filiais, data_ini, data_fim, cod_filial, situacao)
     finally:
         cur.close()
         conn.close()
 
+    for i in itens:
+        if etapa == "compra":
+            i["marcavel"] = not i["comprado"]
+            i["desfazivel"] = i["comprado"] and not i["enviado"]
+        else:
+            i["marcavel"] = i["comprado"] and not i["enviado"]
+            i["desfazivel"] = i["enviado"]
+
     agora = _agora_br()
     return render_template(
-        "fardamentos/envios.html",
+        "fardamentos/etapa.html",
+        etapa=etapa, cfg=cfg,
         nome_empresa=session.get("nome_empresa", ""),
         filiais=filiais, cod_filial=cod_filial,
         data_ini=data_ini, data_fim=data_fim,
         situacao=situacao, situacoes=SITUACOES,
         itens=itens, totais=_totais(itens), generos=GENEROS,
-        data_envio=agora.date(), hora_envio=agora.strftime("%H:%M"),
-        enviado_por=session.get("nome_usuario") or "",
+        data_marca=agora.date(), hora_marca=agora.strftime("%H:%M"),
+        quem=session.get("nome_usuario") or "",
         url_voltar=url_for("rh.fardamentos_menu"), texto_voltar="← Voltar",
     )
+
+
+@rh_bp.route("/fardamentos/compras")
+def fardamentos_compras():
+    return _tela_etapa("compra")
+
+
+@rh_bp.route("/fardamentos/envios")
+def fardamentos_envios():
+    return _tela_etapa("envio")
 
 
 def _ids_permitidos(cur, ids, filiais):
@@ -577,50 +637,61 @@ def _ids_permitidos(cur, ids, filiais):
     return [r["id_item"] for r in cur.fetchall()]
 
 
-@rh_bp.route("/fardamentos/envios/marcar", methods=["POST"])
-@permissao_obrigatoria("RH", "ENVIAR_FARDAMENTOS", redirecionar_para="rh.fardamentos_menu")
-def fardamentos_envios_marcar():
-    destino = url_for("rh.fardamentos_envios", **{
+def _destino_etapa(etapa):
+    return url_for("rh.fardamentos_compras" if etapa == "compra" else "rh.fardamentos_envios", **{
         k: request.form.get(k) for k in ("data_ini", "data_fim", "filial", "situacao")
         if request.form.get(k)
     })
+
+
+@rh_bp.route("/fardamentos/<etapa>/marcar", methods=["POST"])
+def fardamentos_marcar(etapa):
+    if etapa not in ETAPAS:
+        return redirect(url_for("rh.fardamentos_menu"))
+    cfg = ETAPAS[etapa]
+    if not _pode(cfg["permissao"]):
+        flash("Você não tem permissão para acessar esta opção.", "error")
+        return redirect(url_for("rh.fardamentos_menu"))
+
+    destino = _destino_etapa(etapa)
     try:
         ids = [int(x) for x in request.form.getlist("ids")]
     except ValueError:
         ids = []
-    data_envio = _parse_data(request.form.get("data_envio"))
-    hora = (request.form.get("hora_envio") or "").strip()
-    enviado_por = " ".join((request.form.get("enviado_por") or "").split())
+    data_marca = _parse_data(request.form.get("data_marca"))
+    hora = (request.form.get("hora_marca") or "").strip()
+    quem = " ".join((request.form.get("quem") or "").split())
 
     erro = None
     if not ids:
         erro = "Marque pelo menos uma linha."
-    elif not data_envio:
-        erro = "Informe a data do envio."
-    elif data_envio > _hoje_br():
-        erro = "A data do envio não pode ser futura."
-    elif not enviado_por:
-        erro = "Informe quem enviou."
+    elif not data_marca:
+        erro = "Informe a data."
+    elif data_marca > _hoje_br():
+        erro = "A data não pode ser futura."
+    elif not quem:
+        erro = f"Informe {cfg['rotulo_quem'].lower()}."
     try:
-        hora_envio = datetime.strptime(hora, "%H:%M").time()
+        hora_marca = datetime.strptime(hora, "%H:%M").time()
     except ValueError:
-        hora_envio = None
-        erro = erro or "Informe a hora do envio."
+        hora_marca = None
+        erro = erro or "Informe a hora."
     if erro:
         flash(erro, "error")
         return redirect(destino)
 
+    col = cfg["coluna"]  # 'comprado' ou 'enviado' — vem do dicionário, nunca do usuário
+    usuario_col = "id_usuario_compra" if etapa == "compra" else "id_usuario_envio"
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         ids = _ids_permitidos(cur, ids, _filiais(cur))
-        cur.execute("""
-            UPDATE fardamentos_pedidos_itens
-               SET enviado = TRUE, enviado_em = %s, enviado_por = %s,
-                   id_usuario_envio = %s, atualizado_em = now()
-             WHERE id_item = ANY(%s) AND NOT enviado
-        """, (datetime.combine(data_envio, hora_envio), enviado_por,
-              session["id_usuario"], ids))
+        cur.execute(f"""
+            UPDATE fardamentos_pedidos_itens i
+               SET {col} = TRUE, {col}_em = %s, {col}_por = %s,
+                   {usuario_col} = %s, atualizado_em = now()
+             WHERE i.id_item = ANY(%s) AND {cfg["marcavel"]}
+        """, (datetime.combine(data_marca, hora_marca), quem, session["id_usuario"], ids))
         marcados = cur.rowcount
         conn.commit()
     except Exception:
@@ -630,26 +701,34 @@ def fardamentos_envios_marcar():
         cur.close()
         conn.close()
 
-    flash(f"{marcados} linha(s) marcada(s) como enviada(s).", "success")
+    ignoradas = len(ids) - marcados
+    msg = f"{marcados} linha(s) marcada(s) como {cfg['verbo']}."
+    if ignoradas:
+        msg += f" {ignoradas} ignorada(s): já não estavam nessa etapa."
+    flash(msg, "success")
     return redirect(destino)
 
 
-@rh_bp.route("/fardamentos/envios/<int:id_item>/desfazer", methods=["POST"])
-@permissao_obrigatoria("RH", "ENVIAR_FARDAMENTOS", redirecionar_para="rh.fardamentos_menu")
-def fardamentos_envios_desfazer(id_item):
-    destino = url_for("rh.fardamentos_envios", **{
-        k: request.form.get(k) for k in ("data_ini", "data_fim", "filial", "situacao")
-        if request.form.get(k)
-    })
+@rh_bp.route("/fardamentos/<etapa>/<int:id_item>/desfazer", methods=["POST"])
+def fardamentos_desfazer(etapa, id_item):
+    if etapa not in ETAPAS:
+        return redirect(url_for("rh.fardamentos_menu"))
+    cfg = ETAPAS[etapa]
+    if not _pode(cfg["permissao"]):
+        flash("Você não tem permissão para acessar esta opção.", "error")
+        return redirect(url_for("rh.fardamentos_menu"))
+
+    col = cfg["coluna"]
+    usuario_col = "id_usuario_compra" if etapa == "compra" else "id_usuario_envio"
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         ids = _ids_permitidos(cur, [id_item], _filiais(cur))
-        cur.execute("""
-            UPDATE fardamentos_pedidos_itens
-               SET enviado = FALSE, enviado_em = NULL, enviado_por = NULL,
-                   id_usuario_envio = NULL, atualizado_em = now()
-             WHERE id_item = ANY(%s) AND enviado
+        cur.execute(f"""
+            UPDATE fardamentos_pedidos_itens i
+               SET {col} = FALSE, {col}_em = NULL, {col}_por = NULL,
+                   {usuario_col} = NULL, atualizado_em = now()
+             WHERE i.id_item = ANY(%s) AND {cfg["desfazivel"]}
         """, (ids,))
         desfeitos = cur.rowcount
         conn.commit()
@@ -661,10 +740,10 @@ def fardamentos_envios_desfazer(id_item):
         conn.close()
 
     if desfeitos:
-        flash("Envio desfeito: a linha voltou a pendente.", "success")
+        flash(cfg["msg_desfazer"], "success")
     else:
-        flash("Linha não encontrada ou já pendente.", "error")
-    return redirect(destino)
+        flash(cfg["msg_nao_desfaz"], "error")
+    return redirect(_destino_etapa(etapa))
 
 
 # ------------------------------------------------------------------
@@ -720,7 +799,7 @@ def fardamentos_compra():
         filiais = _filiais(cur)
         data_ini, data_fim, cod_filial, situacao = _contexto_filtros(filiais)
         if situacao not in SITUACOES:
-            situacao = "PENDENTE"
+            situacao = "A_COMPRAR"
         itens = _itens(cur, filiais, data_ini, data_fim, cod_filial, situacao)
     finally:
         cur.close()

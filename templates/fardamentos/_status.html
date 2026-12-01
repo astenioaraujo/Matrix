@@ -1,0 +1,10 @@
+{# Situação de uma linha: a comprar → comprado → enviado #}
+{% macro situacao_linha(i) -%}
+  {% if i.enviado %}
+    <span class="selo selo-enviado">Enviado</span> {{ i.enviado_em.strftime('%d/%m/%Y %H:%M') }} · {{ i.enviado_por }}
+  {% elif i.comprado %}
+    <span class="selo selo-parcial">Comprado</span> {{ i.comprado_em.strftime('%d/%m/%Y %H:%M') }} · {{ i.comprado_por }}
+  {% else %}
+    <span class="selo selo-pendente">A comprar</span>
+  {% endif %}
+{%- endmacro %}

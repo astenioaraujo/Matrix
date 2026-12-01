@@ -2,6 +2,7 @@
 {% block content %}
 {% include "components/nav.html" %}
 {% include "fardamentos/_estilo.html" %}
+{% from "fardamentos/_status.html" import situacao_linha %}
 
 <div class="pagina-titulo">Consultar Fardamentos</div>
 <div class="empresa">{{ nome_empresa }}</div>
@@ -16,7 +17,7 @@
       <thead>
         <tr>
           <th>Data</th><th>Posto</th><th>Funcionário</th><th>Gênero</th>
-          <th>Camisas</th><th>Calças</th><th>Botas</th><th>Envio</th>
+          <th>Camisas</th><th>Calças</th><th>Botas</th><th>Situação</th>
         </tr>
       </thead>
       <tbody>
@@ -30,11 +31,7 @@
             <td class="centro">{{ (i.qtd_calcas ~ ' × ' ~ i.tamanho_calca) if i.qtd_calcas else '' }}</td>
             <td class="centro">{{ (i.qtd_botas ~ ' × ' ~ i.tamanho_bota) if i.qtd_botas else '' }}</td>
             <td>
-              {% if i.enviado %}
-                <span class="selo selo-enviado">Enviado</span> {{ i.enviado_em.strftime('%d/%m/%Y %H:%M') }} · {{ i.enviado_por }}
-              {% else %}
-                <span class="selo selo-pendente">Pendente</span>
-              {% endif %}
+              {{ situacao_linha(i) }}
             </td>
           </tr>
         {% endfor %}

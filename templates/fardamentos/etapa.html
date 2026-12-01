@@ -2,6 +2,7 @@
 {% block content %}
 {% include "components/nav.html" %}
 {% include "fardamentos/_estilo.html" %}
+{% from "fardamentos/_status.html" import situacao_linha %}
 
 <style>
   .barra-envio { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 12px; padding: 12px 16px; margin-bottom: 16px; width: max-content; max-width: 100%; }
@@ -11,7 +12,7 @@
   td.marca input { width: 18px; height: 18px; cursor: pointer; }
 </style>
 
-<div class="pagina-titulo">Marcar Fardamentos Enviados</div>
+<div class="pagina-titulo">{{ cfg.titulo }}</div>
 <div class="empresa">{{ nome_empresa }}</div>
 
 {% include "fardamentos/_filtros.html" %}
@@ -21,31 +22,31 @@
 {% else %}
   {% set filtros_atuais = {'data_ini': data_ini.isoformat(), 'data_fim': data_fim.isoformat(), 'filial': cod_filial or '', 'situacao': situacao} %}
 
-  <form method="POST" action="{{ url_for('rh.fardamentos_envios_marcar') }}" id="form-envio"
+  <form method="POST" action="{{ url_for('rh.fardamentos_marcar', etapa=etapa) }}" id="form-envio"
         onsubmit="return conferirEnvio(event)">
     {% for k, v in filtros_atuais.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
 
     <div class="barra-envio">
-      <label>Data do envio <input type="date" name="data_envio" value="{{ data_envio.isoformat() }}" max="{{ data_envio.isoformat() }}" required></label>
-      <label>Hora <input type="time" name="hora_envio" value="{{ hora_envio }}" required></label>
-      <label>Quem enviou <input type="text" name="enviado_por" value="{{ enviado_por }}" required style="width:220px;"></label>
-      <button type="submit" class="btn btn-verde" id="btn-marcar" disabled style="opacity:.5">Marcar <span id="qtd-marcadas">0</span> como enviado(s)</button>
+      <label>{{ cfg.rotulo_data }} <input type="date" name="data_marca" value="{{ data_marca.isoformat() }}" max="{{ data_marca.isoformat() }}" required></label>
+      <label>Hora <input type="time" name="hora_marca" value="{{ hora_marca }}" required></label>
+      <label>{{ cfg.rotulo_quem }} <input type="text" name="quem" value="{{ quem }}" required style="width:220px;"></label>
+      <button type="submit" class="btn btn-verde" id="btn-marcar" disabled style="opacity:.5">Marcar <span id="qtd-marcadas">0</span> como {{ cfg.verbo }}</button>
     </div>
 
     <div class="painel">
       <table class="grade">
         <thead>
           <tr>
-            <th><input type="checkbox" title="Marcar todas as pendentes" onchange="marcarTodas(this.checked)"></th>
+            <th><input type="checkbox" title="Marcar todas" onchange="marcarTodas(this.checked)"></th>
             <th>Data</th><th>Posto</th><th>Funcionário</th><th>Gênero</th>
-            <th>Camisas</th><th>Calças</th><th>Botas</th><th>Envio</th>
+            <th>Camisas</th><th>Calças</th><th>Botas</th><th>Situação</th>
           </tr>
         </thead>
         <tbody>
           {% for i in itens %}
             <tr>
               <td class="marca">
-                {% if not i.enviado %}<input type="checkbox" name="ids" value="{{ i.id_item }}" onchange="contar()">{% endif %}
+                {% if i.marcavel %}<input type="checkbox" name="ids" value="{{ i.id_item }}" onchange="contar()">{% endif %}
               </td>
               <td>{{ i.data_pedido.strftime('%d/%m/%Y') }}</td>
               <td>{{ i.cod_filial }} - {{ i.nome_filial }}</td>
@@ -55,14 +56,12 @@
               <td class="centro">{{ (i.qtd_calcas ~ ' × ' ~ i.tamanho_calca) if i.qtd_calcas else '' }}</td>
               <td class="centro">{{ (i.qtd_botas ~ ' × ' ~ i.tamanho_bota) if i.qtd_botas else '' }}</td>
               <td>
-                {% if i.enviado %}
-                  <span class="selo selo-enviado">Enviado</span> {{ i.enviado_em.strftime('%d/%m/%Y %H:%M') }} · {{ i.enviado_por }}
+                {{ situacao_linha(i) }}
+                {% if i.desfazivel %}
                   <button type="submit" class="btn btn-vermelho btn-pequeno" style="margin-left:8px;"
-                          formaction="{{ url_for('rh.fardamentos_envios_desfazer', id_item=i.id_item) }}"
+                          formaction="{{ url_for('rh.fardamentos_desfazer', etapa=etapa, id_item=i.id_item) }}"
                           formnovalidate data-desfazer="1"
-                          onclick="return confirmarEnvio(this, 'Desfazer o envio de {{ i.nome_funcionario }}? A linha volta a pendente.')">Desfazer</button>
-                {% else %}
-                  <span class="selo selo-pendente">Pendente</span>
+                          onclick="return confirmarEnvio(this, 'Desfazer {{ 'a compra' if etapa == 'compra' else 'o envio' }} de {{ i.nome_funcionario }}?')">Desfazer</button>
                 {% endif %}
               </td>
             </tr>

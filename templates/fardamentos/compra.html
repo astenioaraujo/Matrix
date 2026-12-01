@@ -20,7 +20,7 @@
 
 <div style="color:#555; margin-bottom:14px;">
   Pedidos de {{ data_ini.strftime('%d/%m/%Y') }} a {{ data_fim.strftime('%d/%m/%Y') }} · {{ situacoes[situacao]|lower }}
-  {% if situacao == 'PENDENTE' %}— é o que falta comprar/enviar.{% endif %}
+  {% if situacao == 'A_COMPRAR' %}— é o que falta comprar. O que já foi comprado e ainda não foi enviado sai daqui (veja Marcar Enviados).{% endif %}
 </div>
 
 {% if not postos %}
