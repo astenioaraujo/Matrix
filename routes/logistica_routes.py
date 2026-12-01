@@ -690,6 +690,10 @@ CONTAS_DESPESAS_PADRAO = {
     7: "Pedágios",
     8: "Gerais",
 }
+# Quem pagou: mesma lista valida o POST e monta o seletor.
+PAGA_POR_DESPESA = [("MOTORISTA", "Motorista"), ("EMPRESA", "Empresa")]
+ROTULO_PAGA_POR = dict(PAGA_POR_DESPESA)
+
 DESCRITIVO_GERAL = "Geral"  # em toda conta (01/12/2026)
 DESCRITIVOS_PADRAO = {
     1: ["Salário"],
@@ -813,7 +817,7 @@ SQL_DESPESAS = """
            m.nome AS motorista, cv.placa AS cavalo, cr.placa AS carreta,
            c.numero AS conta_numero, c.nome AS conta_nome, ds.nome AS descritivo,
            u.nome AS usuario,
-           d.cod_filial, d.fornecedor_externo, f.nome_filial
+           d.cod_filial, d.fornecedor_externo, f.nome_filial, d.paga_por
     FROM logistica_despesas d
     JOIN logistica_contas_despesas c ON c.id_conta_despesa = d.id_conta_despesa
     LEFT JOIN logistica_despesas_descritivos ds ON ds.id_descritivo = d.id_descritivo
@@ -1049,6 +1053,7 @@ def lancar_despesas():
             "id_descritivo": d["id_descritivo"],
             "cod_filial": d["cod_filial"],
             "fornecedor_externo": d["fornecedor_externo"],
+            "paga_por": d["paga_por"],
             "arquivos": [
                 {k: a[k] for k in ("id_arquivo", "tipo", "url", "nome_original", "tamanho_bytes")}
                 for a in d["arquivos"]
@@ -1060,6 +1065,8 @@ def lancar_despesas():
         "logistica/lancar_despesas.html",
         despesas_js=despesas_js,
         filiais=filiais,
+        paga_por_opcoes=PAGA_POR_DESPESA,
+        rotulo_paga_por=ROTULO_PAGA_POR,
         nome_empresa=session.get("nome_empresa", ""),
         data_sel=data_sel,
         data_anterior=data_sel - timedelta(days=1),
@@ -1151,6 +1158,7 @@ def salvar_despesa():
     reduzir = form.get("reduzir") == "1"
     remover = {int(x) for x in form.getlist("remover_arquivo") if str(x).isdigit()}
     fornecedor_externo = form.get("fornecedor_externo") == "1"
+    paga_por = (form.get("paga_por") or "").strip().upper()
     cod_filial = None if fornecedor_externo else _inteiro(form.get("cod_filial"))
 
     if not id_motorista:
@@ -1159,6 +1167,8 @@ def salvar_despesa():
         return falhar("Escolha a conta de despesa.", "id_conta_despesa")
     if valor is None or valor <= 0:
         return falhar("Informe um valor maior que zero.", "valor")
+    if paga_por not in ROTULO_PAGA_POR:
+        return falhar("Informe quem pagou a despesa: Motorista ou Empresa.", "paga_por")
     if not fornecedor_externo and cod_filial is None:
         return falhar("Informe onde foi feita a despesa: escolha o posto ou marque Fornecedor externo.", "cod_filial")
 
@@ -1274,11 +1284,11 @@ def salvar_despesa():
                 UPDATE logistica_despesas
                 SET data_despesa = %s, id_motorista = %s, id_cavalo = %s, id_carreta = %s,
                     id_conta_despesa = %s, id_descritivo = %s, valor = %s, observacao = %s,
-                    cod_filial = %s, fornecedor_externo = %s, atualizado_em = NOW()
+                    cod_filial = %s, fornecedor_externo = %s, paga_por = %s, atualizado_em = NOW()
                 WHERE id_despesa = %s AND cod_empresa = %s
                 """,
                 (data_despesa, id_motorista, id_cavalo, id_carreta, id_conta, id_descritivo,
-                 valor, observacao, cod_filial, fornecedor_externo, id_despesa, cod_empresa),
+                 valor, observacao, cod_filial, fornecedor_externo, paga_por, id_despesa, cod_empresa),
             )
         else:
             cur.execute(
@@ -1286,13 +1296,13 @@ def salvar_despesa():
                 INSERT INTO logistica_despesas
                     (cod_empresa, data_despesa, id_motorista, id_cavalo, id_carreta,
                      id_conta_despesa, id_descritivo, valor, observacao, id_usuario,
-                     cod_filial, fornecedor_externo)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     cod_filial, fornecedor_externo, paga_por)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id_despesa
                 """,
                 (cod_empresa, data_despesa, id_motorista, id_cavalo, id_carreta,
                  id_conta, id_descritivo, valor, observacao, id_usuario,
-                 cod_filial, fornecedor_externo),
+                 cod_filial, fornecedor_externo, paga_por),
             )
             id_despesa = cur.fetchone()["id_despesa"]
 
@@ -1419,6 +1429,12 @@ def consultar_despesas():
             params.append(int(local))
         else:
             local = ""
+        paga_por = (request.args.get("paga_por") or "").strip().upper()
+        if paga_por in ROTULO_PAGA_POR:
+            condicoes.append("d.paga_por = %s")
+            params.append(paga_por)
+        else:
+            paga_por = ""
         if mes:
             condicoes.append("EXTRACT(MONTH FROM d.data_despesa) = %s")
             params.append(mes)
@@ -1480,6 +1496,15 @@ def consultar_despesas():
     extras = {k: v for k, v in filtros.items() if v}
     if local:
         extras["local"] = local
+    if paga_por:
+        extras["paga_por"] = paga_por
+
+    # Por quem pagou: o que o motorista pagou do bolso é o que a empresa lhe deve.
+    resumo_paga_por = []
+    for chave, rotulo in PAGA_POR_DESPESA:
+        valor_pp = sum((d["valor"] for d in despesas if d["paga_por"] == chave), Decimal("0"))
+        if valor_pp:
+            resumo_paga_por.append({"nome": rotulo, "valor": valor_pp})
 
     return render_template(
         "logistica/consultar_despesas.html",
@@ -1492,6 +1517,10 @@ def consultar_despesas():
         filtros=filtros,
         local=local,
         filiais=filiais,
+        paga_por=paga_por,
+        paga_por_opcoes=PAGA_POR_DESPESA,
+        rotulo_paga_por=ROTULO_PAGA_POR,
+        resumo_paga_por=resumo_paga_por,
         contas=contas,
         motoristas=motoristas,
         cavalos=cavalos,

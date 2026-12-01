@@ -127,6 +127,7 @@
         <th>Carreta</th>
         <th>Conta</th>
         <th>Descritivo</th>
+        <th>Paga por</th>
         <th>Local</th>
         <th>Observação</th>
         <th class="num">Valor (R$)</th>
@@ -143,6 +144,7 @@
         <td>{{ d.carreta or '' }}</td>
         <td><span class="conta-num">{{ d.conta_numero }}</span>{{ d.conta_nome }}</td>
         <td>{{ d.descritivo or '' }}</td>
+        <td>{{ rotulo_paga_por.get(d.paga_por, '') }}</td>
         <td>{% if d.fornecedor_externo %}<span class="local-externo">Fornecedor externo</span>{% elif d.cod_filial %}{{ d.cod_filial }} - {{ d.nome_filial or '' }}{% endif %}</td>
         <td class="obs">{{ d.observacao or '' }}</td>
         <td class="num">{{ d.valor|br }}</td>
@@ -166,13 +168,13 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="11" class="sem-dados">Nenhuma despesa lançada neste dia.</td></tr>
+      <tr><td colspan="12" class="sem-dados">Nenhuma despesa lançada neste dia.</td></tr>
       {% endfor %}
     </tbody>
     {% if despesas %}
     <tfoot>
       <tr>
-        <td colspan="7">TOTAL DO DIA ({{ despesas|length }} lançamento{{ 's' if despesas|length != 1 }})</td>
+        <td colspan="8">TOTAL DO DIA ({{ despesas|length }} lançamento{{ 's' if despesas|length != 1 }})</td>
         <td class="num">{{ total|br }}</td>
         <td colspan="3"></td>
       </tr>
@@ -254,6 +256,16 @@
         <div class="campo" style="margin-bottom:12px;">
           <label for="observacao">Observação</label>
           <textarea name="observacao" id="observacao" maxlength="300" placeholder="Opcional (ex.: nº da nota, local)"></textarea>
+        </div>
+
+        <div class="campo" style="margin-bottom:12px; max-width:300px;">
+          <label for="paga_por">Despesa paga por</label>
+          <select name="paga_por" id="paga_por">
+            <option value="">— escolha —</option>
+            {% for chave, rotulo in paga_por_opcoes %}
+              <option value="{{ chave }}">{{ rotulo }}</option>
+            {% endfor %}
+          </select>
         </div>
 
         <div class="campo" style="margin-bottom:12px;">
@@ -364,6 +376,7 @@
     selecionar("id_carreta", d.id_carreta);
     selecionar("id_conta_despesa", d.id_conta_despesa);
     montarDescritivos(d.id_descritivo);
+    selecionar("paga_por", d.paga_por);
     filtrarInativos("cod_filial", d.cod_filial);
     selecionar("cod_filial", d.cod_filial);
     document.getElementById("fornecedor_externo").checked = !!d.fornecedor_externo;
@@ -523,6 +536,8 @@
     const desc = document.getElementById("id_descritivo");
     if (desc.options.length > 1 && !desc.value) return mostrarErro("Escolha o descritivo.", "id_descritivo"), false;
     if (!valorValido(document.getElementById("valor").value)) return mostrarErro("Informe um valor maior que zero.", "valor"), false;
+    if (!document.getElementById("paga_por").value)
+      return mostrarErro("Informe quem pagou a despesa: Motorista ou Empresa.", "paga_por"), false;
     if (!document.getElementById("fornecedor_externo").checked && !document.getElementById("cod_filial").value)
       return mostrarErro("Informe onde foi feita a despesa: escolha o posto ou marque Fornecedor externo.", "cod_filial"), false;
     const anexosQueFicam = (editando ? editando.arquivos : []).filter(function (a) { return !removidos.has(a.id_arquivo); }).length;
