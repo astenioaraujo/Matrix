@@ -68,6 +68,11 @@
     width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #c7c7c7; border-radius: 8px; font-size: 15px;
   }
   .campo input[type="checkbox"] { width: auto; padding: 0; margin-right: 6px; vertical-align: middle; }
+  .linha-local { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  .linha-local select { flex: 1; min-width: 220px; }
+  .linha-local select:disabled { background: #eee; color: #999; }
+  .campo .check-externo { display: inline-flex; align-items: center; margin: 0; font-weight: 700; white-space: nowrap; cursor: pointer; }
+  .local-externo { color: #6a1b9a; font-weight: 700; }
   .campo textarea { resize: vertical; min-height: 54px; font-family: inherit; }
   .campo-erro { border-color: #b00020 !important; background: #fff0f0 !important; }
   .sugerido { font-size: 12px; color: #1e6b34; font-weight: 700; min-height: 15px; margin-top: 2px; }
@@ -122,6 +127,7 @@
         <th>Carreta</th>
         <th>Conta</th>
         <th>Descritivo</th>
+        <th>Local</th>
         <th>Observação</th>
         <th class="num">Valor (R$)</th>
         <th>Anexos</th>
@@ -137,6 +143,7 @@
         <td>{{ d.carreta or '' }}</td>
         <td><span class="conta-num">{{ d.conta_numero }}</span>{{ d.conta_nome }}</td>
         <td>{{ d.descritivo or '' }}</td>
+        <td>{% if d.fornecedor_externo %}<span class="local-externo">Fornecedor externo</span>{% elif d.cod_filial %}{{ d.cod_filial }} - {{ d.nome_filial or '' }}{% endif %}</td>
         <td class="obs">{{ d.observacao or '' }}</td>
         <td class="num">{{ d.valor|br }}</td>
         <td>
@@ -159,13 +166,13 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="10" class="sem-dados">Nenhuma despesa lançada neste dia.</td></tr>
+      <tr><td colspan="11" class="sem-dados">Nenhuma despesa lançada neste dia.</td></tr>
       {% endfor %}
     </tbody>
     {% if despesas %}
     <tfoot>
       <tr>
-        <td colspan="6">TOTAL DO DIA ({{ despesas|length }} lançamento{{ 's' if despesas|length != 1 }})</td>
+        <td colspan="7">TOTAL DO DIA ({{ despesas|length }} lançamento{{ 's' if despesas|length != 1 }})</td>
         <td class="num">{{ total|br }}</td>
         <td colspan="3"></td>
       </tr>
@@ -247,6 +254,22 @@
         <div class="campo" style="margin-bottom:12px;">
           <label for="observacao">Observação</label>
           <textarea name="observacao" id="observacao" maxlength="300" placeholder="Opcional (ex.: nº da nota, local)"></textarea>
+        </div>
+
+        <div class="campo" style="margin-bottom:12px;">
+          <label for="cod_filial">Onde foi feita a despesa</label>
+          <div class="linha-local">
+            <select name="cod_filial" id="cod_filial" onchange="escolheuPosto()">
+              <option value="">— escolha o posto —</option>
+              {% for f in filiais %}
+                <option value="{{ f.cod_filial }}" {% if not f.ativo %}data-inativo="1"{% endif %}>{{ f.cod_filial }} - {{ f.nome_filial }}</option>
+              {% endfor %}
+            </select>
+            <label class="check-externo">
+              <input type="checkbox" name="fornecedor_externo" value="1" id="fornecedor_externo" onchange="marcouExterno()">
+              Fornecedor externo
+            </label>
+          </div>
         </div>
 
         <div class="campo">
@@ -341,6 +364,10 @@
     selecionar("id_carreta", d.id_carreta);
     selecionar("id_conta_despesa", d.id_conta_despesa);
     montarDescritivos(d.id_descritivo);
+    filtrarInativos("cod_filial", d.cod_filial);
+    selecionar("cod_filial", d.cod_filial);
+    document.getElementById("fornecedor_externo").checked = !!d.fornecedor_externo;
+    marcouExterno();
     document.getElementById("id_cavalo").dataset.tocado = editando ? "1" : "";
     document.getElementById("id_carreta").dataset.tocado = editando ? "1" : "";
     document.getElementById("sugerido").textContent = "";
@@ -352,6 +379,21 @@
 
     document.getElementById("janelaFundo").style.display = "flex";
     setTimeout(function () { document.getElementById(editando ? "valor" : "id_motorista").focus(); }, 50);
+  }
+
+  // Posto OU fornecedor externo: marcar o externo limpa e trava o posto;
+  // escolher um posto desmarca o externo.
+  function marcouExterno() {
+    const externo = document.getElementById("fornecedor_externo").checked;
+    const posto = document.getElementById("cod_filial");
+    if (externo) posto.value = "";
+    posto.disabled = externo;
+  }
+  function escolheuPosto() {
+    if (document.getElementById("cod_filial").value) {
+      document.getElementById("fornecedor_externo").checked = false;
+      document.getElementById("cod_filial").disabled = false;
+    }
   }
 
   function fecharForm() {
@@ -481,6 +523,8 @@
     const desc = document.getElementById("id_descritivo");
     if (desc.options.length > 1 && !desc.value) return mostrarErro("Escolha o descritivo.", "id_descritivo"), false;
     if (!valorValido(document.getElementById("valor").value)) return mostrarErro("Informe um valor maior que zero.", "valor"), false;
+    if (!document.getElementById("fornecedor_externo").checked && !document.getElementById("cod_filial").value)
+      return mostrarErro("Informe onde foi feita a despesa: escolha o posto ou marque Fornecedor externo.", "cod_filial"), false;
     const anexosQueFicam = (editando ? editando.arquivos : []).filter(function (a) { return !removidos.has(a.id_arquivo); }).length;
     const anexosNovos = Array.from(document.querySelectorAll('#inputsArquivos input[data-usado="1"]'))
       .reduce(function (n, i) { return n + (i.files ? i.files.length : 0); }, 0);

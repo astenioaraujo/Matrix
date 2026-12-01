@@ -97,6 +97,11 @@
     <option value="">Todas as carretas</option>
     {% for c in carretas %}<option value="{{ c.id }}" {% if filtros.id_carreta == c.id %}selected{% endif %}>{{ c.placa }}</option>{% endfor %}
   </select>
+  <select name="local" onchange="this.form.submit()">
+    <option value="">Todos os locais</option>
+    <option value="E" {% if local == 'E' %}selected{% endif %}>Fornecedor externo</option>
+    {% for f in filiais %}<option value="{{ f.cod_filial }}" {% if local == f.cod_filial|string %}selected{% endif %}>{{ f.cod_filial }} - {{ f.nome_filial }}</option>{% endfor %}
+  </select>
   <select name="id_conta_despesa" onchange="this.form.submit()">
     <option value="">Todas as contas</option>
     {% for c in contas %}<option value="{{ c.id }}" {% if filtros.id_conta_despesa == c.id %}selected{% endif %}>{{ c.numero }} - {{ c.nome }}</option>{% endfor %}
@@ -157,13 +162,13 @@
     <thead>
       <tr>
         <th>Motorista</th><th>Cavalo</th><th>Carreta</th><th>Conta</th><th>Descritivo</th>
-        <th>Observação</th><th class="num">Valor (R$)</th><th>Anexos</th><th>Lançado por</th>
+        <th>Local</th><th>Observação</th><th class="num">Valor (R$)</th><th>Anexos</th><th>Lançado por</th>
       </tr>
     </thead>
     <tbody>
       {% for dia in dias %}
         <tr class="dia">
-          <td colspan="9">
+          <td colspan="10">
             {{ dia.data.strftime('%d/%m/%Y') }} - {{ dia.dia_semana }}
             {% if pode_lancar %}<a href="{{ url_for('logistica.lancar_despesas', data=dia.data.isoformat()) }}">abrir no lançamento →</a>{% endif %}
           </td>
@@ -175,6 +180,7 @@
           <td>{{ d.carreta or '' }}</td>
           <td><span class="conta-num">{{ d.conta_numero }}</span>{{ d.conta_nome }}</td>
           <td>{{ d.descritivo or '' }}</td>
+          <td>{% if d.fornecedor_externo %}<span style="color:#6a1b9a;font-weight:700;">Fornecedor externo</span>{% elif d.cod_filial %}{{ d.cod_filial }} - {{ d.nome_filial or '' }}{% endif %}</td>
           <td class="obs">{{ d.observacao or '' }}</td>
           <td class="num">{{ d.valor|br }}</td>
           <td>
@@ -190,18 +196,18 @@
         </tr>
         {% endfor %}
         <tr class="subtotal">
-          <td colspan="6">Total do dia</td>
+          <td colspan="7">Total do dia</td>
           <td class="num">{{ dia.total|br }}</td>
           <td colspan="2"></td>
         </tr>
-        <tr class="espaco"><td colspan="9"></td></tr>
+        <tr class="espaco"><td colspan="10"></td></tr>
       {% else %}
-        <tr><td colspan="9" class="sem-dados">Nenhuma despesa para os filtros escolhidos.</td></tr>
+        <tr><td colspan="10" class="sem-dados">Nenhuma despesa para os filtros escolhidos.</td></tr>
       {% endfor %}
     </tbody>
     {% if dias %}
     <tfoot>
-      <tr><td colspan="6">TOTAL GERAL</td><td class="num">{{ total|br }}</td><td colspan="2"></td></tr>
+      <tr><td colspan="7">TOTAL GERAL</td><td class="num">{{ total|br }}</td><td colspan="2"></td></tr>
     </tfoot>
     {% endif %}
   </table>
