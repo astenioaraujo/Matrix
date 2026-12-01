@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 34px; font-weight: 800; margin-bottom: 10px; }
+  .empresa { font-size: 22px; margin-bottom: 14px; }
+  .ajuda { color: #555; margin-bottom: 20px; max-width: 900px; }
+  .painel {
+    max-width: 900px; background: #fff; border: 1px solid #d9d9d9; border-radius: 16px;
+    padding: 20px; box-shadow: 0 6px 20px rgba(0,0,0,0.06);
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { border: 1px solid #dcdcdc; padding: 6px 8px; vertical-align: top; }
+  th { background: #f1f1f1; font-weight: 800; text-align: left; }
+  input[type="text"] {
+    width: 100%; box-sizing: border-box; padding: 7px; border: 1px solid #cfcfcf; border-radius: 6px;
+  }
+  .col-num { width: 46px; text-align: center; font-weight: 800; font-size: 17px; }
+  .linha-conta-inativa .col-num, .linha-conta-inativa input[type="text"] { color: #999; }
+  .form-linha { display: flex; gap: 8px; align-items: center; }
+  .form-linha input[type="text"] { flex: 1; }
+  .btn-salvar {
+    padding: 7px 12px; border-radius: 8px; border: 1px solid #1565c0;
+    background: #1565c0; color: #fff; font-weight: 700; cursor: pointer; white-space: nowrap;
+  }
+  .btn-mini {
+    padding: 5px 9px; border-radius: 7px; border: 1px solid #a67c00;
+    background: #fff; color: #7a5b00; font-weight: 700; cursor: pointer; white-space: nowrap;
+  }
+  .btn-excluir {
+    padding: 5px 9px; border-radius: 7px; border: 1px solid #b00020;
+    background: #fff; color: #b00020; font-weight: 700; cursor: pointer;
+  }
+  .descritivos { margin-top: 8px; padding-left: 10px; border-left: 3px solid #f1e3b0; }
+  .descritivos .form-linha { margin-bottom: 5px; font-size: 14px; }
+  .descritivos input[type="text"] { padding: 5px 7px; }
+  .desc-inativo input[type="text"] { color: #999; text-decoration: line-through; }
+  .flash-msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600; max-width: 900px; }
+  .flash-success { background: #e6f4ea; color: #1e6b34; border: 1px solid #b7dfc2; }
+  .flash-error { background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; }
+</style>
+
+<div class="pagina-titulo">Contas de Despesa</div>
+<div class="empresa"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+<div class="ajuda">
+  São sempre <strong>15 contas</strong>, numeradas de 1 a 15. O nome é editável; a conta que não se usa fica
+  <strong>inativa</strong> (some do lançamento). Dentro de cada conta, os <strong>descritivos</strong> detalham
+  a despesa (Combustível → Diesel S10, Diesel Comum…).
+</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div class="flash-msg {% if category == 'success' %}flash-success{% else %}flash-error{% endif %}">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
+
+<div class="painel">
+  <table>
+    <thead>
+      <tr><th class="col-num">Nº</th><th>Conta e descritivos</th></tr>
+    </thead>
+    <tbody>
+      {% for c in contas %}
+      <tr class="{% if not c.ativo %}linha-conta-inativa{% endif %}">
+        <td class="col-num">{{ c.numero }}</td>
+        <td>
+          <form method="post" class="form-linha">
+            <input type="hidden" name="acao" value="conta">
+            <input type="hidden" name="id_conta_despesa" value="{{ c.id }}">
+            <input type="text" name="nome" value="{{ c.nome }}" maxlength="80" required>
+            <label style="white-space:nowrap;"><input type="checkbox" name="ativo" {% if c.ativo %}checked{% endif %}> Ativa</label>
+            <button type="submit" class="btn-salvar">Salvar</button>
+          </form>
+
+          <div class="descritivos">
+            {% for d in c.descritivos %}
+            <div class="form-linha {% if not d.ativo %}desc-inativo{% endif %}">
+              <form method="post" class="form-linha" style="flex:1;">
+                <input type="hidden" name="acao" value="descritivo">
+                <input type="hidden" name="id_conta_despesa" value="{{ c.id }}">
+                <input type="hidden" name="id_descritivo" value="{{ d.id }}">
+                <input type="text" name="nome" value="{{ d.nome }}" maxlength="80" required>
+                <label style="white-space:nowrap;"><input type="checkbox" name="ativo" {% if d.ativo %}checked{% endif %}> Ativo</label>
+                <button type="submit" class="btn-mini">Salvar</button>
+              </form>
+              <form method="post" onsubmit="return confirmarEnvio(this, 'Excluir o descritivo {{ d.nome|e }}?')">
+                <input type="hidden" name="acao" value="excluir_descritivo">
+                <input type="hidden" name="id_descritivo" value="{{ d.id }}">
+                <button type="submit" class="btn-excluir" title="Excluir">×</button>
+              </form>
+            </div>
+            {% endfor %}
+            <form method="post" class="form-linha">
+              <input type="hidden" name="acao" value="descritivo">
+              <input type="hidden" name="id_conta_despesa" value="{{ c.id }}">
+              <input type="text" name="nome" maxlength="80" placeholder="Novo descritivo…" required>
+              <button type="submit" class="btn-mini">+ Incluir</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% endblock %}

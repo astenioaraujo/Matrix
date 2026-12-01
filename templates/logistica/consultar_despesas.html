@@ -1,0 +1,225 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 34px; font-weight: 800; margin-bottom: 10px; }
+  .empresa { font-size: 22px; margin-bottom: 20px; }
+
+  .filtro { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+  .filtro label { font-weight: 700; }
+  .filtro select, .filtro input {
+    padding: 7px 9px; border-radius: 8px; border: 1px solid #c7c7c7; background: #fff; font-size: 14px;
+  }
+  .filtro .separador { width: 14px; }
+  /* Mesmas setas do matricial. */
+  .btn-mes-nav {
+    width: 38px; height: 38px; box-sizing: border-box; border: 1px solid #c7c7c7; border-radius: 9px;
+    background: #c8e6c9; color: #111; font-size: 18px; font-weight: 900;
+    display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+  }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+  .btn-limpar { color: #555; font-weight: 700; margin-left: 6px; }
+
+  .cartoes { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 20px; }
+  .cartao-total {
+    background: #a67c00; color: #fff; border-radius: 12px; padding: 12px 18px; min-width: 200px;
+    text-shadow: 0 1px 1px rgba(0,0,0,0.25);
+  }
+  .cartao-total .rotulo { font-size: 13px; font-weight: 700; opacity: .9; }
+  .cartao-total .valor { font-size: 26px; font-weight: 800; }
+
+  .resumos { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 24px; }
+  .bloco-titulo { font-weight: 800; font-size: 15px; margin-bottom: 6px; }
+
+  table.grade { border-collapse: collapse; font-size: 13px; background: #fff; }
+  table.grade th, table.grade td { border: 1px solid #d0d0d0; padding: 5px 7px; white-space: nowrap; }
+  table.grade th { background: #e9e9e9; font-weight: 800; text-align: left; }
+  table.grade td.num, table.grade th.num { text-align: right; }
+  table.grade td.obs { white-space: normal; min-width: 160px; color: #444; }
+  table.grade tbody tr.linha:nth-child(even) td { background: #fafafa; }
+  table.grade tbody tr.linha:hover td { background: #fff8dc; }
+  table.grade tr.dia td {
+    background: #5d4400; color: #fff; font-weight: 800; font-size: 13px;
+  }
+  table.grade tr.dia a { color: #ffe08a; font-weight: 700; margin-left: 10px; }
+  table.grade tr.subtotal td { background: #fff3c4; font-weight: 800; }
+  table.grade tfoot td { background: #f7d774; font-weight: 800; font-size: 14px; }
+  table.grade .espaco td { border: none; height: 10px; background: transparent !important; }
+  .grade-detalhe { width: 100%; max-width: 1300px; }
+  .conta-num {
+    display: inline-block; min-width: 20px; padding: 1px 5px; margin-right: 5px; border-radius: 5px;
+    background: #a67c00; color: #fff; font-weight: 800; text-align: center; font-size: 12px;
+  }
+  .barra { height: 9px; background: #e0c060; border-radius: 4px; display: inline-block; vertical-align: middle; }
+  .anexo-link { text-decoration: none; margin-right: 4px; font-size: 15px; cursor: pointer; }
+  .sem-dados { padding: 16px; color: #666; font-weight: 700; }
+
+  .foto-fundo { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.8); z-index: 1100; align-items: center; justify-content: center; flex-direction: column; }
+  .foto-fundo img { max-width: 94vw; max-height: 86vh; border-radius: 8px; background: #fff; }
+  .foto-fundo a { color: #fff; margin-top: 10px; }
+</style>
+
+<div class="pagina-titulo">Consultar Despesas</div>
+<div class="empresa"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div style="padding:10px 14px;border-radius:8px;margin-bottom:15px;font-weight:600;
+                {% if category == 'success' %}background:#e6f4ea;color:#1e6b34;{% else %}background:#fdeaea;color:#9f2f2f;{% endif %}">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
+
+<form method="get" class="filtro">
+  <a class="btn-mes-nav" href="{{ url_anterior }}" title="Anterior">←</a>
+  <label for="mes">Mês:</label>
+  <select id="mes" name="mes" onchange="this.form.submit()">
+    <option value="" {% if not mes %}selected{% endif %}>Todos</option>
+    {% for nome in nomes_meses %}
+      <option value="{{ loop.index }}" {% if mes == loop.index %}selected{% endif %}>{{ nome }}</option>
+    {% endfor %}
+  </select>
+  <label for="ano">Ano:</label>
+  <input type="number" id="ano" name="ano" value="{{ ano }}" style="width:90px;" onchange="this.form.submit()">
+  <a class="btn-mes-nav" href="{{ url_proximo }}" title="Próximo">→</a>
+
+  <span class="separador"></span>
+  <select name="id_motorista" onchange="this.form.submit()">
+    <option value="">Todos os motoristas</option>
+    {% for m in motoristas %}<option value="{{ m.id }}" {% if filtros.id_motorista == m.id %}selected{% endif %}>{{ m.nome }}</option>{% endfor %}
+  </select>
+  <select name="id_cavalo" onchange="this.form.submit()">
+    <option value="">Todos os cavalos</option>
+    {% for c in cavalos %}<option value="{{ c.id }}" {% if filtros.id_cavalo == c.id %}selected{% endif %}>{{ c.placa }}</option>{% endfor %}
+  </select>
+  <select name="id_carreta" onchange="this.form.submit()">
+    <option value="">Todas as carretas</option>
+    {% for c in carretas %}<option value="{{ c.id }}" {% if filtros.id_carreta == c.id %}selected{% endif %}>{{ c.placa }}</option>{% endfor %}
+  </select>
+  <select name="id_conta_despesa" onchange="this.form.submit()">
+    <option value="">Todas as contas</option>
+    {% for c in contas %}<option value="{{ c.id }}" {% if filtros.id_conta_despesa == c.id %}selected{% endif %}>{{ c.numero }} - {{ c.nome }}</option>{% endfor %}
+  </select>
+  <a class="btn-limpar" href="{{ url_for('logistica.consultar_despesas', ano=ano, mes=mes or '') }}">Limpar filtros</a>
+  <noscript><button type="submit">Aplicar</button></noscript>
+</form>
+
+<div class="cartoes">
+  <div class="cartao-total">
+    <div class="rotulo">TOTAL DO PERÍODO</div>
+    <div class="valor">R$ {{ total|br }}</div>
+  </div>
+  <div class="cartao-total" style="background:#8a6700;">
+    <div class="rotulo">LANÇAMENTOS</div>
+    <div class="valor">{{ qtd }}</div>
+  </div>
+</div>
+
+{% if resumo_contas %}
+<div class="resumos">
+  <div>
+    <div class="bloco-titulo">Por conta</div>
+    <table class="grade">
+      <thead><tr><th>Conta</th><th class="num">Valor (R$)</th><th class="num">%</th><th></th></tr></thead>
+      <tbody>
+        {% for r in resumo_contas %}
+        <tr class="linha">
+          <td><span class="conta-num">{{ r.numero }}</span>{{ r.nome }}</td>
+          <td class="num">{{ r.valor|br }}</td>
+          <td class="num">{{ "%.1f"|format(r.pct)|replace(".", ",") }}</td>
+          <td style="width:120px;"><span class="barra" style="width: {{ (r.pct * 1.1)|round(0) }}px;"></span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr><td>TOTAL</td><td class="num">{{ total|br }}</td><td class="num">100,0</td><td></td></tr></tfoot>
+    </table>
+  </div>
+
+  <div>
+    <div class="bloco-titulo">Por motorista</div>
+    <table class="grade">
+      <thead><tr><th>Motorista</th><th class="num">Valor (R$)</th></tr></thead>
+      <tbody>
+        {% for r in resumo_motoristas %}
+        <tr class="linha"><td>{{ r.nome }}</td><td class="num">{{ r.valor|br }}</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr><td>TOTAL</td><td class="num">{{ total|br }}</td></tr></tfoot>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<div class="bloco-titulo">Lançamentos</div>
+<div style="overflow-x:auto; max-width:1300px;">
+  <table class="grade grade-detalhe">
+    <thead>
+      <tr>
+        <th>Motorista</th><th>Cavalo</th><th>Carreta</th><th>Conta</th><th>Descritivo</th>
+        <th>Observação</th><th class="num">Valor (R$)</th><th>Anexos</th><th>Lançado por</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for dia in dias %}
+        <tr class="dia">
+          <td colspan="9">
+            {{ dia.data.strftime('%d/%m/%Y') }} - {{ dia.dia_semana }}
+            {% if pode_lancar %}<a href="{{ url_for('logistica.lancar_despesas', data=dia.data.isoformat()) }}">abrir no lançamento →</a>{% endif %}
+          </td>
+        </tr>
+        {% for d in dia.linhas %}
+        <tr class="linha">
+          <td>{{ d.motorista or '' }}</td>
+          <td>{{ d.cavalo or '' }}</td>
+          <td>{{ d.carreta or '' }}</td>
+          <td><span class="conta-num">{{ d.conta_numero }}</span>{{ d.conta_nome }}</td>
+          <td>{{ d.descritivo or '' }}</td>
+          <td class="obs">{{ d.observacao or '' }}</td>
+          <td class="num">{{ d.valor|br }}</td>
+          <td>
+            {% for a in d.arquivos %}
+              {% if a.tipo == 'pdf' %}
+                <a class="anexo-link" href="{{ a.url }}" target="_blank" title="{{ a.nome_original }}">📄</a>
+              {% else %}
+                <a class="anexo-link" onclick="verFoto('{{ a.url }}')" title="{{ a.nome_original }}">🖼</a>
+              {% endif %}
+            {% endfor %}
+          </td>
+          <td>{{ d.usuario or '' }}</td>
+        </tr>
+        {% endfor %}
+        <tr class="subtotal">
+          <td colspan="6">Total do dia</td>
+          <td class="num">{{ dia.total|br }}</td>
+          <td colspan="2"></td>
+        </tr>
+        <tr class="espaco"><td colspan="9"></td></tr>
+      {% else %}
+        <tr><td colspan="9" class="sem-dados">Nenhuma despesa para os filtros escolhidos.</td></tr>
+      {% endfor %}
+    </tbody>
+    {% if dias %}
+    <tfoot>
+      <tr><td colspan="6">TOTAL GERAL</td><td class="num">{{ total|br }}</td><td colspan="2"></td></tr>
+    </tfoot>
+    {% endif %}
+  </table>
+</div>
+
+<div class="foto-fundo" id="fotoFundo" onclick="fecharFoto()">
+  <img id="fotoImg" src="" alt="">
+  <a id="fotoLink" href="#" target="_blank" onclick="event.stopPropagation()">abrir em tamanho real</a>
+</div>
+
+<script>
+  function verFoto(url) {
+    document.getElementById("fotoImg").src = url;
+    document.getElementById("fotoLink").href = url;
+    document.getElementById("fotoFundo").style.display = "flex";
+  }
+  function fecharFoto() { document.getElementById("fotoFundo").style.display = "none"; }
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") fecharFoto(); });
+</script>
+
+{% endblock %}

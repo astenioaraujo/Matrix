@@ -5,7 +5,8 @@ A distribuidora é o cadastro de Operações (fornecedores_combustiveis) e o
 preço sugerido na composição sai de precos_compra — a mesma rotina de
 Operações → Informar Preço de Compra.
 """
-from datetime import datetime
+import os
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
@@ -14,6 +15,13 @@ from psycopg2.extras import RealDictCursor
 
 from db import get_connection
 from security_helpers import permissao_obrigatoria, usuario_tem_permissao
+from services.imagem import preparar_foto_reduzida, preparar_imagem_para_upload
+from services.pdf_reducao import preparar_pdf_reduzido
+from services.supabase_storage import (
+    upload_arquivo as storage_upload,
+    url_publica as storage_url,
+    deletar_arquivo as storage_deletar,
+)
 
 logistica_bp = Blueprint("logistica", __name__, url_prefix="/logistica")
 
@@ -67,6 +75,7 @@ def _inteiro(texto):
 def menu_logistica():
     superusuario = session.get("tipo_global") == "superusuario"
     pode = {
+        "DESPESAS": _pode_despesas_algum(),
         "CARREGAMENTOS": _pode("CARREGAMENTOS"),
         "CONFIGURACOES": _pode("CONFIGURACOES"),
         "PRECO_COMPRA": superusuario or usuario_tem_permissao(
@@ -653,3 +662,800 @@ def api_precos_compra():
     finally:
         cur.close()
         conn.close()
+
+
+# ------------------------------------------------------------------
+# DESPESAS (01/12/2026)
+#
+# Despesa do caminhão lançada dia a dia: motorista, cavalo, carreta, conta
+# (fixa de 1 a 15 por empresa), descritivo, valor e anexos (foto ou PDF,
+# reduzidos no envio). Total e resumos são calculados na consulta.
+# ------------------------------------------------------------------
+
+QTD_CONTAS_DESPESA = 15
+BUCKET_DESPESAS = "logistica-despesas"
+EXTENSOES_IMAGEM_DESPESA = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
+EXTENSOES_PDF_DESPESA = {".pdf"}
+
+# Ponto de partida de cada empresa (lista do Jefferson, 01/12/2026). A tela
+# cria as 15 na primeira abertura; depois disso o nome é editável e o número
+# é a identidade. De 9 a 15 nascem inativas, como reserva.
+CONTAS_DESPESAS_PADRAO = {
+    1: "Salário",
+    2: "Diária",
+    3: "Combustível",
+    4: "Manutenção - Mão de Obra",
+    5: "Manutenção - Peças",
+    6: "Pneus",
+    7: "Pedágios",
+    8: "Gerais",
+}
+DESCRITIVO_GERAL = "Geral"  # em toda conta (01/12/2026)
+DESCRITIVOS_PADRAO = {
+    1: ["Salário"],
+    2: ["Diária"],
+    3: ["Diesel S10", "Diesel Comum", "Arla"],
+    4: ["Manutenção Mão de Obra"],
+    5: ["Peças Carreta", "Lubrificação"],
+    6: ["Borracharia"],
+    7: ["Pedágio"],
+    8: ["Extintor de Incêndio", "Itens para o Motorista"],
+}
+
+
+def _tipo_arquivo_despesa(nome):
+    extensao = os.path.splitext(nome or "")[1].lower()
+    if extensao in EXTENSOES_IMAGEM_DESPESA:
+        return "imagem"
+    if extensao in EXTENSOES_PDF_DESPESA:
+        return "pdf"
+    return None
+
+
+def _garantir_contas_despesa(cur, cod_empresa):
+    """Cria as 15 contas (e os descritivos de partida) na primeira vez.
+    Idempotente: conta que já existe não é tocada."""
+    cur.execute(
+        "SELECT numero FROM logistica_contas_despesas WHERE cod_empresa = %s",
+        (cod_empresa,),
+    )
+    existentes = {r["numero"] for r in cur.fetchall()}
+    if len(existentes) >= QTD_CONTAS_DESPESA:
+        return False
+    for numero in range(1, QTD_CONTAS_DESPESA + 1):
+        if numero in existentes:
+            continue
+        nome = CONTAS_DESPESAS_PADRAO.get(numero, f"Conta {numero:02d}")
+        cur.execute(
+            """
+            INSERT INTO logistica_contas_despesas (cod_empresa, numero, nome, ativo)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT DO NOTHING
+            RETURNING id_conta_despesa
+            """,
+            (cod_empresa, numero, nome, numero in CONTAS_DESPESAS_PADRAO),
+        )
+        linha = cur.fetchone()
+        if linha:
+            # "Geral" em toda conta, última opção da lista: nenhuma fica sem opção.
+            cur.execute(
+                """
+                INSERT INTO logistica_despesas_descritivos
+                    (cod_empresa, id_conta_despesa, nome, ordem)
+                VALUES (%s, %s, %s, 1000)
+                ON CONFLICT DO NOTHING
+                """,
+                (cod_empresa, linha["id_conta_despesa"], DESCRITIVO_GERAL),
+            )
+            for ordem, descritivo in enumerate(DESCRITIVOS_PADRAO.get(numero, []), start=1):
+                cur.execute(
+                    """
+                    INSERT INTO logistica_despesas_descritivos
+                        (cod_empresa, id_conta_despesa, nome, ordem)
+                    VALUES (%s, %s, %s, %s)
+                    ON CONFLICT DO NOTHING
+                    """,
+                    (cod_empresa, linha["id_conta_despesa"], descritivo, ordem * 10),
+                )
+    return True
+
+
+def _contas_e_descritivos(cur, cod_empresa):
+    cur.execute(
+        """
+        SELECT id_conta_despesa AS id, numero, nome, ativo
+        FROM logistica_contas_despesas
+        WHERE cod_empresa = %s
+        ORDER BY numero
+        """,
+        (cod_empresa,),
+    )
+    contas = cur.fetchall() or []
+    cur.execute(
+        """
+        SELECT id_descritivo AS id, id_conta_despesa, nome, ativo, ordem
+        FROM logistica_despesas_descritivos
+        WHERE cod_empresa = %s
+        ORDER BY ordem, nome
+        """,
+        (cod_empresa,),
+    )
+    por_conta = {}
+    for d in cur.fetchall() or []:
+        por_conta.setdefault(d["id_conta_despesa"], []).append(d)
+    for c in contas:
+        c["descritivos"] = por_conta.get(c["id"], [])
+    return contas
+
+
+def _veiculos_e_motoristas(cur, cod_empresa):
+    cur.execute("""
+        SELECT id_motorista AS id, nome, ativo FROM logistica_motoristas
+        WHERE cod_empresa = %s ORDER BY ativo DESC, nome
+    """, (cod_empresa,))
+    motoristas = cur.fetchall() or []
+    cur.execute("""
+        SELECT id_cavalo AS id, placa, ativo FROM logistica_cavalos
+        WHERE cod_empresa = %s ORDER BY ativo DESC, placa
+    """, (cod_empresa,))
+    cavalos = cur.fetchall() or []
+    cur.execute("""
+        SELECT id_carreta AS id, placa, ativo FROM logistica_carretas
+        WHERE cod_empresa = %s ORDER BY ativo DESC, placa
+    """, (cod_empresa,))
+    carretas = cur.fetchall() or []
+    return motoristas, cavalos, carretas
+
+
+SQL_DESPESAS = """
+    SELECT d.id_despesa, d.data_despesa, d.valor, d.observacao,
+           d.id_motorista, d.id_cavalo, d.id_carreta, d.id_conta_despesa, d.id_descritivo,
+           m.nome AS motorista, cv.placa AS cavalo, cr.placa AS carreta,
+           c.numero AS conta_numero, c.nome AS conta_nome, ds.nome AS descritivo,
+           u.nome AS usuario
+    FROM logistica_despesas d
+    JOIN logistica_contas_despesas c ON c.id_conta_despesa = d.id_conta_despesa
+    LEFT JOIN logistica_despesas_descritivos ds ON ds.id_descritivo = d.id_descritivo
+    LEFT JOIN logistica_motoristas m ON m.id_motorista = d.id_motorista
+    LEFT JOIN logistica_cavalos cv ON cv.id_cavalo = d.id_cavalo
+    LEFT JOIN logistica_carretas cr ON cr.id_carreta = d.id_carreta
+    LEFT JOIN usuarios u ON u.id_usuario = d.id_usuario
+"""
+
+
+def _anexar_arquivos(cur, despesas):
+    """Põe em cada despesa a lista dos seus anexos, com a URL pública."""
+    ids = [d["id_despesa"] for d in despesas]
+    por_despesa = {}
+    if ids:
+        cur.execute(
+            """
+            SELECT id_arquivo, id_despesa, tipo, arquivo, nome_original,
+                   tamanho_bytes, tamanho_original_bytes
+            FROM logistica_despesas_arquivos
+            WHERE id_despesa = ANY(%s)
+            ORDER BY id_arquivo
+            """,
+            (ids,),
+        )
+        for a in cur.fetchall() or []:
+            a["url"] = storage_url(a["arquivo"], bucket=BUCKET_DESPESAS)
+            por_despesa.setdefault(a["id_despesa"], []).append(a)
+    for d in despesas:
+        d["arquivos"] = por_despesa.get(d["id_despesa"], [])
+    return despesas
+
+
+def _pode_despesas_algum():
+    return any(_pode(o) for o in ("MENU_DESPESAS", "LANCAR_DESPESAS", "CONSULTAR_DESPESAS", "CONTAS_DESPESAS"))
+
+
+@logistica_bp.route("/despesas")
+def menu_despesas():
+    """Abre com o menu ou com qualquer uma das opções de dentro."""
+    if "id_usuario" not in session:
+        return redirect(url_for("auth.index"))
+    if "cod_empresa" not in session:
+        return redirect(url_for("auth.escolher_empresa"))
+    if not _pode_despesas_algum():
+        flash("Você não tem permissão para acessar esta opção.", "error")
+        return redirect(url_for("logistica.menu_logistica"))
+    return render_template(
+        "logistica/menu_despesas.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        pode={o: _pode(o) for o in ("LANCAR_DESPESAS", "CONSULTAR_DESPESAS", "CONTAS_DESPESAS")},
+        url_voltar=url_for("logistica.menu_logistica"),
+    )
+
+
+# ----------------------------- contas -----------------------------
+
+@logistica_bp.route("/despesas/contas", methods=["GET", "POST"])
+@permissao_obrigatoria("LOGISTICA", "CONTAS_DESPESAS", redirecionar_para="logistica.menu_despesas")
+def contas_despesas():
+    cod_empresa = _empresa()
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        if _garantir_contas_despesa(cur, cod_empresa):
+            conn.commit()
+
+        if request.method == "POST":
+            acao = request.form.get("acao")
+            if acao == "conta":
+                id_conta = _inteiro(request.form.get("id_conta_despesa"))
+                nome = " ".join((request.form.get("nome") or "").split())
+                ativo = request.form.get("ativo") == "on"
+                if not nome:
+                    flash("Informe o nome da conta.", "error")
+                else:
+                    cur.execute(
+                        """
+                        UPDATE logistica_contas_despesas
+                        SET nome = %s, ativo = %s, atualizado_em = NOW()
+                        WHERE id_conta_despesa = %s AND cod_empresa = %s
+                        """,
+                        (nome[:80], ativo, id_conta, cod_empresa),
+                    )
+                    conn.commit()
+                    flash("Conta salva." if cur.rowcount else "Conta não encontrada.",
+                          "success" if cur.rowcount else "error")
+
+            elif acao == "descritivo":
+                id_conta = _inteiro(request.form.get("id_conta_despesa"))
+                id_descritivo = _inteiro(request.form.get("id_descritivo"))
+                nome = " ".join((request.form.get("nome") or "").split())
+                ativo = request.form.get("ativo") == "on" or not id_descritivo
+                if not nome:
+                    flash("Informe o descritivo.", "error")
+                elif id_descritivo:
+                    cur.execute(
+                        """
+                        UPDATE logistica_despesas_descritivos
+                        SET nome = %s, ativo = %s, atualizado_em = NOW()
+                        WHERE id_descritivo = %s AND cod_empresa = %s
+                        """,
+                        (nome[:80], ativo, id_descritivo, cod_empresa),
+                    )
+                    conn.commit()
+                    flash("Descritivo salvo.", "success")
+                else:
+                    cur.execute(
+                        """
+                        SELECT 1 FROM logistica_contas_despesas
+                        WHERE id_conta_despesa = %s AND cod_empresa = %s
+                        """,
+                        (id_conta, cod_empresa),
+                    )
+                    if not cur.fetchone():
+                        flash("Conta não encontrada.", "error")
+                    else:
+                        cur.execute(
+                            """
+                            INSERT INTO logistica_despesas_descritivos
+                                (cod_empresa, id_conta_despesa, nome, ordem)
+                            VALUES (%s, %s, %s,
+                                    -- antes do "Geral" (ordem 1000), que fica sempre por último
+                                    (SELECT COALESCE(max(ordem), 0) + 10
+                                     FROM logistica_despesas_descritivos
+                                     WHERE cod_empresa = %s AND id_conta_despesa = %s AND ordem < 1000))
+                            """,
+                            (cod_empresa, id_conta, nome[:80], cod_empresa, id_conta),
+                        )
+                        conn.commit()
+                        flash(f"Descritivo {nome} incluído.", "success")
+
+            elif acao == "excluir_descritivo":
+                id_descritivo = _inteiro(request.form.get("id_descritivo"))
+                cur.execute(
+                    "SELECT 1 FROM logistica_despesas WHERE id_descritivo = %s LIMIT 1",
+                    (id_descritivo,),
+                )
+                if cur.fetchone():
+                    flash("Esse descritivo já foi usado em despesa: desmarque Ativo em vez de excluir.", "error")
+                else:
+                    cur.execute(
+                        "DELETE FROM logistica_despesas_descritivos WHERE id_descritivo = %s AND cod_empresa = %s",
+                        (id_descritivo, cod_empresa),
+                    )
+                    conn.commit()
+                    flash("Descritivo excluído.", "success")
+
+            return redirect(url_for("logistica.contas_despesas"))
+
+        contas = _contas_e_descritivos(cur, cod_empresa)
+    except Exception as e:
+        conn.rollback()
+        if "uq_logistica_despesas_descritivos_nome" in str(e):
+            flash("Esse descritivo já existe nessa conta.", "error")
+        else:
+            flash(f"Erro ao salvar: {e}", "error")
+        return redirect(url_for("logistica.contas_despesas"))
+    finally:
+        cur.close()
+        conn.close()
+
+    return render_template(
+        "logistica/contas_despesas.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        contas=contas,
+        url_voltar=url_for("logistica.menu_despesas"),
+    )
+
+
+# ----------------------------- lançar -----------------------------
+
+def _data_param(texto, padrao):
+    try:
+        return date.fromisoformat((texto or "").strip())
+    except ValueError:
+        return padrao
+
+
+@logistica_bp.route("/despesas/lancar")
+@permissao_obrigatoria("LOGISTICA", "LANCAR_DESPESAS", redirecionar_para="logistica.menu_despesas")
+def lancar_despesas():
+    cod_empresa = _empresa()
+    data_sel = _data_param(request.args.get("data"), _hoje_br())
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        if _garantir_contas_despesa(cur, cod_empresa):
+            conn.commit()
+        contas = _contas_e_descritivos(cur, cod_empresa)
+        motoristas, cavalos, carretas = _veiculos_e_motoristas(cur, cod_empresa)
+        cur.execute(
+            SQL_DESPESAS + """
+            WHERE d.cod_empresa = %s AND d.data_despesa = %s
+            ORDER BY d.id_despesa
+            """,
+            (cod_empresa, data_sel),
+        )
+        despesas = _anexar_arquivos(cur, cur.fetchall() or [])
+    finally:
+        cur.close()
+        conn.close()
+
+    total = sum((d["valor"] for d in despesas), Decimal("0"))
+    # O que a janela de edição precisa, em tipos que o JSON leva sem susto
+    # (date viraria "Tue, 01 Dec…" e Decimal viraria texto).
+    despesas_js = [
+        {
+            "id_despesa": d["id_despesa"],
+            "data_despesa": d["data_despesa"].isoformat(),
+            "valor": float(d["valor"]),
+            "observacao": d["observacao"],
+            "id_motorista": d["id_motorista"],
+            "id_cavalo": d["id_cavalo"],
+            "id_carreta": d["id_carreta"],
+            "id_conta_despesa": d["id_conta_despesa"],
+            "id_descritivo": d["id_descritivo"],
+            "arquivos": [
+                {k: a[k] for k in ("id_arquivo", "tipo", "url", "nome_original", "tamanho_bytes")}
+                for a in d["arquivos"]
+            ],
+        }
+        for d in despesas
+    ]
+    return render_template(
+        "logistica/lancar_despesas.html",
+        despesas_js=despesas_js,
+        nome_empresa=session.get("nome_empresa", ""),
+        data_sel=data_sel,
+        data_anterior=data_sel - timedelta(days=1),
+        data_proxima=data_sel + timedelta(days=1),
+        dia_semana=DIAS_SEMANA[data_sel.weekday()],
+        contas=contas,
+        motoristas=motoristas,
+        cavalos=cavalos,
+        carretas=carretas,
+        despesas=despesas,
+        total=total,
+        url_voltar=url_for("logistica.menu_despesas"),
+    )
+
+
+DIAS_SEMANA = ["Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira",
+               "Sexta-feira", "Sábado", "Domingo"]
+
+
+@logistica_bp.route("/api/despesas/sugestao")
+@permissao_obrigatoria("LOGISTICA", "LANCAR_DESPESAS", redirecionar_para="logistica.menu_despesas")
+def api_sugestao_despesa():
+    """Cavalo e carreta do último lançamento do motorista — a despesa mais
+    recente com algum dos dois e, sem nenhuma, o último carregamento."""
+    id_motorista = _inteiro(request.args.get("id_motorista"))
+    if not id_motorista:
+        return {"ok": True, "id_cavalo": None, "id_carreta": None}
+    cod_empresa = _empresa()
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute(
+            """
+            SELECT id_cavalo, id_carreta, 'despesa' AS origem FROM logistica_despesas
+            WHERE cod_empresa = %s AND id_motorista = %s
+              AND (id_cavalo IS NOT NULL OR id_carreta IS NOT NULL)
+            ORDER BY data_despesa DESC, id_despesa DESC
+            LIMIT 1
+            """,
+            (cod_empresa, id_motorista),
+        )
+        linha = cur.fetchone()
+        if not linha:
+            cur.execute(
+                """
+                SELECT id_cavalo, id_carreta, 'carregamento' AS origem FROM logistica_carregamentos
+                WHERE cod_empresa = %s AND id_motorista = %s
+                  AND (id_cavalo IS NOT NULL OR id_carreta IS NOT NULL)
+                ORDER BY COALESCE(data_carregamento, data_pedido) DESC, id_carregamento DESC
+                LIMIT 1
+                """,
+                (cod_empresa, id_motorista),
+            )
+            linha = cur.fetchone()
+        linha = linha or {}
+        return {"ok": True, "id_cavalo": linha.get("id_cavalo"),
+                "id_carreta": linha.get("id_carreta"), "origem": linha.get("origem")}
+    finally:
+        cur.close()
+        conn.close()
+
+
+@logistica_bp.route("/despesas/salvar", methods=["POST"])
+@permissao_obrigatoria("LOGISTICA", "LANCAR_DESPESAS", redirecionar_para="logistica.menu_despesas")
+def salvar_despesa():
+    """Inclui ou edita uma despesa. A tela envia por XMLHttpRequest e, na
+    recusa, fica onde está com tudo o que foi digitado (lição da Drenagem)."""
+    cod_empresa = _empresa()
+    form = request.form
+
+    def falhar(mensagem, campo=None, status=400):
+        return {"ok": False, "erro": mensagem, "campo": campo}, status
+
+    id_despesa = _inteiro(form.get("id_despesa"))
+    try:
+        data_despesa = date.fromisoformat((form.get("data_despesa") or "").strip())
+    except ValueError:
+        return falhar("Informe a data.", "data_despesa")
+    if data_despesa > _hoje_br():
+        return falhar("A data da despesa não pode ser futura.", "data_despesa")
+
+    id_motorista = _inteiro(form.get("id_motorista"))
+    id_cavalo = _inteiro(form.get("id_cavalo"))
+    id_carreta = _inteiro(form.get("id_carreta"))
+    id_conta = _inteiro(form.get("id_conta_despesa"))
+    id_descritivo = _inteiro(form.get("id_descritivo"))
+    observacao = " ".join((form.get("observacao") or "").split())[:300] or None
+    valor = _decimal_br(form.get("valor"))
+    reduzir = form.get("reduzir") == "1"
+    remover = {int(x) for x in form.getlist("remover_arquivo") if str(x).isdigit()}
+
+    if not id_motorista:
+        return falhar("Escolha o motorista.", "id_motorista")
+    if not id_conta:
+        return falhar("Escolha a conta de despesa.", "id_conta_despesa")
+    if valor is None or valor <= 0:
+        return falhar("Informe um valor maior que zero.", "valor")
+
+    arquivos = [a for a in request.files.getlist("arquivos") if a and a.filename]
+    classificados = []
+    for a in arquivos:
+        tipo = _tipo_arquivo_despesa(a.filename)
+        if tipo is None:
+            return falhar(f"Formato não aceito em '{a.filename}'. Envie foto (jpg, png, webp, heic) ou PDF.")
+        classificados.append((a, tipo))
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    uploads = []
+    try:
+        # Tudo o que veio da tela é conferido contra a empresa.
+        def existe(tabela, pk, valor_id):
+            if not valor_id:
+                return True
+            cur.execute(f"SELECT 1 FROM {tabela} WHERE {pk} = %s AND cod_empresa = %s", (valor_id, cod_empresa))
+            return cur.fetchone() is not None
+
+        if not existe("logistica_motoristas", "id_motorista", id_motorista):
+            return falhar("Motorista não encontrado.", "id_motorista")
+        if not existe("logistica_cavalos", "id_cavalo", id_cavalo):
+            return falhar("Cavalo não encontrado.", "id_cavalo")
+        if not existe("logistica_carretas", "id_carreta", id_carreta):
+            return falhar("Carreta não encontrada.", "id_carreta")
+
+        cur.execute(
+            """
+            SELECT c.id_conta_despesa,
+                   EXISTS (SELECT 1 FROM logistica_despesas_descritivos d
+                           WHERE d.id_conta_despesa = c.id_conta_despesa AND d.ativo) AS tem_descritivo
+            FROM logistica_contas_despesas c
+            WHERE c.id_conta_despesa = %s AND c.cod_empresa = %s
+            """,
+            (id_conta, cod_empresa),
+        )
+        conta = cur.fetchone()
+        if not conta:
+            return falhar("Conta de despesa não encontrada.", "id_conta_despesa")
+        if id_descritivo:
+            cur.execute(
+                """
+                SELECT 1 FROM logistica_despesas_descritivos
+                WHERE id_descritivo = %s AND id_conta_despesa = %s AND cod_empresa = %s
+                """,
+                (id_descritivo, id_conta, cod_empresa),
+            )
+            if not cur.fetchone():
+                return falhar("O descritivo não é dessa conta.", "id_descritivo")
+        elif conta["tem_descritivo"]:
+            return falhar("Escolha o descritivo.", "id_descritivo")
+
+        if id_despesa:
+            cur.execute(
+                "SELECT 1 FROM logistica_despesas WHERE id_despesa = %s AND cod_empresa = %s FOR UPDATE",
+                (id_despesa, cod_empresa),
+            )
+            if not cur.fetchone():
+                return falhar("Despesa não encontrada (pode ter sido excluída).", status=404)
+
+        # Anexo é obrigatório (pedido do cliente, 01/12/2026): toda despesa tem
+        # o comprovante. Na edição contam os que ficam mais os que chegam.
+        restantes = 0
+        if id_despesa:
+            cur.execute(
+                """
+                SELECT count(*) AS n FROM logistica_despesas_arquivos
+                WHERE id_despesa = %s AND NOT (id_arquivo = ANY(%s))
+                """,
+                (id_despesa, list(remover)),
+            )
+            restantes = cur.fetchone()["n"]
+        if restantes + len(classificados) == 0:
+            return falhar("Anexe o comprovante: tire uma foto ou escolha uma imagem ou PDF.", "anexos")
+
+        # Envio ao Storage antes de gravar; se algo falhar, os já enviados saem.
+        try:
+            for a, tipo in classificados:
+                if tipo == "pdf":
+                    with preparar_pdf_reduzido(a, a.filename, reduzir) as (caminho, tamanho, tamanho_orig, _r):
+                        with open(caminho, "rb") as fh:
+                            nome_storage = storage_upload(fh, a.filename, cod_empresa, bucket=BUCKET_DESPESAS)
+                    uploads.append(("pdf", nome_storage, a.filename, tamanho, tamanho_orig))
+                else:
+                    preparar = (
+                        (lambda arq: preparar_foto_reduzida(arq, arq.filename, None, "", carimbar=False))
+                        if reduzir else
+                        (lambda arq: preparar_imagem_para_upload(arq, arq.filename))
+                    )
+                    with preparar(a) as resultado:
+                        caminho, nome_arquivo = resultado[0], resultado[1]
+                        tamanho = os.path.getsize(caminho)
+                        with open(caminho, "rb") as fh:
+                            nome_storage = storage_upload(fh, nome_arquivo, cod_empresa, bucket=BUCKET_DESPESAS)
+                    uploads.append(("imagem", nome_storage, a.filename, tamanho, None))
+        except Exception as e:
+            for u in uploads:
+                storage_deletar(u[1], bucket=BUCKET_DESPESAS)
+            uploads = []
+            return falhar(f"Erro ao enviar o anexo: {e}", status=500)
+
+        id_usuario = session.get("id_usuario")
+        if id_despesa:
+            cur.execute(
+                """
+                UPDATE logistica_despesas
+                SET data_despesa = %s, id_motorista = %s, id_cavalo = %s, id_carreta = %s,
+                    id_conta_despesa = %s, id_descritivo = %s, valor = %s, observacao = %s,
+                    atualizado_em = NOW()
+                WHERE id_despesa = %s AND cod_empresa = %s
+                """,
+                (data_despesa, id_motorista, id_cavalo, id_carreta, id_conta, id_descritivo,
+                 valor, observacao, id_despesa, cod_empresa),
+            )
+        else:
+            cur.execute(
+                """
+                INSERT INTO logistica_despesas
+                    (cod_empresa, data_despesa, id_motorista, id_cavalo, id_carreta,
+                     id_conta_despesa, id_descritivo, valor, observacao, id_usuario)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id_despesa
+                """,
+                (cod_empresa, data_despesa, id_motorista, id_cavalo, id_carreta,
+                 id_conta, id_descritivo, valor, observacao, id_usuario),
+            )
+            id_despesa = cur.fetchone()["id_despesa"]
+
+        removidos = []
+        if remover:
+            cur.execute(
+                """
+                DELETE FROM logistica_despesas_arquivos
+                WHERE id_despesa = %s AND cod_empresa = %s AND id_arquivo = ANY(%s)
+                RETURNING arquivo
+                """,
+                (id_despesa, cod_empresa, list(remover)),
+            )
+            removidos = [r["arquivo"] for r in cur.fetchall() or []]
+
+        for tipo, nome_storage, nome_original, tamanho, tamanho_orig in uploads:
+            cur.execute(
+                """
+                INSERT INTO logistica_despesas_arquivos
+                    (id_despesa, cod_empresa, tipo, arquivo, nome_original,
+                     tamanho_bytes, tamanho_original_bytes)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (id_despesa, cod_empresa, tipo, nome_storage, nome_original[:200], tamanho, tamanho_orig),
+            )
+
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        for u in uploads:
+            storage_deletar(u[1], bucket=BUCKET_DESPESAS)
+        return falhar(f"Erro ao gravar a despesa: {e}", status=500)
+    finally:
+        cur.close()
+        conn.close()
+
+    # Do Storage só depois do commit: nunca apagar arquivo de gravação revertida.
+    for caminho in removidos:
+        storage_deletar(caminho, bucket=BUCKET_DESPESAS)
+
+    flash("Despesa gravada.", "success")
+    return {"ok": True, "url": url_for("logistica.lancar_despesas", data=data_despesa.isoformat())}
+
+
+@logistica_bp.route("/despesas/<int:id_despesa>/excluir", methods=["POST"])
+@permissao_obrigatoria("LOGISTICA", "LANCAR_DESPESAS", redirecionar_para="logistica.menu_despesas")
+def excluir_despesa(id_despesa):
+    cod_empresa = _empresa()
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    data_volta = None
+    arquivos = []
+    try:
+        cur.execute(
+            "SELECT arquivo FROM logistica_despesas_arquivos WHERE id_despesa = %s AND cod_empresa = %s",
+            (id_despesa, cod_empresa),
+        )
+        arquivos = [r["arquivo"] for r in cur.fetchall() or []]
+        cur.execute(
+            """
+            DELETE FROM logistica_despesas WHERE id_despesa = %s AND cod_empresa = %s
+            RETURNING data_despesa
+            """,
+            (id_despesa, cod_empresa),
+        )
+        linha = cur.fetchone()
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
+    if linha:
+        data_volta = linha["data_despesa"].isoformat()
+        for caminho in arquivos:
+            storage_deletar(caminho, bucket=BUCKET_DESPESAS)
+        flash("Despesa excluída.", "success")
+    else:
+        flash("Despesa não encontrada.", "error")
+    return redirect(url_for("logistica.lancar_despesas", data=data_volta or request.form.get("data")))
+
+
+# ----------------------------- consultar -----------------------------
+
+NOMES_MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho",
+               "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
+
+
+@logistica_bp.route("/despesas/consultar")
+@permissao_obrigatoria("LOGISTICA", "CONSULTAR_DESPESAS", redirecionar_para="logistica.menu_despesas")
+def consultar_despesas():
+    cod_empresa = _empresa()
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        ano = _inteiro(request.args.get("ano"))
+        mes = _inteiro(request.args.get("mes"))
+        if not ano:
+            # Sem filtro na URL: o último mês com despesa (ou o atual).
+            cur.execute(
+                "SELECT max(data_despesa) AS ultima FROM logistica_despesas WHERE cod_empresa = %s",
+                (cod_empresa,),
+            )
+            ultima = (cur.fetchone() or {}).get("ultima") or _hoje_br()
+            ano, mes = ultima.year, ultima.month
+        if not mes or not 1 <= mes <= 12:
+            mes = None
+
+        filtros = {
+            "id_motorista": _inteiro(request.args.get("id_motorista")),
+            "id_cavalo": _inteiro(request.args.get("id_cavalo")),
+            "id_carreta": _inteiro(request.args.get("id_carreta")),
+            "id_conta_despesa": _inteiro(request.args.get("id_conta_despesa")),
+        }
+
+        condicoes = ["d.cod_empresa = %s", "EXTRACT(YEAR FROM d.data_despesa) = %s"]
+        params = [cod_empresa, ano]
+        if mes:
+            condicoes.append("EXTRACT(MONTH FROM d.data_despesa) = %s")
+            params.append(mes)
+        for campo, valor in filtros.items():
+            if valor:
+                condicoes.append(f"d.{campo} = %s")
+                params.append(valor)
+
+        cur.execute(
+            SQL_DESPESAS + " WHERE " + " AND ".join(condicoes)
+            + " ORDER BY d.data_despesa, d.id_despesa",
+            params,
+        )
+        despesas = _anexar_arquivos(cur, cur.fetchall() or [])
+
+        contas = _contas_e_descritivos(cur, cod_empresa)
+        motoristas, cavalos, carretas = _veiculos_e_motoristas(cur, cod_empresa)
+    finally:
+        cur.close()
+        conn.close()
+
+    # Agrupado por dia (com subtotal) e resumo por conta e por motorista.
+    dias = []
+    for d in despesas:
+        if not dias or dias[-1]["data"] != d["data_despesa"]:
+            dias.append({"data": d["data_despesa"], "dia_semana": DIAS_SEMANA[d["data_despesa"].weekday()],
+                         "linhas": [], "total": Decimal("0")})
+        dias[-1]["linhas"].append(d)
+        dias[-1]["total"] += d["valor"]
+
+    total = sum((d["valor"] for d in despesas), Decimal("0"))
+
+    resumo_contas = {}
+    for d in despesas:
+        chave = (d["conta_numero"], d["conta_nome"])
+        resumo_contas[chave] = resumo_contas.get(chave, Decimal("0")) + d["valor"]
+    resumo_contas = [
+        {"numero": n, "nome": nome, "valor": v,
+         "pct": float(v / total * 100) if total else 0}
+        for (n, nome), v in sorted(resumo_contas.items())
+    ]
+
+    resumo_motoristas = {}
+    for d in despesas:
+        nome = d["motorista"] or "(sem motorista)"
+        resumo_motoristas[nome] = resumo_motoristas.get(nome, Decimal("0")) + d["valor"]
+    resumo_motoristas = sorted(
+        ({"nome": n, "valor": v} for n, v in resumo_motoristas.items()),
+        key=lambda r: -r["valor"],
+    )
+
+    # Setas: mês ← → (a virada do ano acompanha); sem mês, só o ano anda.
+    if mes:
+        anterior = (ano - 1, 12) if mes == 1 else (ano, mes - 1)
+        proximo = (ano + 1, 1) if mes == 12 else (ano, mes + 1)
+    else:
+        anterior, proximo = (ano - 1, None), (ano + 1, None)
+    extras = {k: v for k, v in filtros.items() if v}
+
+    return render_template(
+        "logistica/consultar_despesas.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        ano=ano,
+        mes=mes,
+        nomes_meses=NOMES_MESES,
+        url_anterior=url_for("logistica.consultar_despesas", ano=anterior[0], mes=anterior[1] or "", **extras),
+        url_proximo=url_for("logistica.consultar_despesas", ano=proximo[0], mes=proximo[1] or "", **extras),
+        filtros=filtros,
+        contas=contas,
+        motoristas=motoristas,
+        cavalos=cavalos,
+        carretas=carretas,
+        dias=dias,
+        total=total,
+        qtd=len(despesas),
+        resumo_contas=resumo_contas,
+        resumo_motoristas=resumo_motoristas,
+        pode_lancar=_pode("LANCAR_DESPESAS"),
+        url_voltar=url_for("logistica.menu_despesas"),
+    )

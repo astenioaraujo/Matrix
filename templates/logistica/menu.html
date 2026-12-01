@@ -20,6 +20,8 @@
     text-align: center; padding: 0 10px; box-sizing: border-box;
   }
   .menu-botoes a:hover { transform: translateY(-2px); filter: brightness(0.95); }
+  /* Mostarda: escuro o bastante para a letra branca ler bem. */
+  .btn-despesas { background: #a67c00; text-shadow: 0 1px 1px rgba(0,0,0,0.25); }
   .btn-carregamentos { background: #0e7490; }
   .btn-preco { background: #1565c0; }
   .btn-config { background: #37474f; }
@@ -39,6 +41,10 @@
   {% endwith %}
 
   <div class="menu-botoes">
+    {% if pode.DESPESAS %}
+    <a class="btn-despesas" href="{{ url_for('logistica.menu_despesas') }}">Despesas</a>
+    {% endif %}
+
     {% if pode.CARREGAMENTOS %}
     <a class="btn-carregamentos" href="{{ url_for('logistica.carregamentos') }}">Montar Carregamentos</a>
     {% endif %}

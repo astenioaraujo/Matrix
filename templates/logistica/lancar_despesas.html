@@ -1,0 +1,527 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 34px; font-weight: 800; margin-bottom: 10px; }
+  .empresa { font-size: 22px; margin-bottom: 20px; }
+  .flash-msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600; max-width: 1300px; }
+  .flash-success { background: #e6f4ea; color: #1e6b34; border: 1px solid #b7dfc2; }
+  .flash-error { background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; }
+
+  .barra-data { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+  .barra-data input[type="date"] { padding: 7px 10px; border: 1px solid #c7c7c7; border-radius: 8px; font-size: 15px; }
+  .dia-semana { font-weight: 700; color: #555; margin-right: 10px; }
+  /* Mesmas setas do matricial. */
+  .btn-data-nav {
+    width: 38px; height: 38px; box-sizing: border-box; border: 1px solid #c7c7c7; border-radius: 9px;
+    background: #c8e6c9; color: #111; font-size: 18px; font-weight: 900;
+    display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+  }
+  .btn-data-nav:hover { background: #a5d6a7; }
+  .btn-novo {
+    padding: 9px 16px; border-radius: 9px; border: none; background: #a67c00; color: #fff;
+    font-weight: 800; font-size: 15px; cursor: pointer; text-shadow: 0 1px 1px rgba(0,0,0,0.25);
+  }
+  .btn-novo:hover { filter: brightness(0.95); }
+
+  /* Grade no padrão Excel do matricial. */
+  .grade-wrap { max-width: 1300px; overflow-x: auto; }
+  table.grade { border-collapse: collapse; width: 100%; font-size: 13px; background: #fff; }
+  table.grade th, table.grade td { border: 1px solid #d0d0d0; padding: 5px 7px; white-space: nowrap; }
+  table.grade th { background: #e9e9e9; font-weight: 800; text-align: left; position: sticky; top: 0; }
+  table.grade tbody tr:nth-child(even) td { background: #fafafa; }
+  table.grade tbody tr:hover td { background: #fff8dc; }
+  table.grade td.num, table.grade th.num { text-align: right; }
+  table.grade td.obs { white-space: normal; min-width: 160px; color: #444; }
+  table.grade tfoot td { background: #fff3c4; font-weight: 800; }
+  .conta-num {
+    display: inline-block; min-width: 20px; padding: 1px 5px; margin-right: 5px; border-radius: 5px;
+    background: #a67c00; color: #fff; font-weight: 800; text-align: center; font-size: 12px;
+  }
+  .anexo-link { text-decoration: none; margin-right: 4px; font-size: 15px; cursor: pointer; }
+  .acoes button { border: 1px solid #bbb; background: #fff; border-radius: 6px; cursor: pointer; padding: 3px 7px; }
+  .acoes .excluir { border-color: #b00020; color: #b00020; }
+  .sem-dados { padding: 16px; color: #666; font-weight: 700; }
+
+  /* Formulário (janela) */
+  .janela-fundo {
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 1000;
+    align-items: flex-start; justify-content: center; overflow-y: auto; padding: 30px 10px;
+  }
+  .janela {
+    background: #fff; border-radius: 14px; width: 100%; max-width: 640px; box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+  }
+  .janela-topo {
+    background: #a67c00; color: #fff; padding: 12px 18px; border-radius: 14px 14px 0 0;
+    font-weight: 800; font-size: 18px; display: flex; justify-content: space-between; align-items: center;
+    text-shadow: 0 1px 1px rgba(0,0,0,0.25);
+  }
+  .janela-topo button { background: none; border: none; color: #fff; font-size: 24px; cursor: pointer; }
+  .janela-corpo { padding: 18px; }
+  .linha-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .linha-campos.tres { grid-template-columns: 1.4fr 1fr 1fr; }
+  @media (max-width: 600px) { .linha-campos, .linha-campos.tres { grid-template-columns: 1fr; } }
+  .campo label { display: block; font-weight: 700; margin-bottom: 4px; font-size: 14px; }
+  .campo input, .campo select, .campo textarea {
+    width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #c7c7c7; border-radius: 8px; font-size: 15px;
+  }
+  .campo input[type="checkbox"] { width: auto; padding: 0; margin-right: 6px; vertical-align: middle; }
+  .campo textarea { resize: vertical; min-height: 54px; font-family: inherit; }
+  .campo-erro { border-color: #b00020 !important; background: #fff0f0 !important; }
+  .sugerido { font-size: 12px; color: #1e6b34; font-weight: 700; min-height: 15px; margin-top: 2px; }
+  .botoes-captura { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .btn-captura {
+    display: inline-block; padding: 8px 12px; border-radius: 8px; border: 1px solid #a67c00;
+    background: #fff8e1; color: #6b5000; font-weight: 700; cursor: pointer; font-size: 14px;
+  }
+  .input-oculto { display: none; }
+  .lista-arquivos { list-style: none; padding: 0; margin: 6px 0; font-size: 14px; }
+  .lista-arquivos li { padding: 4px 0; border-bottom: 1px dashed #e3e3e3; }
+  .lista-arquivos .remover { border: none; background: none; color: #b00020; font-weight: 800; cursor: pointer; }
+  .lista-arquivos .riscado { text-decoration: line-through; color: #999; }
+  .tipo-tag { display: inline-block; font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 5px; margin-right: 6px; color: #fff; }
+  .tag-imagem { background: #2e7d32; }
+  .tag-pdf { background: #c62828; }
+  .campo .reduzir { display: block; font-size: 14px; font-weight: 600; margin-top: 6px; }
+  .erro-envio { display: none; background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; border-radius: 8px; padding: 9px 12px; font-weight: 700; margin-bottom: 12px; }
+  .janela-rodape { display: flex; justify-content: flex-end; gap: 10px; padding: 0 18px 18px; }
+  .btn-cancelar { padding: 9px 16px; border-radius: 9px; border: 1px solid #999; background: #fff; font-weight: 700; cursor: pointer; }
+  .btn-gravar { padding: 9px 18px; border-radius: 9px; border: none; background: #1565c0; color: #fff; font-weight: 800; cursor: pointer; }
+  .btn-gravar:disabled { opacity: .6; cursor: wait; }
+
+  .foto-fundo { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.8); z-index: 1100; align-items: center; justify-content: center; flex-direction: column; }
+  .foto-fundo img { max-width: 94vw; max-height: 86vh; border-radius: 8px; background: #fff; }
+  .foto-fundo a { color: #fff; margin-top: 10px; }
+</style>
+
+<div class="pagina-titulo">Lançar Despesas</div>
+<div class="empresa"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div class="flash-msg {% if category == 'success' %}flash-success{% else %}flash-error{% endif %}">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
+
+<form method="get" class="barra-data" id="formData">
+  <a class="btn-data-nav" href="{{ url_for('logistica.lancar_despesas', data=data_anterior.isoformat()) }}" title="Dia anterior">←</a>
+  <input type="date" name="data" id="data" value="{{ data_sel.isoformat() }}" onchange="this.form.submit()">
+  <a class="btn-data-nav" href="{{ url_for('logistica.lancar_despesas', data=data_proxima.isoformat()) }}" title="Próximo dia">→</a>
+  <span class="dia-semana">{{ dia_semana }}</span>
+  <button type="button" class="btn-novo" onclick="abrirForm(null)">+ Lançar Despesa</button>
+</form>
+
+<div class="grade-wrap">
+  <table class="grade">
+    <thead>
+      <tr>
+        <th>Motorista</th>
+        <th>Cavalo</th>
+        <th>Carreta</th>
+        <th>Conta</th>
+        <th>Descritivo</th>
+        <th>Observação</th>
+        <th class="num">Valor (R$)</th>
+        <th>Anexos</th>
+        <th>Lançado por</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for d in despesas %}
+      <tr>
+        <td>{{ d.motorista or '' }}</td>
+        <td>{{ d.cavalo or '' }}</td>
+        <td>{{ d.carreta or '' }}</td>
+        <td><span class="conta-num">{{ d.conta_numero }}</span>{{ d.conta_nome }}</td>
+        <td>{{ d.descritivo or '' }}</td>
+        <td class="obs">{{ d.observacao or '' }}</td>
+        <td class="num">{{ d.valor|br }}</td>
+        <td>
+          {% for a in d.arquivos %}
+            {% if a.tipo == 'pdf' %}
+              <a class="anexo-link" href="{{ a.url }}" target="_blank" title="{{ a.nome_original }}">📄</a>
+            {% else %}
+              <a class="anexo-link" onclick="verFoto('{{ a.url }}')" title="{{ a.nome_original }}">🖼</a>
+            {% endif %}
+          {% endfor %}
+        </td>
+        <td>{{ d.usuario or '' }}</td>
+        <td class="acoes">
+          <button type="button" onclick="abrirForm({{ d.id_despesa }})" title="Editar">✎</button>
+          <form method="post" action="{{ url_for('logistica.excluir_despesa', id_despesa=d.id_despesa) }}" style="display:inline;"
+                onsubmit="return confirmarEnvio(this, 'Excluir esta despesa e os anexos dela?')">
+            <input type="hidden" name="data" value="{{ data_sel.isoformat() }}">
+            <button type="submit" class="excluir" title="Excluir">🗑</button>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="10" class="sem-dados">Nenhuma despesa lançada neste dia.</td></tr>
+      {% endfor %}
+    </tbody>
+    {% if despesas %}
+    <tfoot>
+      <tr>
+        <td colspan="6">TOTAL DO DIA ({{ despesas|length }} lançamento{{ 's' if despesas|length != 1 }})</td>
+        <td class="num">{{ total|br }}</td>
+        <td colspan="3"></td>
+      </tr>
+    </tfoot>
+    {% endif %}
+  </table>
+</div>
+
+<!-- Formulário da despesa -->
+<div class="janela-fundo" id="janelaFundo">
+  <div class="janela">
+    <div class="janela-topo">
+      <span id="tituloJanela">Lançar Despesa</span>
+      <button type="button" onclick="fecharForm()" title="Fechar">×</button>
+    </div>
+    <form id="formDespesa" onsubmit="return enviar(event)">
+      <div class="janela-corpo">
+        <div class="erro-envio" id="erroEnvio"></div>
+        <input type="hidden" name="id_despesa" id="id_despesa">
+
+        <div class="linha-campos">
+          <div class="campo">
+            <label for="data_despesa">Data</label>
+            <input type="date" name="data_despesa" id="data_despesa">
+          </div>
+          <div class="campo">
+            <label for="valor">Valor (R$)</label>
+            <input type="text" name="valor" id="valor" inputmode="decimal" placeholder="0,00" autocomplete="off">
+          </div>
+        </div>
+
+        <div class="linha-campos tres">
+          <div class="campo">
+            <label for="id_motorista">Motorista</label>
+            <select name="id_motorista" id="id_motorista" onchange="sugerirVeiculos()">
+              <option value="">— escolha —</option>
+              {% for m in motoristas %}
+                <option value="{{ m.id }}" {% if not m.ativo %}data-inativo="1"{% endif %}>{{ m.nome }}{% if not m.ativo %} (inativo){% endif %}</option>
+              {% endfor %}
+            </select>
+            <div class="sugerido" id="sugerido"></div>
+          </div>
+          <div class="campo">
+            <label for="id_cavalo">Cavalo</label>
+            <select name="id_cavalo" id="id_cavalo" onchange="this.dataset.tocado='1'">
+              <option value="">—</option>
+              {% for c in cavalos %}
+                <option value="{{ c.id }}" {% if not c.ativo %}data-inativo="1"{% endif %}>{{ c.placa }}{% if not c.ativo %} (inativo){% endif %}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="campo">
+            <label for="id_carreta">Carreta</label>
+            <select name="id_carreta" id="id_carreta" onchange="this.dataset.tocado='1'">
+              <option value="">—</option>
+              {% for c in carretas %}
+                <option value="{{ c.id }}" {% if not c.ativo %}data-inativo="1"{% endif %}>{{ c.placa }}{% if not c.ativo %} (inativa){% endif %}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div class="linha-campos">
+          <div class="campo">
+            <label for="id_conta_despesa">Conta de despesa</label>
+            <select name="id_conta_despesa" id="id_conta_despesa" onchange="montarDescritivos()">
+              <option value="">— escolha —</option>
+              {% for c in contas %}
+                <option value="{{ c.id }}" {% if not c.ativo %}data-inativo="1"{% endif %}>{{ c.numero }} - {{ c.nome }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="campo">
+            <label for="id_descritivo">Descritivo</label>
+            <select name="id_descritivo" id="id_descritivo"><option value="">—</option></select>
+          </div>
+        </div>
+
+        <div class="campo" style="margin-bottom:12px;">
+          <label for="observacao">Observação</label>
+          <textarea name="observacao" id="observacao" maxlength="300" placeholder="Opcional (ex.: nº da nota, local)"></textarea>
+        </div>
+
+        <div class="campo">
+          <label>Anexos (foto ou PDF) — obrigatório</label>
+          <div class="botoes-captura" id="anexos">
+            <label class="btn-captura" for="capturar_foto">📷 Tirar foto</label>
+            <label class="btn-captura" for="escolher_arquivos">📁 Escolher foto ou PDF</label>
+          </div>
+          <div id="inputsArquivos">
+            <input type="file" id="capturar_foto" name="arquivos" accept="image/*" capture="environment" class="input-oculto" onchange="arquivoEscolhido(this)">
+            <input type="file" id="escolher_arquivos" name="arquivos" accept="image/*,application/pdf,.pdf" multiple class="input-oculto" onchange="arquivoEscolhido(this)">
+          </div>
+          <ul class="lista-arquivos" id="listaArquivos"></ul>
+          <label class="reduzir">
+            <input type="checkbox" name="reduzir" value="1" id="reduzir" checked>
+            Reduzir a resolução no envio (foto até 1600 px; PDF regravado a 130 dpi)
+          </label>
+        </div>
+      </div>
+      <div class="janela-rodape">
+        <button type="button" class="btn-cancelar" onclick="fecharForm()">Cancelar</button>
+        <button type="submit" class="btn-gravar" id="btnGravar">Gravar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="foto-fundo" id="fotoFundo" onclick="fecharFoto()">
+  <img id="fotoImg" src="" alt="">
+  <a id="fotoLink" href="#" target="_blank" onclick="event.stopPropagation()">abrir em tamanho real</a>
+</div>
+
+<script>
+  const DATA_TELA = "{{ data_sel.isoformat() }}";
+  const URL_SALVAR = "{{ url_for('logistica.salvar_despesa') }}";
+  const URL_SUGESTAO = "{{ url_for('logistica.api_sugestao_despesa') }}";
+  const CONTAS = {{ contas|tojson }};
+  const DESPESAS = {{ despesas_js|tojson }};
+
+  let removidos = new Set();
+  let editando = null;
+
+  function selecionar(id, valor) {
+    const sel = document.getElementById(id);
+    sel.value = valor == null ? "" : String(valor);
+  }
+
+  // Opções inativas somem do lançamento novo, mas continuam valendo na
+  // edição de uma despesa antiga que as usou.
+  function filtrarInativos(idSelect, manter) {
+    document.querySelectorAll("#" + idSelect + " option").forEach(function (op) {
+      op.hidden = op.dataset.inativo === "1" && op.value !== String(manter || "");
+    });
+  }
+
+  function montarDescritivos(manter) {
+    const idConta = document.getElementById("id_conta_despesa").value;
+    const sel = document.getElementById("id_descritivo");
+    sel.innerHTML = "";
+    const conta = CONTAS.find(function (c) { return String(c.id) === idConta; });
+    const lista = conta ? conta.descritivos.filter(function (d) { return d.ativo || String(d.id) === String(manter || ""); }) : [];
+    const vazio = document.createElement("option");
+    vazio.value = "";
+    vazio.textContent = lista.length ? "— escolha —" : "—";
+    sel.appendChild(vazio);
+    lista.forEach(function (d) {
+      const op = document.createElement("option");
+      op.value = d.id;
+      op.textContent = d.nome;
+      sel.appendChild(op);
+    });
+    if (lista.length === 1 && !manter) sel.value = String(lista[0].id);
+    if (manter) sel.value = String(manter);
+  }
+
+  function abrirForm(idDespesa) {
+    limparErro();
+    removidos = new Set();
+    editando = idDespesa ? DESPESAS.find(function (d) { return d.id_despesa === idDespesa; }) : null;
+    const d = editando || {};
+    document.getElementById("tituloJanela").textContent = editando ? "Editar Despesa" : "Lançar Despesa";
+    document.getElementById("id_despesa").value = editando ? editando.id_despesa : "";
+    document.getElementById("data_despesa").value = editando ? editando.data_despesa : DATA_TELA;
+    document.getElementById("valor").value = editando ? Number(editando.valor).toLocaleString("pt-BR", { minimumFractionDigits: 2 }) : "";
+    document.getElementById("observacao").value = d.observacao || "";
+    filtrarInativos("id_motorista", d.id_motorista);
+    filtrarInativos("id_cavalo", d.id_cavalo);
+    filtrarInativos("id_carreta", d.id_carreta);
+    filtrarInativos("id_conta_despesa", d.id_conta_despesa);
+    selecionar("id_motorista", d.id_motorista);
+    selecionar("id_cavalo", d.id_cavalo);
+    selecionar("id_carreta", d.id_carreta);
+    selecionar("id_conta_despesa", d.id_conta_despesa);
+    montarDescritivos(d.id_descritivo);
+    document.getElementById("id_cavalo").dataset.tocado = editando ? "1" : "";
+    document.getElementById("id_carreta").dataset.tocado = editando ? "1" : "";
+    document.getElementById("sugerido").textContent = "";
+
+    // Inputs de arquivo zerados a cada abertura.
+    const caixa = document.getElementById("inputsArquivos");
+    caixa.querySelectorAll('input[data-usado="1"]').forEach(function (i) { i.remove(); });
+    renderizarLista();
+
+    document.getElementById("janelaFundo").style.display = "flex";
+    setTimeout(function () { document.getElementById(editando ? "valor" : "id_motorista").focus(); }, 50);
+  }
+
+  function fecharForm() {
+    document.getElementById("janelaFundo").style.display = "none";
+  }
+
+  // Motorista X costuma andar com o mesmo cavalo e a mesma carreta: sugere
+  // os do último lançamento dele. Só preenche o que o usuário não mexeu.
+  function sugerirVeiculos() {
+    const idMotorista = document.getElementById("id_motorista").value;
+    const aviso = document.getElementById("sugerido");
+    aviso.textContent = "";
+    if (!idMotorista) return;
+    fetch(URL_SUGESTAO + "?id_motorista=" + encodeURIComponent(idMotorista))
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j.ok || (!j.id_cavalo && !j.id_carreta)) return;
+        let preencheu = false;
+        [["id_cavalo", j.id_cavalo], ["id_carreta", j.id_carreta]].forEach(function (par) {
+          const sel = document.getElementById(par[0]);
+          if (par[1] && sel.dataset.tocado !== "1") {
+            const op = sel.querySelector('option[value="' + par[1] + '"]');
+            if (op) { op.hidden = false; sel.value = String(par[1]); preencheu = true; }
+          }
+        });
+        if (preencheu) {
+          aviso.textContent = "✓ sugerido pelo último " + (j.origem === "carregamento" ? "carregamento" : "lançamento");
+        }
+      })
+      .catch(function () {});
+  }
+
+  // ---- anexos: cada escolha fica no seu próprio <input> (padrão da Drenagem)
+  function arquivoEscolhido(input) {
+    if (!input.files || !input.files.length) return;
+    const novo = input.cloneNode(false);
+    novo.value = "";
+    input.removeAttribute("id");
+    input.dataset.usado = "1";
+    input.parentNode.appendChild(novo);
+    renderizarLista();
+  }
+
+  function ehPdf(nome) { return /\.pdf$/i.test(nome || ""); }
+
+  function tamanho(bytes) {
+    if (!bytes) return "";
+    return bytes >= 1048576 ? (bytes / 1048576).toFixed(1).replace(".", ",") + " MB" : Math.round(bytes / 1024) + " KB";
+  }
+
+  function tag(pdf) {
+    const t = document.createElement("span");
+    t.className = "tipo-tag " + (pdf ? "tag-pdf" : "tag-imagem");
+    t.textContent = pdf ? "PDF" : "Foto";
+    return t;
+  }
+
+  function renderizarLista() {
+    const lista = document.getElementById("listaArquivos");
+    lista.innerHTML = "";
+
+    (editando ? editando.arquivos : []).forEach(function (a) {
+      const li = document.createElement("li");
+      const riscado = removidos.has(a.id_arquivo);
+      li.appendChild(tag(a.tipo === "pdf"));
+      const link = document.createElement("a");
+      link.href = a.url; link.target = "_blank";
+      link.textContent = a.nome_original || "anexo";
+      if (riscado) link.className = "riscado";
+      li.appendChild(link);
+      li.appendChild(document.createTextNode(" " + tamanho(a.tamanho_bytes)));
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "remover";
+      btn.textContent = riscado ? " desfazer" : " ×";
+      btn.title = riscado ? "Manter o anexo" : "Tirar o anexo ao gravar";
+      btn.onclick = function () {
+        if (removidos.has(a.id_arquivo)) removidos.delete(a.id_arquivo); else removidos.add(a.id_arquivo);
+        renderizarLista();
+      };
+      li.appendChild(btn);
+      lista.appendChild(li);
+    });
+
+    document.querySelectorAll('#inputsArquivos input[data-usado="1"]').forEach(function (input) {
+      Array.from(input.files).forEach(function (arquivo) {
+        const li = document.createElement("li");
+        li.appendChild(tag(ehPdf(arquivo.name) || arquivo.type === "application/pdf"));
+        li.appendChild(document.createTextNode(arquivo.name + " " + tamanho(arquivo.size)));
+        const btn = document.createElement("button");
+        btn.type = "button"; btn.className = "remover"; btn.textContent = " ×";
+        btn.onclick = function () { input.remove(); renderizarLista(); };
+        li.appendChild(btn);
+        lista.appendChild(li);
+      });
+    });
+  }
+
+  // ---- envio: XMLHttpRequest, sem sair da janela na recusa
+  function limparErro() {
+    const caixa = document.getElementById("erroEnvio");
+    caixa.style.display = "none"; caixa.textContent = "";
+    document.querySelectorAll(".campo-erro").forEach(function (c) { c.classList.remove("campo-erro"); });
+  }
+
+  function mostrarErro(msg, campo) {
+    const caixa = document.getElementById("erroEnvio");
+    caixa.textContent = msg; caixa.style.display = "block";
+    const el = campo ? document.getElementById(campo) : null;
+    if (el) { el.classList.add("campo-erro"); el.focus(); }
+    caixa.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  function valorValido(texto) {
+    const t = (texto || "").replace(/\s/g, "").replace(/\./g, "").replace(",", ".");
+    return t !== "" && !isNaN(Number(t)) && Number(t) > 0;
+  }
+
+  function enviar(evento) {
+    evento.preventDefault();
+    limparErro();
+    const botao = document.getElementById("btnGravar");
+    if (botao.disabled) return false;
+
+    if (!document.getElementById("data_despesa").value) return mostrarErro("Informe a data.", "data_despesa"), false;
+    if (!document.getElementById("id_motorista").value) return mostrarErro("Escolha o motorista.", "id_motorista"), false;
+    if (!document.getElementById("id_conta_despesa").value) return mostrarErro("Escolha a conta de despesa.", "id_conta_despesa"), false;
+    const desc = document.getElementById("id_descritivo");
+    if (desc.options.length > 1 && !desc.value) return mostrarErro("Escolha o descritivo.", "id_descritivo"), false;
+    if (!valorValido(document.getElementById("valor").value)) return mostrarErro("Informe um valor maior que zero.", "valor"), false;
+    const anexosQueFicam = (editando ? editando.arquivos : []).filter(function (a) { return !removidos.has(a.id_arquivo); }).length;
+    const anexosNovos = Array.from(document.querySelectorAll('#inputsArquivos input[data-usado="1"]'))
+      .reduce(function (n, i) { return n + (i.files ? i.files.length : 0); }, 0);
+    if (anexosQueFicam + anexosNovos === 0) return mostrarErro("Anexe o comprovante: tire uma foto ou escolha uma imagem ou PDF.", "anexos"), false;
+
+    const form = document.getElementById("formDespesa");
+    const dados = new FormData(form);
+    removidos.forEach(function (id) { dados.append("remover_arquivo", id); });
+
+    botao.disabled = true;
+    botao.textContent = "Enviando…";
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", URL_SALVAR);
+    xhr.upload.onprogress = function (e) {
+      if (e.lengthComputable) {
+        const pct = Math.round(e.loaded / e.total * 100);
+        botao.textContent = pct < 100 ? "Enviando… " + pct + "%" : "Gravando…";
+      }
+    };
+    const destravar = function () { botao.disabled = false; botao.textContent = "Gravar"; };
+    xhr.onload = function () {
+      let r = null;
+      try { r = JSON.parse(xhr.responseText); } catch (e) { r = null; }
+      if (r && r.ok) { window.location = r.url; return; }
+      destravar();
+      mostrarErro(r && r.erro ? r.erro : "Não foi possível gravar (resposta inesperada do servidor).", r && r.campo);
+    };
+    xhr.onerror = function () { destravar(); mostrarErro("Falha de conexão: nada foi gravado. Tente de novo."); };
+    xhr.send(dados);
+    return false;
+  }
+
+  function verFoto(url) {
+    document.getElementById("fotoImg").src = url;
+    document.getElementById("fotoLink").href = url;
+    document.getElementById("fotoFundo").style.display = "flex";
+  }
+  function fecharFoto() { document.getElementById("fotoFundo").style.display = "none"; }
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { fecharFoto(); fecharForm(); }
+  });
+</script>
+
+{% endblock %}

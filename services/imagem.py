@@ -142,7 +142,7 @@ def _carimbar(imagem, texto):
 
 
 @contextlib.contextmanager
-def preparar_foto_reduzida(file_obj, nome_original, data_aparelho=None, legenda=""):
+def preparar_foto_reduzida(file_obj, nome_original, data_aparelho=None, legenda="", carimbar=True):
     """
     Reduz a foto para no máximo LADO_MAXIMO_FOTO px no lado maior (câmera de
     celular manda 4000+ px, à toa para conferir um volume drenado), corrige a
@@ -152,6 +152,9 @@ def preparar_foto_reduzida(file_obj, nome_original, data_aparelho=None, legenda=
     A data vem do EXIF; sem EXIF, de `data_aparelho` (o lastModified que o
     navegador informa — numa foto tirada na hora é o instante da captura).
     Sem as duas, a foto sobe sem carimbo e `capturado_em` volta None.
+
+    carimbar=False só reduz (comprovante de Logística → Despesas: a faixa
+    cobriria o rodapé do cupom).
 
     Qualquer falha (formato que o Pillow não abre, HEIC sem suporte) sobe o
     arquivo original sem alteração — melhor a foto crua do que perdê-la.
@@ -180,7 +183,7 @@ def preparar_foto_reduzida(file_obj, nome_original, data_aparelho=None, legenda=
                 capturado_em = _data_da_foto(original) or data_aparelho
                 imagem = ImageOps.exif_transpose(original).convert("RGB")
                 imagem.thumbnail((LADO_MAXIMO_FOTO, LADO_MAXIMO_FOTO))
-                if capturado_em:
+                if capturado_em and carimbar:
                     texto = capturado_em.strftime("%d/%m/%Y %H:%M")
                     if legenda:
                         texto = f"{texto} · {legenda}"
