@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+{% include "components/nav.html" %}
+
+<style>
+  /* Mesmo padrão de tabela "Excel" do matricial e do painel de vendas
+     sintéticas: a tabela tem o tamanho natural do seu conteúdo
+     (width/min-width: max-content), sem nenhum wrapper com scroll próprio.
+     Quem rola/encolhe é a página inteira — por isso o zoom do navegador
+     (Cmd/Ctrl -) encolhe a tela toda de uma vez, dando pra printscreenar
+     a grade completa. Um wrapper com overflow-x:auto cria uma área de
+     scroll isolada, que o zoom da página não resolve. */
+  html, body {
+    overflow-x: auto !important;
+    overflow-y: auto !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+
+  .pagina-titulo {
+    font-size: 32px;
+    font-weight: 800;
+    margin-bottom: 4px;
+  }
+
+  .empresa {
+    font-size: 20px;
+    margin-bottom: 18px;
+    color: #444;
+  }
+
+  .legenda {
+    font-size: 13px;
+    color: #666;
+    margin-bottom: 16px;
+  }
+
+  .wrapper-tabela {
+    display: block;
+    width: max-content;
+    min-width: max-content;
+    overflow: visible !important;
+    border: 1px solid #d9d9d9;
+    border-radius: 10px;
+    background: #fff;
+    margin-bottom: 60px;
+  }
+
+  table.grade {
+    border-collapse: collapse;
+    width: max-content;
+    min-width: max-content;
+    font-size: 13px;
+  }
+
+  table.grade th,
+  table.grade td {
+    border: 1px solid #d9d9d9;
+    padding: 5px 18px;
+    white-space: nowrap;
+    text-align: left;
+  }
+
+  table.grade th {
+    background: #1f2937;
+    color: white;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+
+  table.grade th.equipe-a {
+    background: #a9c7e8;
+    color: #1f2937;
+  }
+
+  table.grade th.equipe-b {
+    background: #7a1f2b;
+    color: white;
+  }
+
+  table.grade td {
+    padding: 0;
+  }
+
+  table.grade td.col-dia {
+    background: #f3f4f6;
+    font-weight: 700;
+    padding: 5px 18px;
+  }
+
+  table.grade tr.fim-de-semana td.col-dia {
+    background: #e0e7ff;
+  }
+
+  .celula-turno {
+    box-sizing: border-box;
+    border: 0;
+    padding: 5px 18px;
+    font-size: 13px;
+    text-align: left;
+    background: transparent;
+    font-family: inherit;
+    width: 100%;
+  }
+
+  .celula-turno.folga {
+    color: #9ca3af;
+    font-style: italic;
+  }
+
+  .celula-turno:focus {
+    background: #fffbea;
+    outline: 2px solid #f59e0b;
+  }
+
+  .salvo-ok {
+    outline: 2px solid #15803d !important;
+  }
+
+</style>
+
+<div class="pagina-titulo">
+  Escala — {{ escala.nome_filial or ('Posto ' ~ escala.cod_filial) }}
+</div>
+<div class="empresa">
+  {{ nome_empresa }} · {{ "%02d"|format(escala.mes) }}/{{ escala.ano }}
+</div>
+
+<div class="wrapper-tabela">
+  <table class="grade">
+    <thead>
+      <tr>
+        <th>Dia</th>
+        {% for nome in nomes %}
+          {% set equipe = nomes_equipe.get(nome) %}
+          <th class="{{ 'equipe-a' if equipe == 'A' else ('equipe-b' if equipe == 'B' else '') }}">
+            {{ nome }}
+          </th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for linha in linhas_grade %}
+        <tr class="{{ 'fim-de-semana' if linha.dia_semana in ('SAB', 'DOM') else '' }}">
+          <td class="col-dia">
+            {{ "%02d"|format(linha.data.day) }} - {{ linha.dia_semana }}
+          </td>
+          {% for nome in nomes %}
+            {% set celula = linha.celulas.get(nome) %}
+            <td>
+              {% if celula %}
+                <input
+                  type="text"
+                  class="celula-turno {{ 'folga' if celula.folga else '' }}"
+                  data-id-dia="{{ celula.id }}"
+                  value="{{ 'FOLGA' if celula.folga else celula.turno_texto }}"
+                  onchange="salvarCelulaEscala(this)">
+              {% else %}
+                <input type="text" class="celula-turno" value="" disabled>
+              {% endif %}
+            </td>
+          {% endfor %}
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="legenda">
+  Clique numa célula para editar o turno à mão (digite o horário ou
+  "FOLGA"). Salva automaticamente ao sair do campo.
+</div>
+
+<script>
+async function salvarCelulaEscala(input) {
+  const idDia = input.dataset.idDia;
+  const valor = input.value.trim();
+
+  try {
+    const resp = await fetch(`/rh/escalas/dias/${idDia}/editar`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: "valor=" + encodeURIComponent(valor),
+    });
+    const dados = await resp.json();
+
+    if (dados.ok) {
+      input.classList.toggle("folga", valor.toUpperCase() === "FOLGA");
+      input.classList.add("salvo-ok");
+      setTimeout(() => input.classList.remove("salvo-ok"), 900);
+    } else {
+      alert("Não foi possível salvar: " + (dados.erro || "erro desconhecido"));
+    }
+  } catch (e) {
+    alert("Não foi possível salvar: " + e);
+  }
+}
+</script>
+
+{% endblock %}

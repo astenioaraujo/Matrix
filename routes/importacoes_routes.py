@@ -816,28 +816,34 @@ def transferir_importacoes():
         # O detalhamento analítico só vira definitivo se fechar com a conta
         # sintética. Divergência aqui é erro de leitura do PDF: transferir
         # gravaria um detalhamento que não explica o valor da célula.
+        #
+        # Parte de `importacoes` (o sintético) com LEFT JOIN para o detalhe,
+        # não o contrário: uma conta sem NENHUMA linha de detalhamento (PDF
+        # que pulou o detalhe daquela conta, ou regex que não casou nenhuma
+        # linha) tem que cair aqui como soma 0 x valor da conta - partindo de
+        # `importacoes_detalhamento` essa conta nunca apareceria na
+        # comparação e a divergência passava batida para `lancamentos`.
         cur.execute("""
             SELECT COUNT(*)
             FROM (
                 SELECT
-                    d.cod_filial,
-                    d.ano,
-                    d.mes,
-                    d.historico_conta,
-                    SUM(d.valor) AS soma,
-                    MAX(i.valor) AS valor_conta
-                FROM importacoes_detalhamento d
-                JOIN importacoes i
-                  ON i.cod_empresa = d.cod_empresa
-                 AND i.cod_filial = d.cod_filial
-                 AND i.ano = d.ano
-                 AND i.mes = d.mes
-                 AND i.historico = d.historico_conta
-                WHERE d.cod_empresa = %s
-                GROUP BY d.cod_filial, d.ano, d.mes, d.historico_conta
+                    i.valor AS valor_conta,
+                    COALESCE(d.soma, 0) AS soma
+                FROM importacoes i
+                LEFT JOIN (
+                    SELECT cod_filial, ano, mes, historico_conta, SUM(valor) AS soma
+                    FROM importacoes_detalhamento
+                    WHERE cod_empresa = %s
+                    GROUP BY cod_filial, ano, mes, historico_conta
+                ) d
+                  ON d.cod_filial = i.cod_filial
+                 AND d.ano = i.ano
+                 AND d.mes = i.mes
+                 AND d.historico_conta = i.historico
+                WHERE i.cod_empresa = %s
             ) x
             WHERE ABS(x.soma - x.valor_conta) >= 0.01
-        """, (cod_empresa,))
+        """, (cod_empresa, cod_empresa))
         contas_divergentes = cur.fetchone()[0]
 
         if contas_divergentes > 0:

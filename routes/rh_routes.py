@@ -1,18 +1,39 @@
 import os
 import tempfile
 
-from flask import Blueprint, render_template, session, redirect, url_for, request, flash
+from flask import Blueprint, render_template, session, redirect, url_for, request, flash, jsonify
 from db import get_connection
 from security_helpers import (
     permissao_obrigatoria,
     usuario_tem_permissao,
+    usuario_filiais_ativas,
 )
+from services.escalas_service import gerar_grade
 
 rh_bp = Blueprint("rh", __name__)
 
 # Arquivo de abastecimentos guardado entre o envio e a confirmacao do mes
 # predominante, para que o usuario nao precise selecioná-lo duas vezes.
 PASTA_TMP_ABASTECIMENTOS = os.path.join(tempfile.gettempdir(), "matrix_abastecimentos")
+
+
+# Opções que vivem dentro do submenu Funcionários (01/12/2026).
+CHAVES_MENU_FUNCIONARIOS = (
+    "pode_funcionarios",
+    "pode_consultar_funcionarios",
+    "pode_movimentacoes_funcionarios",
+    "pode_funcoes",
+    "pode_consultar_funcoes",
+)
+
+# Qualquer uma delas abre o menu de Fardamentos.
+OPCOES_MENU_FARDAMENTOS = (
+    "MENU_FARDAMENTOS",
+    "SOLICITAR_FARDAMENTOS",
+    "CONSULTAR_FARDAMENTOS",
+    "ENVIAR_FARDAMENTOS",
+    "COMPRA_FARDAMENTOS",
+)
 
 
 # ------------------------------------------
@@ -41,6 +62,9 @@ def menu_rh():
             "pode_movimentacoes_funcionarios": True,
             "pode_funcoes": True,
             "pode_consultar_funcoes": True,
+            "pode_escalas": True,
+            "pode_consultar_escalas": True,
+            "pode_fardamentos": True,
         }
     else:
         permissoes = {
@@ -65,13 +89,67 @@ def menu_rh():
             "pode_consultar_funcoes": usuario_tem_permissao(
                 id_usuario, cod_empresa, "RH", "CONSULTAR_FUNCOES"
             ),
+            "pode_escalas": usuario_tem_permissao(
+                id_usuario, cod_empresa, "RH", "ESCALAS"
+            ),
+            "pode_consultar_escalas": usuario_tem_permissao(
+                id_usuario, cod_empresa, "RH", "CONSULTAR_ESCALAS"
+            ),
+            "pode_fardamentos": any(
+                usuario_tem_permissao(id_usuario, cod_empresa, "RH", opcao)
+                for opcao in OPCOES_MENU_FARDAMENTOS
+            ),
         }
+
+    # Funcionários virou submenu (01/12/2026): o botão aparece com qualquer
+    # uma das cinco opções que moram dentro dele.
+    permissoes["pode_menu_funcionarios"] = any(
+        permissoes[chave] for chave in CHAVES_MENU_FUNCIONARIOS
+    )
 
     return render_template(
         "menu_rh.html",
         cod_empresa=cod_empresa,
         nome_empresa=nome_empresa,
         url_voltar=url_for("sistema.selecionar_sistema"),
+        texto_voltar="← Voltar",
+        **permissoes
+    )
+
+
+# ------------------------------------------
+# SUBMENU FUNCIONÁRIOS
+# ------------------------------------------
+@rh_bp.route("/funcionarios/menu")
+@permissao_obrigatoria("RH", "MENU")
+def funcionarios_menu():
+    id_usuario = session["id_usuario"]
+    cod_empresa = str(session["cod_empresa"]).strip()
+
+    opcoes = {
+        "pode_funcionarios": "FUNCIONARIOS",
+        "pode_consultar_funcionarios": "CONSULTAR_FUNCIONARIOS",
+        "pode_movimentacoes_funcionarios": "MOVIMENTACOES_FUNCIONARIOS",
+        "pode_funcoes": "FUNCOES",
+        "pode_consultar_funcoes": "CONSULTAR_FUNCOES",
+    }
+    if session.get("tipo_global") == "superusuario":
+        permissoes = {chave: True for chave in opcoes}
+    else:
+        permissoes = {
+            chave: usuario_tem_permissao(id_usuario, cod_empresa, "RH", opcao)
+            for chave, opcao in opcoes.items()
+        }
+
+    if not any(permissoes.values()):
+        flash("Você não tem permissão para acessar esta opção.", "error")
+        return redirect(url_for("rh.menu_rh"))
+
+    return render_template(
+        "menu_rh_funcionarios.html",
+        cod_empresa=cod_empresa,
+        nome_empresa=session.get("nome_empresa", ""),
+        url_voltar=url_for("rh.menu_rh"),
         texto_voltar="← Voltar",
         **permissoes
     )
@@ -902,7 +980,7 @@ def funcionarios():
         cod_empresa=cod_empresa,
         nome_empresa=nome_empresa,
         funcionarios=funcionarios_lista,
-        url_voltar=url_for("rh.menu_rh"),
+        url_voltar=url_for("rh.funcionarios_menu"),
         texto_voltar="← Voltar",
     )
 
@@ -1313,7 +1391,7 @@ def movimentacoes_funcionarios():
         filiais=filiais,
         cargos=cargos,
         movimentacoes=movimentacoes,
-        url_voltar=url_for("rh.menu_rh"),
+        url_voltar=url_for("rh.funcionarios_menu"),
         texto_voltar="← Voltar",
     )
 
@@ -1452,7 +1530,7 @@ def consultar_funcionarios():
         filial_sel=filial_sel,
         cargo_sel=cargo_sel,
         somente_ativos=somente_ativos,
-        url_voltar=url_for("rh.menu_rh"),
+        url_voltar=url_for("rh.funcionarios_menu"),
         texto_voltar="← Voltar",
     )
 
@@ -1522,7 +1600,7 @@ def funcoes():
         cod_empresa=cod_empresa,
         nome_empresa=nome_empresa,
         funcoes=funcoes_lista,
-        url_voltar=url_for("rh.menu_rh"),
+        url_voltar=url_for("rh.funcionarios_menu"),
         texto_voltar="← Voltar",
     )
 
@@ -1641,6 +1719,732 @@ def consultar_funcoes():
         nome_empresa=nome_empresa,
         funcoes=funcoes,
         busca=busca,
+        url_voltar=url_for("rh.funcionarios_menu"),
+        texto_voltar="← Voltar",
+    )
+
+
+# ------------------------------------------
+# ESCALAS DE TRABALHO
+# ------------------------------------------
+DIAS_SEMANA_FORM = ["SEG", "TER", "QUA", "QUI", "SEX", "SAB", "DOM"]
+NOMES_DIAS_SEMANA = {
+    "SEG": "Segunda", "TER": "Terça", "QUA": "Quarta", "QUI": "Quinta",
+    "SEX": "Sexta", "SAB": "Sábado", "DOM": "Domingo",
+}
+
+
+def _filiais_do_usuario(cur, id_usuario, cod_empresa):
+    """Filiais que o usuário pode ver (todas, se superusuário)."""
+    if session.get("tipo_global") == "superusuario":
+        cur.execute("""
+            SELECT cod_filial, nome_filial
+            FROM filiais
+            WHERE cod_empresa = %s AND ativo = TRUE
+            ORDER BY cod_filial
+        """, (cod_empresa,))
+        return cur.fetchall() or []
+
+    filiais_permitidas = [int(x) for x in usuario_filiais_ativas(id_usuario, cod_empresa)]
+    if not filiais_permitidas:
+        return []
+
+    cur.execute("""
+        SELECT cod_filial, nome_filial
+        FROM filiais
+        WHERE cod_empresa = %s AND ativo = TRUE AND cod_filial = ANY(%s)
+        ORDER BY cod_filial
+    """, (cod_empresa, filiais_permitidas))
+    return cur.fetchall() or []
+
+
+def _mes_ano_padrao():
+    """Mês/ano padrão da tela de Escalas: do dia 20 em diante já mostra o
+    mês seguinte (é quando, na prática, se prepara a escala do próximo
+    mês), antes disso mostra o mês atual."""
+    from datetime import date
+
+    hoje = date.today()
+    if hoje.day >= 20:
+        if hoje.month == 12:
+            return 1, hoje.year + 1
+        return hoje.month + 1, hoje.year
+    return hoje.month, hoje.year
+
+
+@rh_bp.route("/escalas/menu")
+def escalas_menu():
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    id_usuario = session["id_usuario"]
+    cod_empresa = str(session["cod_empresa"]).strip()
+    nome_empresa = session.get("nome_empresa", "")
+
+    if session.get("tipo_global") == "superusuario":
+        pode_escalas = True
+        pode_consultar_escalas = True
+    else:
+        pode_escalas = usuario_tem_permissao(id_usuario, cod_empresa, "RH", "ESCALAS")
+        pode_consultar_escalas = usuario_tem_permissao(
+            id_usuario, cod_empresa, "RH", "CONSULTAR_ESCALAS"
+        )
+
+    if not pode_escalas and not pode_consultar_escalas:
+        flash("Você não tem permissão para acessar esta opção.", "error")
+        return redirect(url_for("rh.menu_rh"))
+
+    return render_template(
+        "escalas_menu.html",
+        cod_empresa=cod_empresa,
+        nome_empresa=nome_empresa,
+        pode_escalas=pode_escalas,
+        pode_consultar_escalas=pode_consultar_escalas,
         url_voltar=url_for("rh.menu_rh"),
         texto_voltar="← Voltar",
     )
+
+
+@rh_bp.route("/escalas", methods=["GET", "POST"])
+@permissao_obrigatoria("RH", "ESCALAS", redirecionar_para="rh.menu_rh")
+def escalas():
+    from psycopg2.extras import RealDictCursor
+
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    id_usuario = session["id_usuario"]
+    cod_empresa = str(session["cod_empresa"]).strip()
+    nome_empresa = session.get("nome_empresa", "")
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+
+    try:
+        if request.method == "POST":
+            cod_filial = (request.form.get("cod_filial") or "").strip()
+            mes = (request.form.get("mes") or "").strip()
+            ano = (request.form.get("ano") or "").strip()
+
+            if not cod_filial or not mes or not ano:
+                flash("Escolha o posto e o mês/ano.", "error")
+                return redirect(url_for("rh.escalas"))
+
+            try:
+                cur.execute("""
+                    INSERT INTO escalas (cod_empresa, cod_filial, mes, ano)
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                """, (cod_empresa, int(cod_filial), int(mes), int(ano)))
+                id_escala = cur.fetchone()["id"]
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                cur.execute("""
+                    SELECT id FROM escalas
+                    WHERE cod_empresa = %s AND cod_filial = %s AND mes = %s AND ano = %s
+                """, (cod_empresa, int(cod_filial), int(mes), int(ano)))
+                existente = cur.fetchone()
+                if not existente:
+                    flash("Não foi possível criar a escala.", "error")
+                    return redirect(url_for("rh.escalas", mes=mes, ano=ano))
+                id_escala = existente["id"]
+                flash("Essa escala já existia para esse posto/mês — abrindo para edição.", "success")
+
+            return redirect(url_for("rh.escalas_editar", id_escala=id_escala))
+
+        mes_padrao, ano_padrao = _mes_ano_padrao()
+        try:
+            mes = int(request.args.get("mes") or mes_padrao)
+            ano = int(request.args.get("ano") or ano_padrao)
+        except ValueError:
+            mes, ano = mes_padrao, ano_padrao
+
+        filiais = _filiais_do_usuario(cur, id_usuario, cod_empresa)
+        cods_filiais = [f["cod_filial"] for f in filiais]
+
+        cur.execute("""
+            SELECT
+                f.cod_filial, f.nome_filial,
+                e.id AS id_escala, e.gerada_em,
+                (
+                    SELECT COUNT(*) FROM escalas_funcionarios ef
+                    WHERE ef.id_escala = e.id AND COALESCE(ef.ativo, true) = true
+                ) AS qtd_funcionarios
+            FROM filiais f
+            LEFT JOIN escalas e
+                ON e.cod_empresa = f.cod_empresa
+               AND e.cod_filial = f.cod_filial
+               AND e.mes = %s AND e.ano = %s
+               AND COALESCE(e.ativo, true) = true
+            WHERE f.cod_empresa = %s
+              AND f.ativo = TRUE
+              AND f.cod_filial = ANY(%s)
+            ORDER BY f.cod_filial
+        """, (mes, ano, cod_empresa, cods_filiais))
+        postos_mes = cur.fetchall() or []
+
+    except Exception as e:
+        conn.rollback()
+        flash(f"Erro ao acessar escalas: {e}", "error")
+        postos_mes = []
+        mes, ano = _mes_ano_padrao()
+
+    finally:
+        cur.close()
+        conn.close()
+
+    mes_anterior, ano_anterior = (12, ano - 1) if mes == 1 else (mes - 1, ano)
+    mes_seguinte, ano_seguinte = (1, ano + 1) if mes == 12 else (mes + 1, ano)
+
+    return render_template(
+        "escalas.html",
+        cod_empresa=cod_empresa,
+        nome_empresa=nome_empresa,
+        postos_mes=postos_mes,
+        mes=mes,
+        ano=ano,
+        mes_anterior=mes_anterior, ano_anterior=ano_anterior,
+        mes_seguinte=mes_seguinte, ano_seguinte=ano_seguinte,
+        url_voltar=url_for("rh.escalas_menu"),
+        texto_voltar="← Voltar",
+    )
+
+
+@rh_bp.route("/escalas/<int:id_escala>/editar", methods=["GET", "POST"])
+@permissao_obrigatoria("RH", "ESCALAS", redirecionar_para="rh.menu_rh")
+def escalas_editar(id_escala):
+    from psycopg2.extras import RealDictCursor
+    import json
+
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    cod_empresa = str(session["cod_empresa"]).strip()
+    nome_empresa = session.get("nome_empresa", "")
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+
+    try:
+        cur.execute("""
+            SELECT e.id, e.mes, e.ano, e.cod_filial, e.horarios_funcionamento,
+                   e.gerada_em, f.nome_filial
+            FROM escalas e
+            LEFT JOIN filiais f
+                ON f.cod_empresa = e.cod_empresa AND f.cod_filial = e.cod_filial
+            WHERE e.id = %s AND e.cod_empresa = %s
+        """, (id_escala, cod_empresa))
+        escala = cur.fetchone()
+
+        if not escala:
+            flash("Escala não encontrada.", "error")
+            return redirect(url_for("rh.escalas"))
+
+        if request.method == "POST":
+            acao = request.form.get("acao")
+
+            if acao == "salvar_horarios":
+                horarios = {
+                    dia: (request.form.get(f"horario_{dia}") or "").strip()
+                    for dia in DIAS_SEMANA_FORM
+                }
+                cur.execute("""
+                    UPDATE escalas
+                    SET horarios_funcionamento = %s, atualizado_em = NOW()
+                    WHERE id = %s AND cod_empresa = %s
+                """, (json.dumps(horarios), id_escala, cod_empresa))
+                conn.commit()
+                flash("Horário de funcionamento salvo.", "success")
+
+            elif acao == "adicionar_funcionario":
+                nome = (request.form.get("nome") or "").strip()
+                tipo_escala = (request.form.get("tipo_escala") or "").strip().upper()
+                dias_aplicaveis = (request.form.get("dias_aplicaveis") or "TODOS").strip().upper()
+                turno_inicio = (request.form.get("turno_inicio") or "").strip()
+                turno_fim = (request.form.get("turno_fim") or "").strip()
+                intervalo_inicio = (request.form.get("intervalo_inicio") or "").strip()
+                intervalo_fim = (request.form.get("intervalo_fim") or "").strip()
+                dias_folga_fixa = (request.form.get("dias_folga_fixa") or "").strip().upper()
+                equipe_revezamento = (request.form.get("equipe_revezamento") or "").strip().upper()
+                data_ancora = (request.form.get("data_ancora_equipe_a") or "").strip()
+                regra_excecao = (request.form.get("regra_excecao") or "").strip()
+                excecao_dias_folga = (request.form.get("excecao_dias_folga") or "").strip().upper()
+                excecao_intervalo_semanas = (request.form.get("excecao_intervalo_semanas") or "").strip()
+                excecao_data_referencia = (request.form.get("excecao_data_referencia") or "").strip()
+                vigencia_inicio = (request.form.get("vigencia_inicio") or "").strip()
+                vigencia_fim = (request.form.get("vigencia_fim") or "").strip()
+
+                if not nome or tipo_escala not in ("5X2", "6X1", "12X36") or not turno_inicio or not turno_fim:
+                    flash("Preencha nome, tipo de escala e o horário do turno.", "error")
+                    return redirect(url_for("rh.escalas_editar", id_escala=id_escala))
+
+                # ordem segue a sequência de inclusão (próxima coluna fica à
+                # direita das já existentes), em vez de alfabética.
+                cur.execute("""
+                    SELECT COALESCE(MAX(ordem), 0) + 10 AS proxima_ordem
+                    FROM escalas_funcionarios
+                    WHERE id_escala = %s AND cod_empresa = %s
+                """, (id_escala, cod_empresa))
+                proxima_ordem = cur.fetchone()["proxima_ordem"]
+
+                cur.execute("""
+                    INSERT INTO escalas_funcionarios (
+                        cod_empresa, id_escala, nome, tipo_escala, dias_aplicaveis,
+                        turno_inicio, turno_fim, intervalo_inicio, intervalo_fim,
+                        dias_folga_fixa, equipe_revezamento, data_ancora_equipe_a,
+                        regra_excecao, excecao_dias_folga, excecao_intervalo_semanas,
+                        excecao_data_referencia, ordem, vigencia_inicio, vigencia_fim
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """, (
+                    cod_empresa, id_escala, nome, tipo_escala, dias_aplicaveis,
+                    turno_inicio, turno_fim,
+                    intervalo_inicio or None, intervalo_fim or None,
+                    dias_folga_fixa or None, equipe_revezamento or None,
+                    data_ancora or None, regra_excecao or None,
+                    excecao_dias_folga or None,
+                    int(excecao_intervalo_semanas) if excecao_intervalo_semanas else None,
+                    excecao_data_referencia or None,
+                    proxima_ordem,
+                    vigencia_inicio or None, vigencia_fim or None,
+                ))
+                conn.commit()
+                flash(f"{nome} adicionado à escala.", "success")
+
+            elif acao == "editar_funcionario":
+                id_funcionario = (request.form.get("id_funcionario") or "").strip()
+                dias_folga_fixa = (request.form.get("dias_folga_fixa") or "").strip().upper()
+                excecao_dias_folga = (request.form.get("excecao_dias_folga") or "").strip().upper()
+                excecao_intervalo_semanas = (request.form.get("excecao_intervalo_semanas") or "").strip()
+                excecao_data_referencia = (request.form.get("excecao_data_referencia") or "").strip()
+                vigencia_inicio = (request.form.get("vigencia_inicio") or "").strip()
+                vigencia_fim = (request.form.get("vigencia_fim") or "").strip()
+
+                cur.execute("""
+                    UPDATE escalas_funcionarios
+                    SET dias_folga_fixa = %s,
+                        excecao_dias_folga = %s,
+                        excecao_intervalo_semanas = %s,
+                        excecao_data_referencia = %s,
+                        vigencia_inicio = %s,
+                        vigencia_fim = %s,
+                        atualizado_em = NOW()
+                    WHERE id = %s AND id_escala = %s AND cod_empresa = %s
+                """, (
+                    dias_folga_fixa or None,
+                    excecao_dias_folga or None,
+                    int(excecao_intervalo_semanas) if excecao_intervalo_semanas else None,
+                    excecao_data_referencia or None,
+                    vigencia_inicio or None, vigencia_fim or None,
+                    id_funcionario, id_escala, cod_empresa,
+                ))
+                conn.commit()
+                flash("Funcionário atualizado.", "success")
+
+            return redirect(url_for("rh.escalas_editar", id_escala=id_escala))
+
+        cur.execute("""
+            SELECT id, nome, tipo_escala, dias_aplicaveis, turno_inicio, turno_fim,
+                   intervalo_inicio, intervalo_fim, dias_folga_fixa,
+                   equipe_revezamento, data_ancora_equipe_a, regra_excecao,
+                   excecao_dias_folga, excecao_intervalo_semanas, excecao_data_referencia,
+                   vigencia_inicio, vigencia_fim
+            FROM escalas_funcionarios
+            WHERE id_escala = %s AND cod_empresa = %s AND COALESCE(ativo, true) = true
+            ORDER BY ordem, nome, dias_aplicaveis
+        """, (id_escala, cod_empresa))
+        funcionarios = cur.fetchall() or []
+
+        horarios_funcionamento = escala["horarios_funcionamento"] or {}
+
+    except Exception as e:
+        conn.rollback()
+        flash(f"Erro ao editar escala: {e}", "error")
+        return redirect(url_for("rh.escalas"))
+
+    finally:
+        cur.close()
+        conn.close()
+
+    return render_template(
+        "escalas_editar.html",
+        cod_empresa=cod_empresa,
+        nome_empresa=nome_empresa,
+        escala=escala,
+        funcionarios=funcionarios,
+        horarios_funcionamento=horarios_funcionamento,
+        dias_semana=DIAS_SEMANA_FORM,
+        nomes_dias_semana=NOMES_DIAS_SEMANA,
+        url_voltar=url_for("rh.escalas", mes=escala["mes"], ano=escala["ano"]),
+        texto_voltar="← Voltar",
+    )
+
+
+@rh_bp.route("/escalas/<int:id_escala>/funcionarios/<int:id_funcionario>/remover", methods=["POST"])
+@permissao_obrigatoria("RH", "ESCALAS", redirecionar_para="rh.menu_rh")
+def escalas_funcionario_remover(id_escala, id_funcionario):
+    if "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    cod_empresa = str(session["cod_empresa"]).strip()
+
+    conn = get_connection()
+    cur = conn.cursor()
+
+    try:
+        cur.execute("""
+            UPDATE escalas_funcionarios
+            SET ativo = FALSE, atualizado_em = NOW()
+            WHERE id = %s AND id_escala = %s AND cod_empresa = %s
+        """, (id_funcionario, id_escala, cod_empresa))
+        conn.commit()
+        flash("Funcionário removido da escala.", "success")
+    except Exception as e:
+        conn.rollback()
+        flash(f"Erro ao remover funcionário: {e}", "error")
+    finally:
+        cur.close()
+        conn.close()
+
+    return redirect(url_for("rh.escalas_editar", id_escala=id_escala))
+
+
+@rh_bp.route("/escalas/<int:id_escala>/gerar", methods=["POST"])
+@permissao_obrigatoria("RH", "ESCALAS", redirecionar_para="rh.menu_rh")
+def escalas_gerar(id_escala):
+    from psycopg2.extras import RealDictCursor
+
+    if "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    cod_empresa = str(session["cod_empresa"]).strip()
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+
+    try:
+        cur.execute("""
+            SELECT id, mes, ano FROM escalas
+            WHERE id = %s AND cod_empresa = %s
+        """, (id_escala, cod_empresa))
+        escala = cur.fetchone()
+
+        if not escala:
+            flash("Escala não encontrada.", "error")
+            return redirect(url_for("rh.escalas"))
+
+        cur.execute("""
+            SELECT id, nome, tipo_escala, dias_aplicaveis, turno_inicio, turno_fim,
+                   intervalo_inicio, intervalo_fim, dias_folga_fixa,
+                   equipe_revezamento, data_ancora_equipe_a,
+                   excecao_dias_folga, excecao_intervalo_semanas, excecao_data_referencia,
+                   vigencia_inicio, vigencia_fim
+            FROM escalas_funcionarios
+            WHERE id_escala = %s AND cod_empresa = %s AND COALESCE(ativo, true) = true
+        """, (id_escala, cod_empresa))
+        funcionarios = cur.fetchall() or []
+
+        if not funcionarios:
+            flash("Adicione ao menos um funcionário antes de gerar a escala.", "error")
+            return redirect(url_for("rh.escalas_editar", id_escala=id_escala))
+
+        linhas = gerar_grade(funcionarios, escala["mes"], escala["ano"])
+
+        # Mantém dias editados manualmente; substitui só o resto.
+        cur.execute("""
+            DELETE FROM escalas_dias
+            WHERE id_escala = %s AND COALESCE(editado_manualmente, false) = false
+        """, (id_escala,))
+
+        for linha in linhas:
+            cur.execute("""
+                INSERT INTO escalas_dias (
+                    cod_empresa, id_escala, id_escala_funcionario, data, folga, turno_texto
+                )
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (id_escala_funcionario, data) DO NOTHING
+            """, (
+                cod_empresa, id_escala, linha["id_escala_funcionario"],
+                linha["data"], linha["folga"], linha["turno_texto"],
+            ))
+
+        cur.execute("""
+            UPDATE escalas SET gerada_em = NOW(), atualizado_em = NOW()
+            WHERE id = %s
+        """, (id_escala,))
+
+        conn.commit()
+        flash("Escala do mês gerada.", "success")
+
+    except Exception as e:
+        conn.rollback()
+        flash(f"Erro ao gerar escala: {e}", "error")
+        return redirect(url_for("rh.escalas_editar", id_escala=id_escala))
+
+    finally:
+        cur.close()
+        conn.close()
+
+    return redirect(url_for("rh.escalas_visual", id_escala=id_escala))
+
+
+@rh_bp.route("/escalas/<int:id_escala>", methods=["GET"])
+@permissao_obrigatoria("RH", "ESCALAS", redirecionar_para="rh.menu_rh")
+def escalas_visual(id_escala):
+    from psycopg2.extras import RealDictCursor
+    from calendar import monthrange
+    from datetime import date
+
+    if "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    cod_empresa = str(session["cod_empresa"]).strip()
+    nome_empresa = session.get("nome_empresa", "")
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+
+    try:
+        cur.execute("""
+            SELECT e.id, e.mes, e.ano, e.cod_filial, e.horarios_funcionamento,
+                   e.gerada_em, f.nome_filial
+            FROM escalas e
+            LEFT JOIN filiais f
+                ON f.cod_empresa = e.cod_empresa AND f.cod_filial = e.cod_filial
+            WHERE e.id = %s AND e.cod_empresa = %s
+        """, (id_escala, cod_empresa))
+        escala = cur.fetchone()
+
+        if not escala:
+            flash("Escala não encontrada.", "error")
+            return redirect(url_for("rh.escalas"))
+
+        cur.execute("""
+            SELECT f.id AS id_funcionario, f.nome, f.ordem, f.equipe_revezamento
+            FROM escalas_funcionarios f
+            WHERE f.id_escala = %s AND f.cod_empresa = %s AND COALESCE(f.ativo, true) = true
+            GROUP BY f.id, f.nome, f.ordem, f.equipe_revezamento
+        """, (id_escala, cod_empresa))
+        funcionarios_linhas = cur.fetchall() or []
+
+        nomes_ordem = {}
+        nomes_equipe = {}
+        for linha in funcionarios_linhas:
+            nome = linha["nome"]
+            if nome not in nomes_ordem or linha["ordem"] < nomes_ordem[nome]:
+                nomes_ordem[nome] = linha["ordem"]
+            if linha["equipe_revezamento"]:
+                nomes_equipe[nome] = linha["equipe_revezamento"].strip().upper()
+        nomes = sorted(nomes_ordem, key=lambda n: (nomes_ordem[n], n))
+
+        cur.execute("""
+            SELECT d.id, d.data, d.folga, d.turno_texto, f.nome
+            FROM escalas_dias d
+            JOIN escalas_funcionarios f ON f.id = d.id_escala_funcionario
+            WHERE d.id_escala = %s AND d.cod_empresa = %s
+            ORDER BY d.data
+        """, (id_escala, cod_empresa))
+        celulas = cur.fetchall() or []
+
+    except Exception as e:
+        flash(f"Erro ao abrir escala: {e}", "error")
+        return redirect(url_for("rh.escalas"))
+
+    finally:
+        cur.close()
+        conn.close()
+
+    grade = {}
+    for celula in celulas:
+        grade.setdefault(celula["data"], {})[celula["nome"]] = celula
+
+    qtd_dias = monthrange(escala["ano"], escala["mes"])[1]
+    dias_do_mes = [date(escala["ano"], escala["mes"], d) for d in range(1, qtd_dias + 1)]
+    nomes_dias_abrev = {0: "SEG", 1: "TER", 2: "QUA", 3: "QUI", 4: "SEX", 5: "SAB", 6: "DOM"}
+
+    linhas_grade = [
+        {
+            "data": dia,
+            "dia_semana": nomes_dias_abrev[dia.weekday()],
+            "celulas": grade.get(dia, {}),
+        }
+        for dia in dias_do_mes
+    ]
+
+    return render_template(
+        "escalas_visual.html",
+        cod_empresa=cod_empresa,
+        nome_empresa=nome_empresa,
+        escala=escala,
+        nomes=nomes,
+        nomes_equipe=nomes_equipe,
+        linhas_grade=linhas_grade,
+        url_voltar=url_for("rh.escalas", mes=escala["mes"], ano=escala["ano"]),
+        texto_voltar="← Voltar",
+    )
+
+
+@rh_bp.route("/escalas/consultar", methods=["GET"])
+@permissao_obrigatoria("RH", "CONSULTAR_ESCALAS", redirecionar_para="rh.menu_rh")
+def escalas_consultar():
+    from psycopg2.extras import RealDictCursor
+    from calendar import monthrange
+    from datetime import date
+
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    id_usuario = session["id_usuario"]
+    cod_empresa = str(session["cod_empresa"]).strip()
+    nome_empresa = session.get("nome_empresa", "")
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+
+    try:
+        filiais = _filiais_do_usuario(cur, id_usuario, cod_empresa)
+
+        mes_padrao, ano_padrao = _mes_ano_padrao()
+        try:
+            mes = int(request.args.get("mes") or mes_padrao)
+            ano = int(request.args.get("ano") or ano_padrao)
+        except ValueError:
+            mes, ano = mes_padrao, ano_padrao
+
+        cod_filial_param = request.args.get("cod_filial")
+        if cod_filial_param:
+            cod_filial = int(cod_filial_param)
+        elif filiais:
+            cod_filial = filiais[0]["cod_filial"]
+        else:
+            cod_filial = None
+
+        escala = None
+        nomes, nomes_equipe, linhas_grade = [], {}, []
+
+        if cod_filial is not None:
+            cur.execute("""
+                SELECT e.id, e.mes, e.ano, e.cod_filial, e.gerada_em, f.nome_filial
+                FROM escalas e
+                LEFT JOIN filiais f
+                    ON f.cod_empresa = e.cod_empresa AND f.cod_filial = e.cod_filial
+                WHERE e.cod_empresa = %s AND e.cod_filial = %s
+                  AND e.mes = %s AND e.ano = %s
+                  AND COALESCE(e.ativo, true) = true
+            """, (cod_empresa, cod_filial, mes, ano))
+            escala = cur.fetchone()
+
+            if escala and escala["gerada_em"]:
+                cur.execute("""
+                    SELECT f.id AS id_funcionario, f.nome, f.ordem, f.equipe_revezamento
+                    FROM escalas_funcionarios f
+                    WHERE f.id_escala = %s AND f.cod_empresa = %s AND COALESCE(f.ativo, true) = true
+                    GROUP BY f.id, f.nome, f.ordem, f.equipe_revezamento
+                """, (escala["id"], cod_empresa))
+                funcionarios_linhas = cur.fetchall() or []
+
+                nomes_ordem = {}
+                for linha in funcionarios_linhas:
+                    nome = linha["nome"]
+                    if nome not in nomes_ordem or linha["ordem"] < nomes_ordem[nome]:
+                        nomes_ordem[nome] = linha["ordem"]
+                    if linha["equipe_revezamento"]:
+                        nomes_equipe[nome] = linha["equipe_revezamento"].strip().upper()
+                nomes = sorted(nomes_ordem, key=lambda n: (nomes_ordem[n], n))
+
+                cur.execute("""
+                    SELECT d.id, d.data, d.folga, d.turno_texto, f.nome
+                    FROM escalas_dias d
+                    JOIN escalas_funcionarios f ON f.id = d.id_escala_funcionario
+                    WHERE d.id_escala = %s AND d.cod_empresa = %s
+                    ORDER BY d.data
+                """, (escala["id"], cod_empresa))
+                celulas = cur.fetchall() or []
+
+                grade = {}
+                for celula in celulas:
+                    grade.setdefault(celula["data"], {})[celula["nome"]] = celula
+
+                qtd_dias = monthrange(ano, mes)[1]
+                dias_do_mes = [date(ano, mes, d) for d in range(1, qtd_dias + 1)]
+                nomes_dias_abrev = {0: "SEG", 1: "TER", 2: "QUA", 3: "QUI", 4: "SEX", 5: "SAB", 6: "DOM"}
+                linhas_grade = [
+                    {
+                        "data": dia,
+                        "dia_semana": nomes_dias_abrev[dia.weekday()],
+                        "celulas": grade.get(dia, {}),
+                    }
+                    for dia in dias_do_mes
+                ]
+
+    except Exception as e:
+        conn.rollback()
+        flash(f"Erro ao consultar escalas: {e}", "error")
+        filiais, mes, ano, cod_filial, escala = [], *_mes_ano_padrao(), None, None
+        nomes, nomes_equipe, linhas_grade = [], {}, []
+
+    finally:
+        cur.close()
+        conn.close()
+
+    mes_anterior, ano_anterior = (12, ano - 1) if mes == 1 else (mes - 1, ano)
+    mes_seguinte, ano_seguinte = (1, ano + 1) if mes == 12 else (mes + 1, ano)
+
+    return render_template(
+        "escalas_consultar.html",
+        cod_empresa=cod_empresa,
+        nome_empresa=nome_empresa,
+        filiais=filiais,
+        cod_filial=cod_filial,
+        mes=mes, ano=ano,
+        mes_anterior=mes_anterior, ano_anterior=ano_anterior,
+        mes_seguinte=mes_seguinte, ano_seguinte=ano_seguinte,
+        escala=escala,
+        nomes=nomes,
+        nomes_equipe=nomes_equipe,
+        linhas_grade=linhas_grade,
+        url_voltar=url_for("rh.escalas_menu"),
+        texto_voltar="← Voltar",
+    )
+
+
+@rh_bp.route("/escalas/dias/<int:id_dia>/editar", methods=["POST"])
+@permissao_obrigatoria("RH", "ESCALAS", redirecionar_para="rh.menu_rh")
+def escalas_dia_editar(id_dia):
+    if "cod_empresa" not in session:
+        return jsonify({"ok": False, "erro": "Sessão expirada."}), 401
+
+    cod_empresa = str(session["cod_empresa"]).strip()
+    valor = (request.form.get("valor") or "").strip()
+
+    conn = get_connection()
+    cur = conn.cursor()
+
+    try:
+        if valor.upper() == "FOLGA":
+            cur.execute("""
+                UPDATE escalas_dias
+                SET folga = TRUE, turno_texto = NULL,
+                    editado_manualmente = TRUE, atualizado_em = NOW()
+                WHERE id = %s AND cod_empresa = %s
+            """, (id_dia, cod_empresa))
+        else:
+            cur.execute("""
+                UPDATE escalas_dias
+                SET folga = FALSE, turno_texto = %s,
+                    editado_manualmente = TRUE, atualizado_em = NOW()
+                WHERE id = %s AND cod_empresa = %s
+            """, (valor, id_dia, cod_empresa))
+        conn.commit()
+        return jsonify({"ok": True, "valor": valor})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({"ok": False, "erro": str(e)}), 400
+    finally:
+        cur.close()
+        conn.close()
+
+
+# Fardamentos mora em arquivo próprio, nas mesmas rotas do blueprint de RH.
+from routes import rh_fardamentos_routes  # noqa: E402,F401

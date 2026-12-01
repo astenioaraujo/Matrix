@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo {
+    font-size: 36px;
+    font-weight: 800;
+    margin-bottom: 10px;
+  }
+
+  .empresa {
+    font-size: 22px;
+    margin-bottom: 30px;
+  }
+
+  .seletor-mes {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 24px;
+  }
+
+  .seletor-mes a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: #eef2ff;
+    color: #1f3c88;
+    font-weight: 800;
+    font-size: 18px;
+    text-decoration: none;
+  }
+
+  .seletor-mes a:hover { background: #dbe4ff; }
+
+  .seletor-mes form {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .seletor-mes select,
+  .seletor-mes input[type="number"] {
+    padding: 9px 10px;
+    border: 1px solid #d1d5db;
+    border-radius: 10px;
+    font-size: 15px;
+    background: #fff;
+  }
+
+  .seletor-mes input[type="number"] { width: 90px; }
+
+  .btn-ver-mes {
+    border: 0;
+    background: #2563eb;
+    color: white;
+    font-weight: 700;
+    padding: 9px 16px;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 14px;
+  }
+
+  .tabela {
+    width: max-content;
+    min-width: max-content;
+    border-collapse: collapse;
+    background: white;
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+  }
+
+  .tabela th {
+    background: #e5e7eb;
+    padding: 20px 42px;
+    text-align: left;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  .tabela td {
+    padding: 20px 42px;
+    border-top: 1px solid #e5e7eb;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  .btn-acao {
+    padding: 8px 14px;
+    border-radius: 8px;
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 700;
+    color: white;
+    border: 0;
+    cursor: pointer;
+  }
+
+  .btn-ver { background: #15803d; }
+  .btn-editar { background: #2563eb; }
+  .btn-gerar { background: #9c5700; }
+
+  .acoes { display: flex; gap: 8px; }
+
+  .tag-gerada { color: #15803d; font-weight: 700; }
+  .tag-pendente { color: #9c5700; font-weight: 700; }
+  .tag-nao-criada { color: #9ca3af; font-weight: 700; }
+
+  @media (max-width: 700px) {
+    .pagina-titulo { font-size: 30px; }
+    .empresa { font-size: 18px; }
+    .tabela { font-size: 13px; }
+    .seletor-mes { flex-wrap: wrap; }
+  }
+</style>
+
+<div class="pagina-titulo">Escalas de Trabalho</div>
+<div class="empresa">{{ nome_empresa }}</div>
+
+<div class="seletor-mes">
+  <a href="{{ url_for('rh.escalas', mes=mes_anterior, ano=ano_anterior) }}" title="Mês anterior">←</a>
+
+  <form method="GET">
+    <select name="mes">
+      {% for num, nome in [(1,'Janeiro'),(2,'Fevereiro'),(3,'Março'),(4,'Abril'),(5,'Maio'),(6,'Junho'),(7,'Julho'),(8,'Agosto'),(9,'Setembro'),(10,'Outubro'),(11,'Novembro'),(12,'Dezembro')] %}
+        <option value="{{ num }}" {{ 'selected' if num == mes else '' }}>{{ nome }}</option>
+      {% endfor %}
+    </select>
+    <input type="number" name="ano" min="2024" max="2100" value="{{ ano }}">
+    <button type="submit" class="btn-ver-mes">Ver</button>
+  </form>
+
+  <a href="{{ url_for('rh.escalas', mes=mes_seguinte, ano=ano_seguinte) }}" title="Mês seguinte">→</a>
+</div>
+
+<table class="tabela">
+  <thead>
+    <tr>
+      <th>Posto</th>
+      <th>Funcionários</th>
+      <th>Situação</th>
+      <th style="width:220px;">Ações</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for posto in postos_mes %}
+      <tr>
+        <td>{{ posto.nome_filial or ('Posto ' ~ posto.cod_filial) }}</td>
+        <td>{{ posto.qtd_funcionarios or '—' }}</td>
+        <td>
+          {% if posto.id_escala and posto.gerada_em %}
+            <span class="tag-gerada">Gerada</span>
+          {% elif posto.id_escala %}
+            <span class="tag-pendente">Em edição</span>
+          {% else %}
+            <span class="tag-nao-criada">Não criada</span>
+          {% endif %}
+        </td>
+        <td>
+          <div class="acoes">
+            {% if posto.id_escala and posto.gerada_em %}
+              <a href="{{ url_for('rh.escalas_visual', id_escala=posto.id_escala) }}" class="btn-acao btn-ver">
+                Ver Escala
+              </a>
+              <a href="{{ url_for('rh.escalas_editar', id_escala=posto.id_escala) }}" class="btn-acao btn-editar">
+                Editar
+              </a>
+            {% elif posto.id_escala %}
+              <a href="{{ url_for('rh.escalas_editar', id_escala=posto.id_escala) }}" class="btn-acao btn-editar">
+                Continuar Edição
+              </a>
+            {% else %}
+              <form method="POST">
+                <input type="hidden" name="cod_filial" value="{{ posto.cod_filial }}">
+                <input type="hidden" name="mes" value="{{ mes }}">
+                <input type="hidden" name="ano" value="{{ ano }}">
+                <button type="submit" class="btn-acao btn-gerar">Gerar Escala</button>
+              </form>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+    {% else %}
+      <tr>
+        <td colspan="4" style="text-align:center;">Nenhum posto disponível.</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% endblock %}

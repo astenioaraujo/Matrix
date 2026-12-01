@@ -75,6 +75,7 @@ def menu_financas_pessoais():
         url_voltar=url_for("canivete.menu_canivete"),
         pode_lancar=_tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_LANCAR"),
         pode_consultar=_tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_CONSULTAR"),
+        pode_parcelamentos=_tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_PARCELAMENTOS"),
         pode_configuracoes=_tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_CONFIGURACOES"),
     )
 
@@ -783,6 +784,171 @@ def fp_config_orcamento():
         mes_sel=mes_sel,
         ano_sel=ano_sel,
         anos=list(range(hoje.year - 3, hoje.year + 2)),
+    )
+
+
+# -----------------------------------------------------------
+# FINANÇAS PESSOAIS — PARCELAMENTOS
+# -----------------------------------------------------------
+
+@canivete_bp.route("/financas-pessoais/parcelamentos", methods=["GET", "POST"])
+def fp_parcelamentos():
+    """Controle de compras parceladas: cadastro + fluxo de caixa mês a mês.
+
+    data_fim nunca é gravada — é sempre data_inicio + (qtd_parcelas - 1)
+    meses, calculada aqui. "Restam" conta parcelas a partir do mês atual
+    (inclusive), então desce sozinho conforme os meses passam.
+    """
+    r = _checar_login()
+    if r:
+        return r
+
+    id_usuario = session["id_usuario"]
+    cod_empresa = str(session["cod_empresa"]).strip()
+
+    if not _tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_PARCELAMENTOS"):
+        flash("Sem permissão.", "error")
+        return redirect(url_for("canivete.menu_financas_pessoais"))
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        if request.method == "POST":
+            acao = request.form.get("acao")
+
+            if acao == "incluir":
+                descricao = (request.form.get("descricao") or "").strip()
+                try:
+                    qtd_parcelas = int(request.form.get("qtd_parcelas") or 0)
+                except ValueError:
+                    qtd_parcelas = 0
+                try:
+                    mes_ini = int(request.form.get("mes_inicio") or 0)
+                    ano_ini = int(request.form.get("ano_inicio") or 0)
+                except ValueError:
+                    mes_ini = ano_ini = 0
+                valor_raw = (request.form.get("valor_parcela") or "0").replace(".", "").replace(",", ".")
+                try:
+                    valor_parcela = float(valor_raw)
+                except ValueError:
+                    valor_parcela = 0.0
+                forma_pagamento = request.form.get("forma_pagamento") or "cartao"
+                id_conta_bancaria = request.form.get("id_conta_bancaria") or None
+                id_classificacao = request.form.get("id_classificacao") or None
+
+                if descricao and qtd_parcelas > 0 and mes_ini and ano_ini and valor_parcela:
+                    cur.execute("""
+                        INSERT INTO fp_parcelamentos
+                            (id_usuario, descricao, qtd_parcelas, data_inicio, valor_parcela,
+                             forma_pagamento, id_conta_bancaria, id_classificacao)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """, (id_usuario, descricao, qtd_parcelas, date(ano_ini, mes_ini, 1),
+                          valor_parcela, forma_pagamento, id_conta_bancaria, id_classificacao))
+                    conn.commit()
+                    flash("Parcelamento cadastrado.", "success")
+                else:
+                    flash("Preencha descrição, parcelas, mês/ano de início e valor.", "error")
+
+            elif acao == "excluir":
+                id_excluir = request.form.get("id_excluir")
+                if id_excluir:
+                    cur.execute("DELETE FROM fp_parcelamentos WHERE id = %s AND id_usuario = %s",
+                                (id_excluir, id_usuario))
+                    conn.commit()
+                    flash("Parcelamento excluído.", "success")
+
+            elif acao == "alternar_ativo":
+                id_alt = request.form.get("id_alternar")
+                if id_alt:
+                    cur.execute("""UPDATE fp_parcelamentos SET ativo = NOT ativo, atualizado_em = NOW()
+                                   WHERE id = %s AND id_usuario = %s RETURNING ativo""",
+                                (id_alt, id_usuario))
+                    linha = cur.fetchone()
+                    conn.commit()
+                    if linha:
+                        flash("Parcelamento reativado." if linha["ativo"] else
+                              "Parcelamento encerrado — sai do fluxo de caixa dali para a frente.",
+                              "success")
+
+            return redirect(url_for("canivete.fp_parcelamentos"))
+
+        hoje = _hoje_br()
+        cur.execute("""
+            SELECT p.id, p.descricao, p.qtd_parcelas, p.data_inicio, p.valor_parcela,
+                   p.forma_pagamento, p.ativo, p.id_conta_bancaria, p.id_classificacao,
+                   b.nome AS conta_bancaria, c.nome AS classificacao,
+                   (p.data_inicio + ((p.qtd_parcelas - 1) * interval '1 month'))::date AS data_fim
+            FROM fp_parcelamentos p
+            LEFT JOIN fp_contas_bancarias b ON b.id = p.id_conta_bancaria
+            LEFT JOIN fp_classificacoes c ON c.id = p.id_classificacao
+            WHERE p.id_usuario = %s
+            ORDER BY p.data_inicio, p.descricao
+        """, (id_usuario,))
+        parcelamentos_raw = cur.fetchall() or []
+
+        cur.execute("SELECT id, nome FROM fp_contas_bancarias WHERE id_usuario = %s AND ativo = TRUE ORDER BY nome",
+                    (id_usuario,))
+        contas_bancarias = cur.fetchall() or []
+
+        cur.execute("SELECT id, nome FROM fp_classificacoes WHERE id_usuario = %s AND ativo = TRUE ORDER BY nome",
+                    (id_usuario,))
+        classificacoes = cur.fetchall() or []
+    finally:
+        cur.close()
+        conn.close()
+
+    mes_atual = date(hoje.year, hoje.month, 1)
+
+    def _mes_soma(base, n):
+        total_meses = (base.month - 1) + n
+        return date(base.year + total_meses // 12, total_meses % 12 + 1, 1)
+
+    mes_proximo = _mes_soma(mes_atual, 1)
+
+    parcelamentos = []
+    for p in parcelamentos_raw:
+        celulas = {}
+        for i in range(p["qtd_parcelas"]):
+            mes = _mes_soma(p["data_inicio"], i)
+            celulas[mes] = {"valor": float(p["valor_parcela"]), "parcela": i + 1}
+        restantes = sum(1 for m in celulas if m >= mes_atual)
+        parcelamentos.append({
+            **p,
+            "valor_parcela": float(p["valor_parcela"]),
+            "celulas": celulas,
+            "restantes": restantes,
+        })
+
+    meses_cols = []
+    if parcelamentos:
+        ini_min = min(p["data_inicio"] for p in parcelamentos)
+        fim_max = max(p["data_fim"] for p in parcelamentos)
+        m = ini_min
+        while m <= fim_max:
+            meses_cols.append(m)
+            m = _mes_soma(m, 1)
+
+    totais_mes = {m: sum(p["celulas"].get(m, {}).get("valor", 0) for p in parcelamentos) for m in meses_cols}
+
+    nomes_meses = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+                   "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
+    nomes_meses_abv = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"]
+
+    return render_template(
+        "canivete/financas_pessoais/parcelamentos.html",
+        nome_usuario=session.get("nome_usuario"),
+        url_voltar=url_for("canivete.menu_financas_pessoais"),
+        parcelamentos=parcelamentos,
+        meses_cols=meses_cols,
+        totais_mes=totais_mes,
+        mes_atual=mes_atual,
+        mes_proximo=mes_proximo,
+        contas_bancarias=contas_bancarias,
+        classificacoes=classificacoes,
+        nomes_meses=nomes_meses,
+        nomes_meses_abv=nomes_meses_abv,
+        anos=list(range(hoje.year - 1, hoje.year + 4)),
+        meses=list(range(1, 13)),
     )
 
 

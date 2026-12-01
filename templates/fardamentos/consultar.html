@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "components/nav.html" %}
+{% include "fardamentos/_estilo.html" %}
+
+<div class="pagina-titulo">Consultar Fardamentos</div>
+<div class="empresa">{{ nome_empresa }}</div>
+
+{% include "fardamentos/_filtros.html" %}
+
+{% if not itens %}
+  <div class="painel vazio">Nenhum fardamento pedido nesse filtro.</div>
+{% else %}
+  <div class="painel">
+    <table class="grade">
+      <thead>
+        <tr>
+          <th>Data</th><th>Posto</th><th>Funcionário</th><th>Gênero</th>
+          <th>Camisas</th><th>Calças</th><th>Botas</th><th>Envio</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for i in itens %}
+          <tr>
+            <td>{{ i.data_pedido.strftime('%d/%m/%Y') }}</td>
+            <td>{{ i.cod_filial }} - {{ i.nome_filial }}</td>
+            <td>{{ i.nome_funcionario }}</td>
+            <td class="centro genero-{{ i.genero }}">{{ generos[i.genero] }}</td>
+            <td class="centro">{{ (i.qtd_camisas ~ ' × ' ~ i.tamanho_camisa) if i.qtd_camisas else '' }}</td>
+            <td class="centro">{{ (i.qtd_calcas ~ ' × ' ~ i.tamanho_calca) if i.qtd_calcas else '' }}</td>
+            <td class="centro">{{ (i.qtd_botas ~ ' × ' ~ i.tamanho_bota) if i.qtd_botas else '' }}</td>
+            <td>
+              {% if i.enviado %}
+                <span class="selo selo-enviado">Enviado</span> {{ i.enviado_em.strftime('%d/%m/%Y %H:%M') }} · {{ i.enviado_por }}
+              {% else %}
+                <span class="selo selo-pendente">Pendente</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td colspan="4">{{ totais.funcionarios }} funcionário(s)</td>
+          <td class="centro">{{ totais.camisas }}</td>
+          <td class="centro">{{ totais.calcas }}</td>
+          <td class="centro">{{ totais.botas }}</td>
+          <td></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+{% endif %}
+
+{% endblock %}

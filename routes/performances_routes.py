@@ -1474,7 +1474,7 @@ def acompanhamento_metas():
             "projecao": venda if projetado else None,
             "meta": meta,
             "pct": pct,
-            "falta": meta - venda if meta and (venda or 0) < meta else None,
+            "falta": meta - (venda or 0) if meta and (venda or 0) < meta else None,
             "status_meta": status_meta(pct),
             # Sobre a mesma venda do % e da falta: projetada se o mês não fechou.
             "premio": calcular_premio(venda, meta, regra_premio),

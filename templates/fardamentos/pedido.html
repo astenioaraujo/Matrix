@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "components/nav.html" %}
+{% include "fardamentos/_estilo.html" %}
+
+<style>
+  table.pedido { border-collapse: collapse; font-size: 13px; }
+  table.pedido th { background: #1f2937; color: #fff; padding: 6px 8px; border: 1px solid #d9d9d9; }
+  table.pedido th.grupo { background: #374151; }
+  table.pedido td { border: 1px solid #d9d9d9; padding: 3px; }
+  table.pedido input, table.pedido select {
+    border: 0; background: transparent; padding: 6px; font-size: 13px; width: 100%; box-sizing: border-box;
+  }
+  table.pedido input:focus, table.pedido select:focus { background: #fffbe6; outline: 2px solid #f59e0b; }
+  table.pedido input.nome { width: 300px; text-transform: uppercase; }
+  table.pedido input.qtd { width: 54px; text-align: right; }
+  table.pedido select.tam { width: 72px; }
+  table.pedido select.gen { width: 120px; }
+  .erros { background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; border-radius: 8px; padding: 10px 14px 10px 30px; margin-bottom: 15px; max-width: 900px; }
+  .barra { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+  .btn-x { border: 0; background: transparent; color: #b00020; font-size: 16px; cursor: pointer; }
+</style>
+
+<div class="pagina-titulo">{{ 'Editar' if pedido else 'Novo' }} Pedido de Fardamento</div>
+<div class="empresa">{{ nome_empresa }} · <strong>{{ cod_filial }} - {{ nome_filial }}</strong></div>
+
+{% if erros %}
+  <ul class="erros">{% for e in erros %}<li>{{ e }}</li>{% endfor %}</ul>
+{% endif %}
+
+<form method="POST" id="form-pedido"
+      action="{{ url_for('rh.fardamentos_pedido', id_pedido=pedido.id_pedido) if pedido else url_for('rh.fardamentos_pedido', filial=cod_filial) }}">
+  <input type="hidden" name="filial" value="{{ cod_filial }}">
+
+  <div class="filtros">
+    <label>Data do pedido
+      <input type="date" name="data_pedido" value="{{ data_pedido.isoformat() }}"
+             {% if not pedido or pedido.data_pedido >= data_min %}min="{{ data_min.isoformat() }}"{% endif %}
+             max="{{ data_max.isoformat() }}" required>
+    </label>
+    <span style="color:#666; font-size:12px; padding-bottom:10px;">
+      até {{ data_min.strftime('%d/%m/%Y') }} para trás; data futura não é aceita.
+    </span>
+  </div>
+
+  <div class="painel">
+    <table class="pedido">
+      <thead>
+        <tr>
+          <th rowspan="2">Funcionário</th>
+          <th rowspan="2">Gênero</th>
+          <th colspan="2" class="grupo">Camisas</th>
+          <th colspan="2" class="grupo">Calças</th>
+          <th colspan="2" class="grupo">Botas</th>
+          <th rowspan="2"></th>
+        </tr>
+        <tr><th>Qtd</th><th>Tam.</th><th>Qtd</th><th>Tam.</th><th>Qtd</th><th>Tam.</th></tr>
+      </thead>
+      <tbody id="linhas"></tbody>
+    </table>
+
+    <div class="barra">
+      <button type="button" class="btn btn-cinza" onclick="adicionarLinha()">+ Funcionário</button>
+      {% if funcionarios %}
+        <button type="button" class="btn btn-cinza" onclick="trazerFuncionarios()">Trazer funcionários do posto ({{ funcionarios|length }})</button>
+      {% endif %}
+    </div>
+  </div>
+
+  <datalist id="lista-funcionarios">
+    {% for f in funcionarios %}<option value="{{ f.nome|upper }}">{% endfor %}
+  </datalist>
+
+  <div class="barra">
+    <button type="submit" class="btn btn-verde">Gravar Pedido</button>
+    <a class="btn btn-cinza" href="{{ url_voltar }}">Cancelar</a>
+  </div>
+</form>
+
+<script>
+  const GENEROS = {{ generos|tojson }};
+  const TAMANHOS = {
+    camisa: {{ tamanhos_camisa|tojson }},
+    calca: {{ tamanhos_calca|tojson }},
+    bota: {{ tamanhos_bota|tojson }},
+  };
+  const FUNCIONARIOS = {{ funcionarios|map(attribute='nome')|map('upper')|list|tojson }};
+  const LINHAS_INICIAIS = {{ linhas|tojson }};
+
+  function opcoes(lista, valor, vazio) {
+    let html = `<option value="">${vazio}</option>`;
+    for (const v of lista) {
+      html += `<option value="${v}" ${String(valor || "") === v ? "selected" : ""}>${v}</option>`;
+    }
+    return html;
+  }
+
+  function esc(t) {
+    return String(t ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  }
+
+  function qtd(v) { return v && Number(v) !== 0 ? esc(v) : ""; }
+
+  function adicionarLinha(d) {
+    d = d || {};
+    const tr = document.createElement("tr");
+    const generos = Object.entries(GENEROS).map(([k, r]) =>
+      `<option value="${k}" ${d.genero === k ? "selected" : ""}>${r}</option>`).join("");
+    tr.innerHTML = `
+      <td><input class="nome" name="nome[]" list="lista-funcionarios" value="${esc(d.nome || d.nome_funcionario)}" placeholder="nome do funcionário" autocomplete="off"></td>
+      <td><select class="gen" name="genero[]"><option value="">—</option>${generos}</select></td>
+      <td><input class="qtd" name="qtd_camisas[]" inputmode="numeric" value="${qtd(d.qtd_camisas)}"></td>
+      <td><select class="tam" name="tamanho_camisa[]">${opcoes(TAMANHOS.camisa, d.tamanho_camisa, "")}</select></td>
+      <td><input class="qtd" name="qtd_calcas[]" inputmode="numeric" value="${qtd(d.qtd_calcas)}"></td>
+      <td><select class="tam" name="tamanho_calca[]">${opcoes(TAMANHOS.calca, d.tamanho_calca, "")}</select></td>
+      <td><input class="qtd" name="qtd_botas[]" inputmode="numeric" value="${qtd(d.qtd_botas)}"></td>
+      <td><select class="tam" name="tamanho_bota[]">${opcoes(TAMANHOS.bota, d.tamanho_bota, "")}</select></td>
+      <td><button type="button" class="btn-x" title="Tirar a linha" onclick="this.closest('tr').remove()">✕</button></td>`;
+    document.getElementById("linhas").appendChild(tr);
+    return tr;
+  }
+
+  function nomesNaTela() {
+    return new Set([...document.querySelectorAll('input[name="nome[]"]')]
+      .map(i => i.value.trim().toUpperCase()).filter(Boolean));
+  }
+
+  function trazerFuncionarios() {
+    const ja = nomesNaTela();
+    // aproveita as linhas vazias antes de criar novas
+    const vazias = [...document.querySelectorAll('input[name="nome[]"]')].filter(i => !i.value.trim());
+    for (const nome of FUNCIONARIOS) {
+      if (ja.has(nome)) continue;
+      const campo = vazias.shift();
+      if (campo) campo.value = nome; else adicionarLinha({ nome });
+    }
+  }
+
+  for (const l of LINHAS_INICIAIS) adicionarLinha(l);
+  if (!LINHAS_INICIAIS.length) adicionarLinha();
+</script>
+
+{% endblock %}

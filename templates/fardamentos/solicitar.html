@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "components/nav.html" %}
+{% include "fardamentos/_estilo.html" %}
+
+<div class="pagina-titulo">Solicitar Fardamentos</div>
+<div class="empresa">{{ nome_empresa }}</div>
+
+<form method="GET" class="filtros">
+  <div class="nav-ano">
+    <a class="btn-mes-nav" title="Ano anterior" href="{{ url_for('rh.fardamentos_solicitar', filial=cod_filial, ano=ano - 1) }}">←</a>
+    <span>{{ ano }}</span>
+    <a class="btn-mes-nav" title="Ano seguinte" href="{{ url_for('rh.fardamentos_solicitar', filial=cod_filial, ano=ano + 1) }}">→</a>
+  </div>
+  <input type="hidden" name="ano" value="{{ ano }}">
+  <label>Posto
+    <select name="filial" onchange="this.form.submit()" {{ 'disabled' if filiais|length == 1 else '' }}>
+      {% for f in filiais %}
+        <option value="{{ f.cod_filial }}" {{ 'selected' if f.cod_filial == cod_filial else '' }}>{{ f.cod_filial }} - {{ f.nome_filial }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <a class="btn btn-verde" href="{{ url_for('rh.fardamentos_pedido', filial=cod_filial) }}">+ Novo Pedido</a>
+</form>
+
+{% if not pedidos %}
+  <div class="painel vazio">Nenhum pedido de fardamento deste posto em {{ ano }}.</div>
+{% endif %}
+
+{% for p in pedidos %}
+  {% set itens = itens_por_pedido.get(p.id_pedido, []) %}
+  <div class="painel">
+    <div style="display:flex; align-items:center; gap:14px; margin-bottom:10px; flex-wrap:wrap;">
+      <strong style="font-size:17px;">Pedido de {{ p.data_pedido.strftime('%d/%m/%Y') }}</strong>
+      {% if p.enviados == 0 %}
+        <span class="selo selo-pendente">Nada enviado</span>
+      {% elif p.enviados < p.funcionarios %}
+        <span class="selo selo-parcial">{{ p.enviados }} de {{ p.funcionarios }} enviados</span>
+      {% else %}
+        <span class="selo selo-enviado">Tudo enviado</span>
+      {% endif %}
+      <span style="color:#666; font-size:13px;">por {{ p.nome_solicitante or '—' }}</span>
+      {% if p.enviados == 0 %}
+        <a class="btn btn-cinza btn-pequeno" href="{{ url_for('rh.fardamentos_pedido', id_pedido=p.id_pedido) }}">✎ Editar</a>
+        <form method="POST" action="{{ url_for('rh.fardamentos_pedido_excluir', id_pedido=p.id_pedido) }}"
+              onsubmit="return confirmarEnvio(this, 'Excluir o pedido de {{ p.data_pedido.strftime('%d/%m/%Y') }}?')" style="display:inline;">
+          <button type="submit" class="btn btn-vermelho btn-pequeno">🗑 Excluir</button>
+        </form>
+      {% endif %}
+    </div>
+    <table class="grade">
+      <thead>
+        <tr><th>Funcionário</th><th>Gênero</th><th>Camisas</th><th>Calças</th><th>Botas</th><th>Envio</th></tr>
+      </thead>
+      <tbody>
+        {% for i in itens %}
+          <tr>
+            <td>{{ i.nome_funcionario }}</td>
+            <td class="centro genero-{{ i.genero }}">{{ generos[i.genero] }}</td>
+            <td class="centro">{{ (i.qtd_camisas ~ ' × ' ~ i.tamanho_camisa) if i.qtd_camisas else '' }}</td>
+            <td class="centro">{{ (i.qtd_calcas ~ ' × ' ~ i.tamanho_calca) if i.qtd_calcas else '' }}</td>
+            <td class="centro">{{ (i.qtd_botas ~ ' × ' ~ i.tamanho_bota) if i.qtd_botas else '' }}</td>
+            <td>
+              {% if i.enviado %}
+                <span class="selo selo-enviado">Enviado</span> {{ i.enviado_em.strftime('%d/%m/%Y %H:%M') }} · {{ i.enviado_por }}
+              {% else %}
+                <span class="selo selo-pendente">Pendente</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td>{{ p.funcionarios }} funcionário(s)</td><td></td>
+          <td class="centro">{{ p.camisas }}</td><td class="centro">{{ p.calcas }}</td><td class="centro">{{ p.botas }}</td><td></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+{% endfor %}
+
+{% endblock %}

@@ -1188,6 +1188,23 @@ Carregadas as funções de Adriele, Heloísa, Suênia e Vitória (EMP010) a part
 
 Acesso concedido na EMP010: `CONSULTAR_FUNCOES` + `RH/MENU` para todos os 31 usuários ativos; `FUNCOES` (cadastro) só para Jayane (`jayane@lucena.com.br`, id 62) e superusuário.
 
+## Menu do RH (01/12/2026)
+
+Menu principal do RH: **Funcionários**, Avaliações, Escalas, **Fardamentos**, Configuração de RH. Funcionários virou submenu (`/rh/funcionarios/menu`, `templates/menu_rh_funcionarios.html`) com Cadastrar/Consultar Funcionários, Cadastrar Movimentações e Cadastrar/Consultar Funções — sem permissão nova: o botão aparece com **qualquer uma** das cinco (`CHAVES_MENU_FUNCIONARIOS`), e o Voltar dessas telas aponta para o submenu. Como todo usuário da EMP010 tem `CONSULTAR_FUNCOES`, todos veem o botão Funcionários.
+
+## Fardamentos (01/12/2026)
+
+`routes/rh_fardamentos_routes.py` (rotas no blueprint de RH, importado no fim de `rh_routes.py`), templates em `templates/fardamentos/`, `migrations/criar_fardamentos_rh.sql`. Permissões (`RH`): `MENU_FARDAMENTOS` 1100, `SOLICITAR_FARDAMENTOS` 1101, `CONSULTAR_FARDAMENTOS` 1102, `ENVIAR_FARDAMENTOS` 1103, `COMPRA_FARDAMENTOS` 1104; o menu abre com qualquer uma. **Concedidas na EMP010** (na própria migration, re-executável): os chefes de pista `medicoesNN` ganharam `RH/MENU` + Menu + Solicitar + Consultar (presos à sua filial em `usuarios_filiais`); a Heloísa, as cinco.
+
+- **Pedido** (`fardamentos_pedidos`): posto + data + quem pediu. **Linha** (`fardamentos_pedidos_itens`): funcionário (nome sempre gravado; `id_funcionario` preenchido quando o nome casa com o cadastro ativo do posto), gênero M/F, quantidade e tamanho de camisas, calças e botas, e o envio (`enviado`, `enviado_em`, `enviado_por`). Total nunca é coluna.
+- **Data do pedido**: sugerida hoje (fuso `America/Recife`, `_hoje_br`), nunca futura, no máximo `DIAS_RETROATIVOS_PEDIDO` = 7 dias para trás — recusado no servidor. Editar sem mudar a data não esbarra na janela.
+- **Tamanhos são listas fixas** (`TAMANHOS_CAMISA`, `TAMANHOS_CALCA`, `TAMANHOS_BOTA`), não texto livre: a Sugestão de Compra soma por tamanho, e "G"/"g "/"G." virariam linhas diferentes. A ordem da lista é a ordem das linhas na compra. Quantidade > 0 exige tamanho; linha sem nenhuma peça, sem gênero ou com funcionário repetido no pedido é recusada.
+- **Solicitar** (`/rh/fardamentos/solicitar`): ano com setas ← → + posto (só os do usuário); um cartão por pedido com as linhas e o selo de envio. "+ Novo Pedido" abre o formulário (`/rh/fardamentos/pedido/novo`) com datalist dos funcionários ativos do posto e o botão "Trazer funcionários do posto". Recusa volta com tudo o que foi digitado. **Pedido com alguma linha enviada não se edita nem se exclui** (trava no servidor, com `FOR UPDATE`).
+- **Consultar** (`/rh/fardamentos/consultar`): período (padrão: 1º de janeiro até hoje) + posto + situação, uma linha por funcionário, totais no rodapé.
+- **Marcar Enviados** (`/rh/fardamentos/envios`, `ENVIAR_FARDAMENTOS`): mesmos filtros (padrão: não enviados); marca várias linhas de uma vez com data, hora e "quem enviou" (sugere o nome do usuário; a data/hora digitada é gravada como está, hora local). Cada linha enviada tem **Desfazer**.
+- **Sugestão de Compra** (`/rh/fardamentos/compra`, `COMPRA_FARDAMENTOS`): mesmos filtros (padrão: não enviados = o que falta comprar). Um quadro por peça (tamanho × masculino/feminino/total) e um por posto (funcionários + cada peça M/F + total de peças). Nada gravado.
+- Pendente: o pedido falava em "nome do fardamento" — não ficou claro se há modelos diferentes de farda; hoje é só camisa/calça/bota por gênero.
+
 ---
 
 # PDV Matrix

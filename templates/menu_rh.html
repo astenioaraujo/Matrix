@@ -78,21 +78,9 @@
 
 <div class="menu-botoes">
 
-  {% if pode_funcionarios %}
-    <a href="{{ url_for('rh.funcionarios') }}" class="btn-informar">
-      Cadastrar Funcionários
-    </a>
-  {% endif %}
-
-  {% if pode_consultar_funcionarios %}
-  <a href="{{ url_for('rh.consultar_funcionarios') }}" class="btn-consultar">
-    Consultar Funcionários
-  </a>
-  {% endif %}
-
-  {% if pode_movimentacoes_funcionarios %}
-    <a href="{{ url_for('rh.movimentacoes_funcionarios') }}" class="btn-consultar">
-      Cadastrar Movimentações
+  {% if pode_menu_funcionarios %}
+    <a href="{{ url_for('rh.funcionarios_menu') }}" class="btn-informar">
+      Funcionários
     </a>
   {% endif %}
 
@@ -102,21 +90,21 @@
     </a>
   {% endif %}
 
+  {% if pode_escalas or pode_consultar_escalas %}
+    <a href="{{ url_for('rh.escalas_menu') }}" class="btn-informar">
+      Escalas
+    </a>
+  {% endif %}
+
+  {% if pode_fardamentos %}
+    <a href="{{ url_for('rh.fardamentos_menu') }}" class="btn-consultar">
+      Fardamentos
+    </a>
+  {% endif %}
+
   {% if pode_configuracoes_rh %}
     <a href="#" class="btn-config">
       Configuração de RH
-    </a>
-  {% endif %}
-
-  {% if pode_funcoes %}
-    <a href="{{ url_for('rh.funcoes') }}" class="btn-informar">
-      Cadastrar Funções
-    </a>
-  {% endif %}
-
-  {% if pode_consultar_funcoes %}
-    <a href="{{ url_for('rh.consultar_funcoes') }}" class="btn-consultar">
-      Consultar Funções
     </a>
   {% endif %}
 

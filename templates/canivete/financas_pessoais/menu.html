@@ -68,6 +68,12 @@
     </a>
   {% endif %}
 
+  {% if pode_parcelamentos %}
+    <a class="menu-card" style="background:#b45309;" href="{{ url_for('canivete.fp_parcelamentos') }}">
+      Parcelamentos
+    </a>
+  {% endif %}
+
   {% if pode_configuracoes %}
     <a class="menu-card" style="background:#6b21a8;" href="{{ url_for('canivete.fp_configuracoes') }}">
       Configurações

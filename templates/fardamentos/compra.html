@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "components/nav.html" %}
+{% include "fardamentos/_estilo.html" %}
+
+<style>
+  .blocos { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; }
+  .blocos .painel { margin-bottom: 0; }
+  .titulo-bloco { font-size: 18px; font-weight: 800; margin: 0 0 10px; }
+  .secao { font-size: 22px; font-weight: 800; margin: 26px 0 12px; }
+  table.grade th.masc { background: #1d4ed8; }
+  table.grade th.fem { background: #be185d; }
+  td.zero { color: #cbd5e1; }
+</style>
+
+<div class="pagina-titulo">Sugestão de Compra de Fardamentos</div>
+<div class="empresa">{{ nome_empresa }}</div>
+
+{% include "fardamentos/_filtros.html" %}
+
+<div style="color:#555; margin-bottom:14px;">
+  Pedidos de {{ data_ini.strftime('%d/%m/%Y') }} a {{ data_fim.strftime('%d/%m/%Y') }} · {{ situacoes[situacao]|lower }}
+  {% if situacao == 'PENDENTE' %}— é o que falta comprar/enviar.{% endif %}
+</div>
+
+{% if not postos %}
+  <div class="painel vazio">Nenhum fardamento nesse filtro.</div>
+{% else %}
+
+<div class="secao">Por peça, gênero e tamanho</div>
+<div class="blocos">
+  {% for b in blocos %}
+    <div class="painel">
+      <div class="titulo-bloco">{{ b.peca }}</div>
+      {% if not b.linhas %}
+        <div class="vazio">Nenhuma.</div>
+      {% else %}
+        <table class="grade">
+          <thead>
+            <tr><th>Tamanho</th><th class="masc">Masculino</th><th class="fem">Feminino</th><th>Total</th></tr>
+          </thead>
+          <tbody>
+            {% for l in b.linhas %}
+              <tr>
+                <td class="centro"><strong>{{ l.tamanho }}</strong></td>
+                <td class="num {{ 'zero' if not l.M else '' }}">{{ l.M }}</td>
+                <td class="num {{ 'zero' if not l.F else '' }}">{{ l.F }}</td>
+                <td class="num"><strong>{{ l.total }}</strong></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr><td>Total</td><td class="num">{{ b.total.M }}</td><td class="num">{{ b.total.F }}</td><td class="num">{{ b.total.total }}</td></tr>
+          </tfoot>
+        </table>
+      {% endif %}
+    </div>
+  {% endfor %}
+</div>
+
+<div class="secao">Por posto</div>
+<div class="painel">
+  <table class="grade">
+    <thead>
+      <tr>
+        <th rowspan="2">Posto</th>
+        <th rowspan="2">Funcionários</th>
+        {% for chave, nome in pecas %}<th colspan="2">{{ nome }}</th>{% endfor %}
+        <th rowspan="2">Total de peças</th>
+      </tr>
+      <tr>
+        {% for chave, nome in pecas %}<th class="masc">Masc.</th><th class="fem">Fem.</th>{% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in postos %}
+        <tr>
+          <td>{{ p.cod_filial }} - {{ p.nome_filial }}</td>
+          <td class="num">{{ p.funcionarios }}</td>
+          {% for c in chaves %}
+            <td class="num {{ 'zero' if not p.valores[c] else '' }}">{{ p.valores[c] }}</td>
+          {% endfor %}
+          <td class="num"><strong>{{ p.total }}</strong></td>
+        </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td>Total</td>
+        <td class="num">{{ total_postos.funcionarios }}</td>
+        {% for c in chaves %}<td class="num">{{ total_postos.valores[c] }}</td>{% endfor %}
+        <td class="num">{{ total_postos.total }}</td>
+      </tr>
+    </tfoot>
+  </table>
+</div>
+
+{% endif %}
+
+{% endblock %}

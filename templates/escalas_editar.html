@@ -1,0 +1,418 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo {
+    font-size: 32px;
+    font-weight: 800;
+    margin-bottom: 4px;
+  }
+
+  .empresa {
+    font-size: 20px;
+    margin-bottom: 24px;
+    color: #444;
+  }
+
+  .painel {
+    background: #fff;
+    border-radius: 14px;
+    padding: 24px;
+    margin-bottom: 30px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+  }
+
+  .subtitulo {
+    font-size: 20px;
+    font-weight: 800;
+    margin: 0 0 16px;
+  }
+
+  .dica {
+    font-size: 13px;
+    color: #666;
+    margin-bottom: 16px;
+  }
+
+  .grid-dias {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, 150px);
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
+  .campo label {
+    display: block;
+    font-weight: 700;
+    margin-bottom: 5px;
+    font-size: 13px;
+  }
+
+  .campo input[type="text"],
+  .campo input[type="time"],
+  .campo input[type="date"],
+  .campo select {
+    width: 100%;
+    padding: 9px 10px;
+    border: 1px solid #d1d5db;
+    border-radius: 10px;
+    font-size: 14px;
+    background: #fff;
+  }
+
+  .linha-form {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+    align-items: end;
+  }
+
+  .linha-form .campo { width: 150px; }
+  .campo-nome { width: 200px !important; }
+  .campo-dias { width: 190px !important; }
+  .campo-excecao { width: 260px !important; }
+
+  .btn-salvar {
+    border: 0;
+    background: #2563eb;
+    color: white;
+    font-weight: 800;
+    padding: 11px 20px;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 15px;
+    height: 42px;
+  }
+
+  .btn-salvar:hover { background: #1d4ed8; }
+
+  .btn-gerar {
+    border: 0;
+    background: #15803d;
+    color: white;
+    font-weight: 800;
+    padding: 20px 39px;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 16px;
+  }
+
+  .btn-gerar:hover { background: #0f5c2b; }
+
+  .tabela {
+    width: max-content;
+    min-width: max-content;
+    border-collapse: collapse;
+    background: white;
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+    margin-top: 20px;
+  }
+
+  .tabela th {
+    background: #e5e7eb;
+    padding: 20px 39px;
+    text-align: left;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .tabela td {
+    padding: 20px 39px;
+    border-top: 1px solid #e5e7eb;
+    font-size: 13px;
+  }
+
+  .btn-acao {
+    padding: 7px 11px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    color: white;
+    border: 0;
+    cursor: pointer;
+    background: #b91c1c;
+  }
+
+  .acao-final {
+    margin-top: 24px;
+    text-align: right;
+  }
+
+  .tag-5x2 { background: #dbeafe; color: #1e40af; padding: 3px 8px; border-radius: 6px; font-weight: 700; font-size: 12px; }
+  .tag-12x36 { background: #fef3c7; color: #92400e; padding: 3px 8px; border-radius: 6px; font-weight: 700; font-size: 12px; }
+
+  .acoes-linha { display: flex; gap: 6px; }
+  .btn-editar-linha { background: #2563eb; }
+
+  .linha-editar { display: none; background: #f9fafb; }
+  .linha-editar.aberto { display: table-row; }
+  .linha-editar td { padding: 14px; }
+
+  .linha-form-editar {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    align-items: end;
+  }
+  .linha-form-editar .campo { width: 170px; }
+</style>
+
+<div class="pagina-titulo">
+  Escala — {{ escala.nome_filial or ('Posto ' ~ escala.cod_filial) }}
+</div>
+<div class="empresa">
+  {{ nome_empresa }} · {{ "%02d"|format(escala.mes) }}/{{ escala.ano }}
+</div>
+
+<div class="painel">
+  <div class="subtitulo">Horário de funcionamento do posto</div>
+  <div class="dica">Por dia da semana: "05:00-21:00", "24H" ou "FECHADO".</div>
+
+  <form method="POST">
+    <input type="hidden" name="acao" value="salvar_horarios">
+    <div class="grid-dias">
+      {% for dia in dias_semana %}
+        <div class="campo">
+          <label>{{ nomes_dias_semana[dia] }}</label>
+          <input type="text" name="horario_{{ dia }}"
+                 value="{{ horarios_funcionamento.get(dia, '') }}"
+                 placeholder="05:00-21:00">
+        </div>
+      {% endfor %}
+    </div>
+    <button type="submit" class="btn-salvar">Salvar Horários</button>
+  </form>
+</div>
+
+<div class="painel">
+  <div class="subtitulo">Funcionários desta escala</div>
+  <div class="dica">
+    Nome digitado aqui, não vem do cadastro de funcionários — use o nome de
+    quem realmente trabalha no posto. Para 12x36, a Data-Âncora é um dia em
+    que a Equipe A trabalha (ex.: 01/12/2026). Se a pessoa troca de regra no
+    meio do mês, repita o nome em duas linhas, cada uma com sua Vigência
+    (de/até).
+  </div>
+
+  <form method="POST">
+    <input type="hidden" name="acao" value="adicionar_funcionario">
+    <div class="linha-form">
+      <div class="campo campo-nome">
+        <label>Nome</label>
+        <input type="text" name="nome" required>
+      </div>
+
+      <div class="campo">
+        <label>Tipo</label>
+        <select name="tipo_escala" required>
+          <option value="5X2">5x2</option>
+          <option value="6X1">6x1</option>
+          <option value="12X36">12x36</option>
+        </select>
+      </div>
+
+      <div class="campo campo-dias">
+        <label>Dias aplicáveis</label>
+        <input type="text" name="dias_aplicaveis" value="TODOS"
+               placeholder="TODOS ou SEG,TER,...">
+      </div>
+
+      <div class="campo">
+        <label>Vigência de</label>
+        <input type="date" name="vigencia_inicio">
+      </div>
+
+      <div class="campo">
+        <label>Vigência até</label>
+        <input type="date" name="vigencia_fim">
+      </div>
+
+      <div class="campo">
+        <label>Entrada</label>
+        <input type="time" name="turno_inicio" required>
+      </div>
+
+      <div class="campo">
+        <label>Saída</label>
+        <input type="time" name="turno_fim" required>
+      </div>
+
+      <div class="campo">
+        <label>Intervalo de</label>
+        <input type="time" name="intervalo_inicio">
+      </div>
+
+      <div class="campo">
+        <label>Intervalo até</label>
+        <input type="time" name="intervalo_fim">
+      </div>
+
+      <div class="campo">
+        <label>Folga fixa (5x2/6x1)</label>
+        <input type="text" name="dias_folga_fixa" placeholder="SEG,TER ou DOM">
+      </div>
+
+      <div class="campo">
+        <label>Equipe (12x36)</label>
+        <input type="text" name="equipe_revezamento" placeholder="A ou B">
+      </div>
+
+      <div class="campo">
+        <label>Data-âncora Equipe A</label>
+        <input type="date" name="data_ancora_equipe_a">
+      </div>
+
+      <div class="campo">
+        <label>Troca folga p/ (a cada N sem.)</label>
+        <input type="text" name="excecao_dias_folga" placeholder="DOM,SEG">
+      </div>
+
+      <div class="campo">
+        <label>A cada quantas semanas</label>
+        <input type="number" name="excecao_intervalo_semanas" min="1" placeholder="3">
+      </div>
+
+      <div class="campo">
+        <label>Semana de referência (um domingo de troca)</label>
+        <input type="date" name="excecao_data_referencia">
+      </div>
+
+      <div class="campo campo-excecao">
+        <label>Regra de exceção (anotação)</label>
+        <input type="text" name="regra_excecao" placeholder="Opcional">
+      </div>
+
+      <button type="submit" class="btn-salvar">Adicionar</button>
+    </div>
+  </form>
+
+  <table class="tabela">
+    <thead>
+      <tr>
+        <th>Nome</th>
+        <th>Tipo</th>
+        <th>Dias</th>
+        <th>Turno</th>
+        <th>Intervalo</th>
+        <th>Folga / Equipe</th>
+        <th>Âncora</th>
+        <th style="width:160px;">Ações</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in funcionarios %}
+        <tr>
+          <td>{{ f.nome }}</td>
+          <td>
+            {% if f.tipo_escala == '5X2' %}
+              <span class="tag-5x2">5x2</span>
+            {% elif f.tipo_escala == '6X1' %}
+              <span class="tag-5x2">6x1</span>
+            {% else %}
+              <span class="tag-12x36">12x36</span>
+            {% endif %}
+          </td>
+          <td>
+            {{ f.dias_aplicaveis }}
+            {% if f.vigencia_inicio or f.vigencia_fim %}
+              <br><span style="font-size:11px; color:#666;">
+                {{ f.vigencia_inicio or 'início' }} a {{ f.vigencia_fim or 'fim' }} do mês
+              </span>
+            {% endif %}
+          </td>
+          <td>{{ f.turno_inicio }} - {{ f.turno_fim }}</td>
+          <td>
+            {% if f.intervalo_inicio %}
+              {{ f.intervalo_inicio }} - {{ f.intervalo_fim }}
+            {% else %}
+              —
+            {% endif %}
+          </td>
+          <td>
+            {{ f.dias_folga_fixa or f.equipe_revezamento or '—' }}
+            {% if f.excecao_dias_folga %}
+              <br><span style="font-size:11px; color:#9c5700;">
+                a cada {{ f.excecao_intervalo_semanas }} sem.: {{ f.excecao_dias_folga }}
+              </span>
+            {% endif %}
+          </td>
+          <td>{{ f.data_ancora_equipe_a or '—' }}</td>
+          <td>
+            <div class="acoes-linha">
+              <button type="button" class="btn-acao btn-editar-linha"
+                      onclick="document.getElementById('editar-{{ f.id }}').classList.toggle('aberto')">
+                Editar
+              </button>
+              <form method="POST"
+                    action="{{ url_for('rh.escalas_funcionario_remover', id_escala=escala.id, id_funcionario=f.id) }}"
+                    onsubmit="return confirmarEnvio(this, 'Remover ' + {{ f.nome|tojson }} + ' desta escala?')">
+                <button type="submit" class="btn-acao">Remover</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        <tr id="editar-{{ f.id }}" class="linha-editar">
+          <td colspan="8">
+            <form method="POST" class="linha-form-editar">
+              <input type="hidden" name="acao" value="editar_funcionario">
+              <input type="hidden" name="id_funcionario" value="{{ f.id }}">
+
+              <div class="campo">
+                <label>Folga fixa (5x2/6x1)</label>
+                <input type="text" name="dias_folga_fixa" value="{{ f.dias_folga_fixa or '' }}" placeholder="SEG,TER ou DOM">
+              </div>
+
+              <div class="campo">
+                <label>Troca folga p/</label>
+                <input type="text" name="excecao_dias_folga" value="{{ f.excecao_dias_folga or '' }}" placeholder="DOM,SEG">
+              </div>
+
+              <div class="campo">
+                <label>A cada N semanas</label>
+                <input type="number" name="excecao_intervalo_semanas" min="1"
+                       value="{{ f.excecao_intervalo_semanas or '' }}" placeholder="3">
+              </div>
+
+              <div class="campo">
+                <label>Semana de referência</label>
+                <input type="date" name="excecao_data_referencia" value="{{ f.excecao_data_referencia or '' }}">
+              </div>
+
+              <div class="campo">
+                <label>Vigência de</label>
+                <input type="date" name="vigencia_inicio" value="{{ f.vigencia_inicio or '' }}">
+              </div>
+
+              <div class="campo">
+                <label>Vigência até</label>
+                <input type="date" name="vigencia_fim" value="{{ f.vigencia_fim or '' }}">
+              </div>
+
+              <button type="submit" class="btn-salvar">Salvar</button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr>
+          <td colspan="8" style="text-align:center;">Nenhum funcionário adicionado ainda.</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="acao-final">
+  <form method="POST" action="{{ url_for('rh.escalas_gerar', id_escala=escala.id) }}">
+    <button type="submit" class="btn-gerar">
+      {% if escala.gerada_em %}Gerar Novamente a Escala do Mês{% else %}Gerar Escala do Mês{% endif %}
+    </button>
+  </form>
+</div>
+
+{% endblock %}

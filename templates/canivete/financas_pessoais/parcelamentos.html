@@ -1,0 +1,232 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "components/nav.html" %}
+
+<style>
+  h2 { font-size: 26px; font-weight: 800; margin-bottom: 6px; }
+  .empresa { font-size: 17px; margin-bottom: 20px; color: #444; }
+  .msg-ok  { background:#eef9d2; color:#2f4f00; border:1px solid #d7ef98; padding:10px 14px; border-radius:8px; margin-bottom:14px; }
+  .msg-err { background:#ffe6e6; color:#8b0000; border:1px solid #f2b6b6; padding:10px 14px; border-radius:8px; margin-bottom:14px; }
+  .card { background:#fff; border:1px solid #ddd; border-radius:12px; padding:24px; margin-bottom:24px; }
+  .card h3 { font-size: 17px; font-weight: 800; margin: 0 0 14px; }
+  .table-wrapper { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { background:#f1f5f9; font-weight:700; padding:8px 10px; text-align:left; border-bottom:2px solid #ddd; white-space: nowrap; }
+  td { padding:7px 10px; border-bottom:1px solid #eee; vertical-align:middle; white-space: nowrap; }
+  tr:hover td { background:#f9fafb; }
+  input[type=text], input[type=number], select {
+    height:34px; border-radius:7px; border:1px solid #ccc; padding:0 10px; font-size:14px; width:100%;
+  }
+  .form-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 12px; align-items: end;
+  }
+  .form-grid label { font-size: 12px; font-weight: 700; color: #555; display:block; margin-bottom: 4px; }
+  .btn-incluir { background:#16a34a; color:#fff; font-weight:700; border:none; border-radius:8px; padding:9px 20px; cursor:pointer; }
+  .btn-incluir:hover { background:#15803d; }
+  .btn-excluir { background:#dc2626; color:#fff; font-weight:700; border:none; border-radius:6px; padding:5px 12px; cursor:pointer; font-size:13px; }
+  .btn-excluir:hover { background:#b91c1c; }
+  .btn-encerrar { background:#b45309; color:#fff; font-weight:700; border:none; border-radius:6px; padding:5px 12px; cursor:pointer; font-size:13px; }
+  .btn-encerrar:hover { background:#92400e; }
+  .btn-reativar { background:#0f766e; color:#fff; font-weight:700; border:none; border-radius:6px; padding:5px 12px; cursor:pointer; font-size:13px; }
+  .linha-encerrada td { background:#fafafa; color:#999; }
+  .badge-encerrado { font-size:11px; background:#e5e7eb; color:#555; border-radius:4px; padding:2px 6px; font-weight:700; white-space:nowrap; }
+  .badge-forma { font-size:11px; border-radius:4px; padding:2px 6px; font-weight:700; white-space:nowrap; }
+  .badge-cartao { background:#dbeafe; color:#1e40af; }
+  .badge-boleto { background:#fef3c7; color:#92400e; }
+  .badge-debito { background:#ede9fe; color:#5b21b6; }
+  .cel-parcela { text-align:right; font-weight:600; }
+  .cel-parcela small { display:block; font-weight:400; color:#888; font-size:10px; }
+  .col-pago { background:#f8f8f8; color:#bbb; }
+  .col-pago small { color:#ccc; }
+  .col-proximo, .col-proximo small { font-weight:800; }
+  .col-vazia { color:#ccc; text-align:center; }
+  #tabela-fluxo.oculta-passado .mes-passado { display: none; }
+  .nota { color:#64748b; font-size:13px; margin-bottom:14px; }
+</style>
+
+<h2>📅 Parcelamentos</h2>
+<div class="empresa">Usuário: <strong>{{ nome_usuario }}</strong></div>
+
+{% with msgs = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in msgs %}
+    <div class="{{ 'msg-ok' if cat == 'success' else 'msg-err' }}">{{ msg }}</div>
+  {% endfor %}
+{% endwith %}
+
+<div class="card">
+  <h3>Novo parcelamento</h3>
+  <form method="post">
+    <input type="hidden" name="acao" value="incluir">
+    <div class="form-grid">
+      <div style="grid-column: span 2;">
+        <label>Descrição</label>
+        <input type="text" name="descricao" placeholder="Ex.: Mac M5 (iPlace)" required>
+      </div>
+      <div>
+        <label>Qtd. parcelas</label>
+        <input type="number" name="qtd_parcelas" min="1" required>
+      </div>
+      <div>
+        <label>Valor da parcela</label>
+        <input type="text" name="valor_parcela" placeholder="899,90" required>
+      </div>
+      <div>
+        <label>Mês de início</label>
+        <select name="mes_inicio" required>
+          {% for m in meses %}
+          <option value="{{ m }}">{{ nomes_meses[m-1] }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Ano de início</label>
+        <select name="ano_inicio" required>
+          {% for a in anos %}
+          <option value="{{ a }}" {{ 'selected' if a == mes_atual.year else '' }}>{{ a }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Forma de pagamento</label>
+        <select name="forma_pagamento" id="sel-forma" onchange="alternarConta()" required>
+          <option value="cartao">Cartão</option>
+          <option value="debito">Débito em conta</option>
+          <option value="boleto">Boleto</option>
+        </select>
+      </div>
+      <div id="div-conta">
+        <label>Conta / Cartão</label>
+        <select name="id_conta_bancaria">
+          <option value="">—</option>
+          {% for c in contas_bancarias %}
+          <option value="{{ c.id }}">{{ c.nome }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Classificação (opcional)</label>
+        <select name="id_classificacao">
+          <option value="">—</option>
+          {% for c in classificacoes %}
+          <option value="{{ c.id }}">{{ c.nome }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <button type="submit" class="btn-incluir">Cadastrar</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h3>Cadastro</h3>
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>Descrição</th>
+          <th>Parcelas</th>
+          <th>Início</th>
+          <th>Fim</th>
+          <th>Valor</th>
+          <th>Forma</th>
+          <th>Conta</th>
+          <th>Classificação</th>
+          <th>Restam</th>
+          <th style="width:160px;"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in parcelamentos %}
+        <tr class="{{ 'linha-encerrada' if not p.ativo else '' }}">
+          <td>{{ p.descricao }} {% if not p.ativo %}<span class="badge-encerrado">encerrado</span>{% endif %}</td>
+          <td>{{ p.qtd_parcelas }}</td>
+          <td>{{ nomes_meses_abv[p.data_inicio.month-1] }}/{{ p.data_inicio.year }}</td>
+          <td>{{ nomes_meses_abv[p.data_fim.month-1] }}/{{ p.data_fim.year }}</td>
+          <td>R$ {{ p.valor_parcela|br }}</td>
+          <td><span class="badge-forma badge-{{ p.forma_pagamento }}">{{ {"cartao":"Cartão","boleto":"Boleto","debito":"Débito"}[p.forma_pagamento] }}</span></td>
+          <td>{{ p.conta_bancaria or "—" }}</td>
+          <td>{{ p.classificacao or "—" }}</td>
+          <td>{{ p.restantes if p.ativo else "—" }}</td>
+          <td style="display:flex; gap:6px;">
+            <form method="post" style="margin:0;">
+              <input type="hidden" name="acao" value="alternar_ativo">
+              <input type="hidden" name="id_alternar" value="{{ p.id }}">
+              <button type="submit" class="{{ 'btn-reativar' if not p.ativo else 'btn-encerrar' }}">
+                {{ "Reativar" if not p.ativo else "Encerrar" }}
+              </button>
+            </form>
+            <form method="post" style="margin:0;" onsubmit="return confirm('Excluir este parcelamento?');">
+              <input type="hidden" name="acao" value="excluir">
+              <input type="hidden" name="id_excluir" value="{{ p.id }}">
+              <button type="submit" class="btn-excluir">Excluir</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="10" style="color:#888; font-style:italic; text-align:center; padding:18px;">Nenhum parcelamento cadastrado.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>Fluxo de caixa — mês a mês</h3>
+  <div class="nota">Cada célula mostra o valor e, abaixo, a parcela (nº/total). Conforme os meses passam, a coluna "Restam" do cadastro acima vai descendo sozinha.</div>
+  <label style="display:flex; align-items:center; gap:8px; font-size:14px; font-weight:600; margin-bottom:14px; cursor:pointer;">
+    <input type="checkbox" id="chk-ocultar-passado" onchange="document.getElementById('tabela-fluxo').classList.toggle('oculta-passado', this.checked)">
+    Mostrar só do mês atual em diante
+  </label>
+  <div class="table-wrapper">
+    <table id="tabela-fluxo">
+      <thead>
+        <tr>
+          <th>Descrição</th>
+          {% for m in meses_cols %}
+          <th class="{{ 'col-pago mes-passado' if m < mes_atual else ('col-pago' if m == mes_atual else ('col-proximo' if m == mes_proximo else '')) }}">{{ nomes_meses_abv[m.month-1] }}/{{ m.year }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in parcelamentos %}
+        <tr class="{{ 'linha-encerrada' if not p.ativo else '' }}">
+          <td>{{ p.descricao }}</td>
+          {% for m in meses_cols %}
+            {% set cel = p.celulas.get(m) %}
+            <td class="{{ 'col-pago mes-passado' if m < mes_atual else ('col-pago' if m == mes_atual else ('col-proximo' if m == mes_proximo else '')) }} {{ 'cel-parcela' if cel else 'col-vazia' }}">
+              {% if cel %}
+                R$ {{ cel.valor|br }}
+                <small>{{ cel.parcela }}/{{ p.qtd_parcelas }}</small>
+              {% else %}
+                —
+              {% endif %}
+            </td>
+          {% endfor %}
+        </tr>
+        {% else %}
+        <tr><td style="color:#888; font-style:italic; text-align:center; padding:18px;">Nada cadastrado ainda.</td></tr>
+        {% endfor %}
+        {% if parcelamentos %}
+        <tr style="font-weight:800; background:#f8fafc;">
+          <td>TOTAL</td>
+          {% for m in meses_cols %}
+          <td class="{{ 'col-pago mes-passado' if m < mes_atual else ('col-pago' if m == mes_atual else ('col-proximo' if m == mes_proximo else '')) }}">R$ {{ totais_mes.get(m, 0)|br }}</td>
+          {% endfor %}
+        </tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+  function alternarConta() {
+    var forma = document.getElementById('sel-forma').value;
+    document.getElementById('div-conta').style.display = (forma === 'boleto') ? 'none' : 'block';
+  }
+  alternarConta();
+</script>
+{% endblock %}

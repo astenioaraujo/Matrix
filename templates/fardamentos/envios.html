@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "components/nav.html" %}
+{% include "fardamentos/_estilo.html" %}
+
+<style>
+  .barra-envio { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 12px; padding: 12px 16px; margin-bottom: 16px; width: max-content; max-width: 100%; }
+  .barra-envio label { display: flex; flex-direction: column; font-size: 12px; font-weight: 700; color: #555; gap: 3px; }
+  .barra-envio input { padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 9px; font-size: 14px; }
+  td.marca { text-align: center; }
+  td.marca input { width: 18px; height: 18px; cursor: pointer; }
+</style>
+
+<div class="pagina-titulo">Marcar Fardamentos Enviados</div>
+<div class="empresa">{{ nome_empresa }}</div>
+
+{% include "fardamentos/_filtros.html" %}
+
+{% if not itens %}
+  <div class="painel vazio">Nenhum fardamento nesse filtro.</div>
+{% else %}
+  {% set filtros_atuais = {'data_ini': data_ini.isoformat(), 'data_fim': data_fim.isoformat(), 'filial': cod_filial or '', 'situacao': situacao} %}
+
+  <form method="POST" action="{{ url_for('rh.fardamentos_envios_marcar') }}" id="form-envio"
+        onsubmit="return conferirEnvio(event)">
+    {% for k, v in filtros_atuais.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+
+    <div class="barra-envio">
+      <label>Data do envio <input type="date" name="data_envio" value="{{ data_envio.isoformat() }}" max="{{ data_envio.isoformat() }}" required></label>
+      <label>Hora <input type="time" name="hora_envio" value="{{ hora_envio }}" required></label>
+      <label>Quem enviou <input type="text" name="enviado_por" value="{{ enviado_por }}" required style="width:220px;"></label>
+      <button type="submit" class="btn btn-verde" id="btn-marcar" disabled style="opacity:.5">Marcar <span id="qtd-marcadas">0</span> como enviado(s)</button>
+    </div>
+
+    <div class="painel">
+      <table class="grade">
+        <thead>
+          <tr>
+            <th><input type="checkbox" title="Marcar todas as pendentes" onchange="marcarTodas(this.checked)"></th>
+            <th>Data</th><th>Posto</th><th>Funcionário</th><th>Gênero</th>
+            <th>Camisas</th><th>Calças</th><th>Botas</th><th>Envio</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for i in itens %}
+            <tr>
+              <td class="marca">
+                {% if not i.enviado %}<input type="checkbox" name="ids" value="{{ i.id_item }}" onchange="contar()">{% endif %}
+              </td>
+              <td>{{ i.data_pedido.strftime('%d/%m/%Y') }}</td>
+              <td>{{ i.cod_filial }} - {{ i.nome_filial }}</td>
+              <td>{{ i.nome_funcionario }}</td>
+              <td class="centro genero-{{ i.genero }}">{{ generos[i.genero] }}</td>
+              <td class="centro">{{ (i.qtd_camisas ~ ' × ' ~ i.tamanho_camisa) if i.qtd_camisas else '' }}</td>
+              <td class="centro">{{ (i.qtd_calcas ~ ' × ' ~ i.tamanho_calca) if i.qtd_calcas else '' }}</td>
+              <td class="centro">{{ (i.qtd_botas ~ ' × ' ~ i.tamanho_bota) if i.qtd_botas else '' }}</td>
+              <td>
+                {% if i.enviado %}
+                  <span class="selo selo-enviado">Enviado</span> {{ i.enviado_em.strftime('%d/%m/%Y %H:%M') }} · {{ i.enviado_por }}
+                  <button type="submit" class="btn btn-vermelho btn-pequeno" style="margin-left:8px;"
+                          formaction="{{ url_for('rh.fardamentos_envios_desfazer', id_item=i.id_item) }}"
+                          formnovalidate data-desfazer="1"
+                          onclick="return confirmarEnvio(this, 'Desfazer o envio de {{ i.nome_funcionario }}? A linha volta a pendente.')">Desfazer</button>
+                {% else %}
+                  <span class="selo selo-pendente">Pendente</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td></td>
+            <td colspan="4">{{ totais.funcionarios }} funcionário(s)</td>
+            <td class="centro">{{ totais.camisas }}</td>
+            <td class="centro">{{ totais.calcas }}</td>
+            <td class="centro">{{ totais.botas }}</td>
+            <td></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </form>
+{% endif %}
+
+<script>
+  function marcarTodas(sim) {
+    document.querySelectorAll('input[name="ids"]').forEach(c => c.checked = sim);
+    contar();
+  }
+
+  function contar() {
+    const n = document.querySelectorAll('input[name="ids"]:checked').length;
+    const alvo = document.getElementById("qtd-marcadas");
+    if (alvo) alvo.textContent = n;
+    const botao = document.getElementById("btn-marcar");
+    if (botao) { botao.disabled = !n; botao.style.opacity = n ? 1 : .5; }
+  }
+
+  function conferirEnvio(evento) {
+    // o Desfazer de cada linha usa o mesmo formulário (formaction) e já
+    // passou pela confirmação no próprio botão
+    if (evento.submitter && evento.submitter.dataset.desfazer) return true;
+    return document.querySelectorAll('input[name="ids"]:checked').length > 0;
+  }
+</script>
+
+{% endblock %}

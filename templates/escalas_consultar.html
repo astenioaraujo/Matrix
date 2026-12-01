@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+{% include "components/nav.html" %}
+
+<style>
+  html, body {
+    overflow-x: auto !important;
+    overflow-y: auto !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+
+  .pagina-titulo {
+    font-size: 32px;
+    font-weight: 800;
+    margin-bottom: 4px;
+  }
+
+  .empresa {
+    font-size: 20px;
+    margin-bottom: 18px;
+    color: #444;
+  }
+
+  .seletor {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 20px;
+    flex-wrap: wrap;
+  }
+
+  .seletor select,
+  .seletor input[type="number"] {
+    padding: 9px 10px;
+    border: 1px solid #d1d5db;
+    border-radius: 10px;
+    font-size: 15px;
+    background: #fff;
+  }
+
+  .seletor input[type="number"] { width: 90px; }
+
+  .btn-ver {
+    border: 0;
+    background: #2563eb;
+    color: white;
+    font-weight: 700;
+    padding: 9px 16px;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 14px;
+  }
+
+  .nav-mes {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 16px;
+    font-weight: 800;
+  }
+
+  .btn-mes-nav {
+    width: 38px;
+    height: 38px;
+    border: 1px solid #c7c7c7;
+    border-radius: 9px;
+    background: #c8e6c9;
+    color: #111;
+    font-size: 18px;
+    font-weight: 900;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+  }
+
+  a.btn-mes-nav:hover { background: #a5d6a7; }
+
+  .sem-escala {
+    background: #fff;
+    border-radius: 14px;
+    padding: 30px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+    color: #666;
+    font-size: 15px;
+  }
+
+  .wrapper-tabela {
+    display: block;
+    width: max-content;
+    min-width: max-content;
+    overflow: visible !important;
+    border: 1px solid #d9d9d9;
+    border-radius: 10px;
+    background: #fff;
+    margin-bottom: 60px;
+  }
+
+  table.grade {
+    border-collapse: collapse;
+    width: max-content;
+    min-width: max-content;
+    font-size: 13px;
+  }
+
+  table.grade th,
+  table.grade td {
+    border: 1px solid #d9d9d9;
+    padding: 5px 18px;
+    white-space: nowrap;
+    text-align: left;
+  }
+
+  table.grade th {
+    background: #1f2937;
+    color: white;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+
+  table.grade th.equipe-a { background: #a9c7e8; color: #1f2937; }
+  table.grade th.equipe-b { background: #7a1f2b; color: white; }
+
+  table.grade td.col-dia {
+    background: #f3f4f6;
+    font-weight: 700;
+  }
+
+  table.grade tr.fim-de-semana td.col-dia { background: #e0e7ff; }
+
+  .celula-folga { color: #9ca3af; font-style: italic; }
+</style>
+
+<div class="pagina-titulo">Consultar Escalas de Trabalho</div>
+<div class="empresa">{{ nome_empresa }}</div>
+
+<form method="GET" class="seletor">
+  <select name="cod_filial" onchange="this.form.submit()">
+    {% for filial in filiais %}
+      <option value="{{ filial.cod_filial }}" {{ 'selected' if filial.cod_filial == cod_filial else '' }}>
+        {{ filial.nome_filial }}
+      </option>
+    {% endfor %}
+  </select>
+
+  <div class="nav-mes">
+    <a class="btn-mes-nav" title="Mês anterior"
+       href="{{ url_for('rh.escalas_consultar', cod_filial=cod_filial, mes=mes_anterior, ano=ano_anterior) }}">←</a>
+    <select name="mes">
+      {% for num, nome in [(1,'Janeiro'),(2,'Fevereiro'),(3,'Março'),(4,'Abril'),(5,'Maio'),(6,'Junho'),(7,'Julho'),(8,'Agosto'),(9,'Setembro'),(10,'Outubro'),(11,'Novembro'),(12,'Dezembro')] %}
+        <option value="{{ num }}" {{ 'selected' if num == mes else '' }}>{{ nome }}</option>
+      {% endfor %}
+    </select>
+    <input type="number" name="ano" min="2024" max="2100" value="{{ ano }}">
+    <a class="btn-mes-nav" title="Mês seguinte"
+       href="{{ url_for('rh.escalas_consultar', cod_filial=cod_filial, mes=mes_seguinte, ano=ano_seguinte) }}">→</a>
+  </div>
+
+  <button type="submit" class="btn-ver">Ver</button>
+</form>
+
+{% if not escala or not escala.gerada_em %}
+  <div class="sem-escala">
+    Nenhuma escala gerada para esse posto em {{ "%02d"|format(mes) }}/{{ ano }}.
+  </div>
+{% else %}
+  <div class="wrapper-tabela">
+    <table class="grade">
+      <thead>
+        <tr>
+          <th>Dia</th>
+          {% for nome in nomes %}
+            {% set equipe = nomes_equipe.get(nome) %}
+            <th class="{{ 'equipe-a' if equipe == 'A' else ('equipe-b' if equipe == 'B' else '') }}">
+              {{ nome }}
+            </th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for linha in linhas_grade %}
+          <tr class="{{ 'fim-de-semana' if linha.dia_semana in ('SAB', 'DOM') else '' }}">
+            <td class="col-dia">{{ "%02d"|format(linha.data.day) }} - {{ linha.dia_semana }}</td>
+            {% for nome in nomes %}
+              {% set celula = linha.celulas.get(nome) %}
+              <td class="{{ 'celula-folga' if celula and celula.folga else '' }}">
+                {% if celula %}
+                  {{ 'FOLGA' if celula.folga else celula.turno_texto }}
+                {% endif %}
+              </td>
+            {% endfor %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}
+
+{% endblock %}

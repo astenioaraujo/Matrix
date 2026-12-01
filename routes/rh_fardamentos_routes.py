@@ -1,0 +1,741 @@
+"""RH → Fardamentos (01/12/2026).
+
+O gerente do posto pede fardamento para os funcionários (um pedido por
+posto e data, uma linha por funcionário), o RH marca as linhas enviadas e a
+Sugestão de Compra soma o que falta enviar por peça, gênero e tamanho.
+
+As rotas ficam no blueprint de RH (prefixo /rh); este arquivo é importado
+no fim de rh_routes.py.
+"""
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from flask import render_template, session, redirect, url_for, request, flash
+from psycopg2.extras import RealDictCursor
+
+from db import get_connection
+from security_helpers import permissao_obrigatoria, usuario_tem_permissao
+from routes.rh_routes import rh_bp, _filiais_do_usuario
+
+FUSO = ZoneInfo("America/Recife")
+
+# Até quantos dias para trás a data do pedido pode ir (futuro nunca).
+DIAS_RETROATIVOS_PEDIDO = 7
+
+# A ordem das listas é a ordem das linhas na Sugestão de Compra. Tamanho
+# fora da lista é recusado: texto livre partiria a soma ("G" x "g " x "G.").
+TAMANHOS_CAMISA = ["PP", "P", "M", "G", "GG", "XG", "XGG"]
+TAMANHOS_CALCA = ["PP", "P", "M", "G", "GG", "XG", "XGG"] + [str(n) for n in range(34, 58, 2)]
+TAMANHOS_BOTA = [str(n) for n in range(33, 47)]
+
+GENEROS = {"M": "Masculino", "F": "Feminino"}
+
+# (chave da quantidade, chave do tamanho, rótulo, lista de tamanhos)
+PECAS = [
+    ("qtd_camisas", "tamanho_camisa", "Camisas", TAMANHOS_CAMISA),
+    ("qtd_calcas", "tamanho_calca", "Calças", TAMANHOS_CALCA),
+    ("qtd_botas", "tamanho_bota", "Botas", TAMANHOS_BOTA),
+]
+
+SITUACOES = {
+    "PENDENTE": "Não enviados",
+    "ENVIADO": "Enviados",
+    "TODOS": "Todos",
+}
+
+
+# ------------------------------------------------------------------
+# Auxiliares
+# ------------------------------------------------------------------
+def _hoje_br():
+    # o servidor roda em UTC: date.today() viraria o dia às 21h daqui
+    return datetime.now(FUSO).date()
+
+
+def _agora_br():
+    return datetime.now(FUSO).replace(tzinfo=None)
+
+
+def _cod_empresa():
+    return str(session["cod_empresa"]).strip()
+
+
+def _pode(opcao):
+    if session.get("tipo_global") == "superusuario":
+        return True
+    return usuario_tem_permissao(session["id_usuario"], _cod_empresa(), "RH", opcao)
+
+
+def _filiais(cur):
+    """Postos que o usuário enxerga: [{cod_filial, nome_filial}]."""
+    return _filiais_do_usuario(cur, session["id_usuario"], _cod_empresa())
+
+
+def _parse_data(texto, padrao=None):
+    try:
+        return datetime.strptime((texto or "").strip(), "%Y-%m-%d").date()
+    except ValueError:
+        return padrao
+
+
+def _inteiro(texto):
+    """Quantidade digitada: vazio = 0; texto que não é inteiro >= 0 = None."""
+    texto = (texto or "").strip()
+    if not texto:
+        return 0
+    if not texto.isdigit():
+        return None
+    return int(texto)
+
+
+def _periodo_padrao():
+    hoje = _hoje_br()
+    return date(hoje.year, 1, 1), hoje
+
+
+def _filtro_filial(filiais, valor):
+    """Filial escolhida no filtro, só se o usuário a enxerga; None = todas as dele."""
+    codigos = {f["cod_filial"] for f in filiais}
+    try:
+        cod = int(valor)
+    except (TypeError, ValueError):
+        return None
+    return cod if cod in codigos else None
+
+
+def _descricao_peca(qtd, tamanho):
+    return f"{qtd} × {tamanho}" if qtd else ""
+
+
+# ------------------------------------------------------------------
+# Menu
+# ------------------------------------------------------------------
+@rh_bp.route("/fardamentos/menu")
+def fardamentos_menu():
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    pode = {
+        "pode_solicitar": _pode("SOLICITAR_FARDAMENTOS"),
+        "pode_consultar": _pode("CONSULTAR_FARDAMENTOS"),
+        "pode_enviar": _pode("ENVIAR_FARDAMENTOS"),
+        "pode_compra": _pode("COMPRA_FARDAMENTOS"),
+    }
+    if not any(pode.values()) and not _pode("MENU_FARDAMENTOS"):
+        flash("Você não tem permissão para acessar esta opção.", "error")
+        return redirect(url_for("rh.menu_rh"))
+
+    return render_template(
+        "fardamentos/menu.html",
+        cod_empresa=_cod_empresa(),
+        nome_empresa=session.get("nome_empresa", ""),
+        url_voltar=url_for("rh.menu_rh"),
+        texto_voltar="← Voltar",
+        **pode
+    )
+
+
+# ------------------------------------------------------------------
+# Solicitar: lista de pedidos do posto no ano
+# ------------------------------------------------------------------
+@rh_bp.route("/fardamentos/solicitar")
+@permissao_obrigatoria("RH", "SOLICITAR_FARDAMENTOS", redirecionar_para="rh.fardamentos_menu")
+def fardamentos_solicitar():
+    cod_empresa = _cod_empresa()
+    try:
+        ano = int(request.args.get("ano") or _hoje_br().year)
+    except ValueError:
+        ano = _hoje_br().year
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        filiais = _filiais(cur)
+        if not filiais:
+            flash("Seu usuário não está ligado a nenhum posto.", "error")
+            return redirect(url_for("rh.fardamentos_menu"))
+
+        cod_filial = _filtro_filial(filiais, request.args.get("filial")) or filiais[0]["cod_filial"]
+
+        cur.execute("""
+            SELECT p.id_pedido, p.data_pedido, p.nome_solicitante, p.criado_em,
+                   COUNT(i.id_item)                         AS funcionarios,
+                   COALESCE(SUM(i.qtd_calcas), 0)           AS calcas,
+                   COALESCE(SUM(i.qtd_camisas), 0)          AS camisas,
+                   COALESCE(SUM(i.qtd_botas), 0)            AS botas,
+                   COUNT(i.id_item) FILTER (WHERE i.enviado) AS enviados
+              FROM fardamentos_pedidos p
+              LEFT JOIN fardamentos_pedidos_itens i ON i.id_pedido = p.id_pedido
+             WHERE p.cod_empresa = %s AND p.cod_filial = %s
+               AND EXTRACT(YEAR FROM p.data_pedido) = %s
+             GROUP BY p.id_pedido
+             ORDER BY p.data_pedido DESC, p.id_pedido DESC
+        """, (cod_empresa, cod_filial, ano))
+        pedidos = cur.fetchall()
+
+        ids = [p["id_pedido"] for p in pedidos]
+        itens_por_pedido = {}
+        if ids:
+            cur.execute("""
+                SELECT * FROM fardamentos_pedidos_itens
+                 WHERE id_pedido = ANY(%s)
+                 ORDER BY ordem, id_item
+            """, (ids,))
+            for item in cur.fetchall():
+                itens_por_pedido.setdefault(item["id_pedido"], []).append(item)
+    finally:
+        cur.close()
+        conn.close()
+
+    return render_template(
+        "fardamentos/solicitar.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        filiais=filiais,
+        cod_filial=cod_filial,
+        ano=ano,
+        pedidos=pedidos,
+        itens_por_pedido=itens_por_pedido,
+        generos=GENEROS,
+        url_voltar=url_for("rh.fardamentos_menu"),
+        texto_voltar="← Voltar",
+    )
+
+
+# ------------------------------------------------------------------
+# Pedido: novo / editar / excluir
+# ------------------------------------------------------------------
+def _funcionarios_do_posto(cur, cod_empresa, cod_filial):
+    cur.execute("""
+        SELECT id, nome
+          FROM funcionarios
+         WHERE cod_empresa = %s AND cod_filial = %s
+           AND ativo AND data_demissao IS NULL
+         ORDER BY nome
+    """, (cod_empresa, cod_filial))
+    return cur.fetchall()
+
+
+def _linhas_do_form(form):
+    """Lê as linhas do formulário. Devolve (linhas, erros)."""
+    campos = ["nome", "genero", "qtd_calcas", "tamanho_calca", "qtd_camisas",
+              "tamanho_camisa", "qtd_botas", "tamanho_bota"]
+    colunas = {c: form.getlist(c + "[]") for c in campos}
+    total = max((len(v) for v in colunas.values()), default=0)
+
+    linhas, erros, vistos = [], [], set()
+    for i in range(total):
+        bruto = {c: (colunas[c][i] if i < len(colunas[c]) else "").strip() for c in campos}
+        bruto["nome"] = " ".join(bruto["nome"].upper().split())
+        for _, chave_tam, _, _ in PECAS:
+            bruto[chave_tam] = bruto[chave_tam].upper()
+
+        vazia = not bruto["nome"] and not any(
+            bruto[c] for c in ("qtd_calcas", "qtd_camisas", "qtd_botas")
+        )
+        if vazia:
+            continue
+
+        linha = dict(bruto)
+        rotulo = bruto["nome"] or f"linha {i + 1}"
+        if not bruto["nome"]:
+            erros.append(f"{rotulo}: informe o nome do funcionário.")
+        elif bruto["nome"] in vistos:
+            erros.append(f"{rotulo}: funcionário repetido no mesmo pedido.")
+        vistos.add(bruto["nome"])
+
+        if bruto["genero"] not in GENEROS:
+            erros.append(f"{rotulo}: escolha masculino ou feminino.")
+
+        algum = False
+        for chave_qtd, chave_tam, nome_peca, tamanhos in PECAS:
+            qtd = _inteiro(bruto[chave_qtd])
+            if qtd is None:
+                erros.append(f"{rotulo}: quantidade de {nome_peca.lower()} inválida.")
+                qtd = 0
+            linha[chave_qtd] = qtd
+            if qtd:
+                algum = True
+                if bruto[chave_tam] not in tamanhos:
+                    erros.append(f"{rotulo}: escolha o tamanho de {nome_peca.lower()}.")
+            else:
+                linha[chave_tam] = ""
+        if not algum and bruto["nome"]:
+            erros.append(f"{rotulo}: informe a quantidade de pelo menos uma peça.")
+
+        linhas.append(linha)
+
+    if not linhas and not erros:
+        erros.append("Inclua pelo menos um funcionário no pedido.")
+    return linhas, erros
+
+
+def _tela_pedido(cur, cod_filial, nome_filial, pedido, linhas, data_pedido, erros=None):
+    hoje = _hoje_br()
+    return render_template(
+        "fardamentos/pedido.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        cod_filial=cod_filial,
+        nome_filial=nome_filial,
+        pedido=pedido,
+        linhas=linhas,
+        data_pedido=data_pedido,
+        data_min=hoje - timedelta(days=DIAS_RETROATIVOS_PEDIDO),
+        data_max=hoje,
+        funcionarios=_funcionarios_do_posto(cur, _cod_empresa(), cod_filial),
+        erros=erros or [],
+        generos=GENEROS,
+        tamanhos_camisa=TAMANHOS_CAMISA,
+        tamanhos_calca=TAMANHOS_CALCA,
+        tamanhos_bota=TAMANHOS_BOTA,
+        url_voltar=url_for("rh.fardamentos_solicitar", filial=cod_filial,
+                           ano=(data_pedido or hoje).year),
+        texto_voltar="← Voltar",
+    )
+
+
+def _carregar_pedido(cur, id_pedido, filiais):
+    cur.execute("""
+        SELECT p.*, f.nome_filial
+          FROM fardamentos_pedidos p
+          JOIN filiais f ON f.cod_empresa = p.cod_empresa AND f.cod_filial = p.cod_filial
+         WHERE p.id_pedido = %s AND p.cod_empresa = %s
+    """, (id_pedido, _cod_empresa()))
+    pedido = cur.fetchone()
+    if not pedido or pedido["cod_filial"] not in {f["cod_filial"] for f in filiais}:
+        return None
+    cur.execute("""
+        SELECT * FROM fardamentos_pedidos_itens
+         WHERE id_pedido = %s ORDER BY ordem, id_item
+    """, (id_pedido,))
+    pedido["itens"] = cur.fetchall()
+    pedido["algum_enviado"] = any(i["enviado"] for i in pedido["itens"])
+    return pedido
+
+
+@rh_bp.route("/fardamentos/pedido/novo", methods=["GET", "POST"])
+@rh_bp.route("/fardamentos/pedido/<int:id_pedido>/editar", methods=["GET", "POST"])
+@permissao_obrigatoria("RH", "SOLICITAR_FARDAMENTOS", redirecionar_para="rh.fardamentos_menu")
+def fardamentos_pedido(id_pedido=None):
+    cod_empresa = _cod_empresa()
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        filiais = _filiais(cur)
+        pedido = None
+
+        if id_pedido:
+            pedido = _carregar_pedido(cur, id_pedido, filiais)
+            if not pedido:
+                flash("Pedido não encontrado.", "error")
+                return redirect(url_for("rh.fardamentos_solicitar"))
+            if pedido["algum_enviado"]:
+                flash("Este pedido já tem fardamento enviado e não pode mais ser alterado.", "error")
+                return redirect(url_for("rh.fardamentos_solicitar", filial=pedido["cod_filial"],
+                                        ano=pedido["data_pedido"].year))
+            cod_filial = pedido["cod_filial"]
+            nome_filial = pedido["nome_filial"]
+        else:
+            cod_filial = _filtro_filial(filiais, request.values.get("filial"))
+            if cod_filial is None:
+                flash("Escolha um posto seu para fazer o pedido.", "error")
+                return redirect(url_for("rh.fardamentos_solicitar"))
+            nome_filial = next(f["nome_filial"] for f in filiais if f["cod_filial"] == cod_filial)
+
+        if request.method == "GET":
+            if pedido:
+                linhas = pedido["itens"]
+                data_pedido = pedido["data_pedido"]
+            else:
+                linhas, data_pedido = [], _hoje_br()
+            return _tela_pedido(cur, cod_filial, nome_filial, pedido, linhas, data_pedido)
+
+        # ---------------- POST ----------------
+        linhas, erros = _linhas_do_form(request.form)
+        data_pedido = _parse_data(request.form.get("data_pedido"))
+        hoje = _hoje_br()
+        if not data_pedido:
+            erros.insert(0, "Informe a data do pedido.")
+        elif pedido and data_pedido == pedido["data_pedido"]:
+            pass  # editar sem mudar a data não esbarra na janela de 7 dias
+        elif data_pedido > hoje:
+            erros.insert(0, "A data do pedido não pode ser futura.")
+        elif data_pedido < hoje - timedelta(days=DIAS_RETROATIVOS_PEDIDO):
+            erros.insert(0, f"A data do pedido não pode ser anterior a "
+                            f"{(hoje - timedelta(days=DIAS_RETROATIVOS_PEDIDO)):%d/%m/%Y}.")
+
+        if erros:
+            return _tela_pedido(cur, cod_filial, nome_filial, pedido, linhas,
+                                data_pedido or hoje, erros)
+
+        # funcionário do cadastro, casado pelo nome dentro do posto
+        ids_func = {f["nome"].strip().upper(): f["id"]
+                    for f in _funcionarios_do_posto(cur, cod_empresa, cod_filial)}
+
+        if pedido:
+            # trava o pedido e confere de novo: o RH pode ter marcado envio
+            # enquanto o gerente editava
+            cur.execute("SELECT id_pedido FROM fardamentos_pedidos WHERE id_pedido = %s FOR UPDATE",
+                        (pedido["id_pedido"],))
+            cur.execute("SELECT 1 FROM fardamentos_pedidos_itens WHERE id_pedido = %s AND enviado LIMIT 1",
+                        (pedido["id_pedido"],))
+            if cur.fetchone():
+                conn.rollback()
+                flash("Este pedido já tem fardamento enviado e não pode mais ser alterado.", "error")
+                return redirect(url_for("rh.fardamentos_solicitar", filial=cod_filial,
+                                        ano=data_pedido.year))
+            id_final = pedido["id_pedido"]
+            cur.execute("""
+                UPDATE fardamentos_pedidos
+                   SET data_pedido = %s, atualizado_em = now()
+                 WHERE id_pedido = %s
+            """, (data_pedido, id_final))
+            cur.execute("DELETE FROM fardamentos_pedidos_itens WHERE id_pedido = %s", (id_final,))
+        else:
+            cur.execute("""
+                INSERT INTO fardamentos_pedidos
+                       (cod_empresa, cod_filial, data_pedido, id_usuario_solicitante, nome_solicitante)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id_pedido
+            """, (cod_empresa, cod_filial, data_pedido, session["id_usuario"],
+                  session.get("nome_usuario")))
+            id_final = cur.fetchone()["id_pedido"]
+
+        for ordem, l in enumerate(linhas, start=1):
+            cur.execute("""
+                INSERT INTO fardamentos_pedidos_itens
+                       (cod_empresa, id_pedido, id_funcionario, nome_funcionario, genero,
+                        qtd_calcas, tamanho_calca, qtd_camisas, tamanho_camisa,
+                        qtd_botas, tamanho_bota, ordem)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (cod_empresa, id_final, ids_func.get(l["nome"]), l["nome"], l["genero"],
+                  l["qtd_calcas"], l["tamanho_calca"] or None,
+                  l["qtd_camisas"], l["tamanho_camisa"] or None,
+                  l["qtd_botas"], l["tamanho_bota"] or None, ordem))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+    flash("Pedido de fardamento gravado.", "success")
+    return redirect(url_for("rh.fardamentos_solicitar", filial=cod_filial, ano=data_pedido.year))
+
+
+@rh_bp.route("/fardamentos/pedido/<int:id_pedido>/excluir", methods=["POST"])
+@permissao_obrigatoria("RH", "SOLICITAR_FARDAMENTOS", redirecionar_para="rh.fardamentos_menu")
+def fardamentos_pedido_excluir(id_pedido):
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        pedido = _carregar_pedido(cur, id_pedido, _filiais(cur))
+        if not pedido:
+            flash("Pedido não encontrado.", "error")
+            return redirect(url_for("rh.fardamentos_solicitar"))
+        destino = url_for("rh.fardamentos_solicitar", filial=pedido["cod_filial"],
+                          ano=pedido["data_pedido"].year)
+        cur.execute("SELECT id_pedido FROM fardamentos_pedidos WHERE id_pedido = %s FOR UPDATE",
+                    (id_pedido,))
+        cur.execute("SELECT 1 FROM fardamentos_pedidos_itens WHERE id_pedido = %s AND enviado LIMIT 1",
+                    (id_pedido,))
+        if cur.fetchone():
+            conn.rollback()
+            flash("Este pedido já tem fardamento enviado e não pode ser excluído.", "error")
+            return redirect(destino)
+        cur.execute("DELETE FROM fardamentos_pedidos WHERE id_pedido = %s", (id_pedido,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+    flash("Pedido excluído.", "success")
+    return redirect(destino)
+
+
+# ------------------------------------------------------------------
+# Consulta das linhas (Consultar, Marcar Enviados e Compra leem daqui)
+# ------------------------------------------------------------------
+def _filtros_periodo():
+    ini_padrao, fim_padrao = _periodo_padrao()
+    data_ini = _parse_data(request.args.get("data_ini"), ini_padrao)
+    data_fim = _parse_data(request.args.get("data_fim"), fim_padrao)
+    if data_fim < data_ini:
+        data_ini, data_fim = data_fim, data_ini
+    return data_ini, data_fim
+
+
+def _itens(cur, filiais, data_ini, data_fim, cod_filial=None, situacao="TODOS"):
+    codigos = [cod_filial] if cod_filial else [f["cod_filial"] for f in filiais]
+    if not codigos:
+        return []
+    filtro_situacao = {
+        "PENDENTE": "AND NOT i.enviado",
+        "ENVIADO": "AND i.enviado",
+    }.get(situacao, "")
+    cur.execute(f"""
+        SELECT i.*, p.data_pedido, p.cod_filial, p.nome_solicitante, f.nome_filial
+          FROM fardamentos_pedidos_itens i
+          JOIN fardamentos_pedidos p ON p.id_pedido = i.id_pedido
+          JOIN filiais f ON f.cod_empresa = p.cod_empresa AND f.cod_filial = p.cod_filial
+         WHERE p.cod_empresa = %s
+           AND p.cod_filial = ANY(%s)
+           AND p.data_pedido BETWEEN %s AND %s
+           {filtro_situacao}
+         ORDER BY p.data_pedido, f.cod_filial, p.id_pedido, i.ordem, i.id_item
+    """, (_cod_empresa(), codigos, data_ini, data_fim))
+    return cur.fetchall()
+
+
+def _totais(itens):
+    return {
+        "funcionarios": len(itens),
+        "calcas": sum(i["qtd_calcas"] for i in itens),
+        "camisas": sum(i["qtd_camisas"] for i in itens),
+        "botas": sum(i["qtd_botas"] for i in itens),
+    }
+
+
+def _contexto_filtros(filiais):
+    data_ini, data_fim = _filtros_periodo()
+    cod_filial = _filtro_filial(filiais, request.args.get("filial"))
+    situacao = request.args.get("situacao", "").upper()
+    return data_ini, data_fim, cod_filial, situacao
+
+
+@rh_bp.route("/fardamentos/consultar")
+@permissao_obrigatoria("RH", "CONSULTAR_FARDAMENTOS", redirecionar_para="rh.fardamentos_menu")
+def fardamentos_consultar():
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        filiais = _filiais(cur)
+        data_ini, data_fim, cod_filial, situacao = _contexto_filtros(filiais)
+        if situacao not in SITUACOES:
+            situacao = "TODOS"
+        itens = _itens(cur, filiais, data_ini, data_fim, cod_filial, situacao)
+    finally:
+        cur.close()
+        conn.close()
+
+    return render_template(
+        "fardamentos/consultar.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        filiais=filiais, cod_filial=cod_filial,
+        data_ini=data_ini, data_fim=data_fim,
+        situacao=situacao, situacoes=SITUACOES,
+        itens=itens, totais=_totais(itens), generos=GENEROS,
+        url_voltar=url_for("rh.fardamentos_menu"), texto_voltar="← Voltar",
+    )
+
+
+# ------------------------------------------------------------------
+# Marcar enviados
+# ------------------------------------------------------------------
+@rh_bp.route("/fardamentos/envios")
+@permissao_obrigatoria("RH", "ENVIAR_FARDAMENTOS", redirecionar_para="rh.fardamentos_menu")
+def fardamentos_envios():
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        filiais = _filiais(cur)
+        data_ini, data_fim, cod_filial, situacao = _contexto_filtros(filiais)
+        if situacao not in SITUACOES:
+            situacao = "PENDENTE"
+        itens = _itens(cur, filiais, data_ini, data_fim, cod_filial, situacao)
+    finally:
+        cur.close()
+        conn.close()
+
+    agora = _agora_br()
+    return render_template(
+        "fardamentos/envios.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        filiais=filiais, cod_filial=cod_filial,
+        data_ini=data_ini, data_fim=data_fim,
+        situacao=situacao, situacoes=SITUACOES,
+        itens=itens, totais=_totais(itens), generos=GENEROS,
+        data_envio=agora.date(), hora_envio=agora.strftime("%H:%M"),
+        enviado_por=session.get("nome_usuario") or "",
+        url_voltar=url_for("rh.fardamentos_menu"), texto_voltar="← Voltar",
+    )
+
+
+def _ids_permitidos(cur, ids, filiais):
+    """Dos ids recebidos, os que são da empresa e de um posto do usuário."""
+    if not ids:
+        return []
+    cur.execute("""
+        SELECT i.id_item
+          FROM fardamentos_pedidos_itens i
+          JOIN fardamentos_pedidos p ON p.id_pedido = i.id_pedido
+         WHERE i.id_item = ANY(%s) AND p.cod_empresa = %s AND p.cod_filial = ANY(%s)
+    """, (ids, _cod_empresa(), [f["cod_filial"] for f in filiais]))
+    return [r["id_item"] for r in cur.fetchall()]
+
+
+@rh_bp.route("/fardamentos/envios/marcar", methods=["POST"])
+@permissao_obrigatoria("RH", "ENVIAR_FARDAMENTOS", redirecionar_para="rh.fardamentos_menu")
+def fardamentos_envios_marcar():
+    destino = url_for("rh.fardamentos_envios", **{
+        k: request.form.get(k) for k in ("data_ini", "data_fim", "filial", "situacao")
+        if request.form.get(k)
+    })
+    try:
+        ids = [int(x) for x in request.form.getlist("ids")]
+    except ValueError:
+        ids = []
+    data_envio = _parse_data(request.form.get("data_envio"))
+    hora = (request.form.get("hora_envio") or "").strip()
+    enviado_por = " ".join((request.form.get("enviado_por") or "").split())
+
+    erro = None
+    if not ids:
+        erro = "Marque pelo menos uma linha."
+    elif not data_envio:
+        erro = "Informe a data do envio."
+    elif data_envio > _hoje_br():
+        erro = "A data do envio não pode ser futura."
+    elif not enviado_por:
+        erro = "Informe quem enviou."
+    try:
+        hora_envio = datetime.strptime(hora, "%H:%M").time()
+    except ValueError:
+        hora_envio = None
+        erro = erro or "Informe a hora do envio."
+    if erro:
+        flash(erro, "error")
+        return redirect(destino)
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        ids = _ids_permitidos(cur, ids, _filiais(cur))
+        cur.execute("""
+            UPDATE fardamentos_pedidos_itens
+               SET enviado = TRUE, enviado_em = %s, enviado_por = %s,
+                   id_usuario_envio = %s, atualizado_em = now()
+             WHERE id_item = ANY(%s) AND NOT enviado
+        """, (datetime.combine(data_envio, hora_envio), enviado_por,
+              session["id_usuario"], ids))
+        marcados = cur.rowcount
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+    flash(f"{marcados} linha(s) marcada(s) como enviada(s).", "success")
+    return redirect(destino)
+
+
+@rh_bp.route("/fardamentos/envios/<int:id_item>/desfazer", methods=["POST"])
+@permissao_obrigatoria("RH", "ENVIAR_FARDAMENTOS", redirecionar_para="rh.fardamentos_menu")
+def fardamentos_envios_desfazer(id_item):
+    destino = url_for("rh.fardamentos_envios", **{
+        k: request.form.get(k) for k in ("data_ini", "data_fim", "filial", "situacao")
+        if request.form.get(k)
+    })
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        ids = _ids_permitidos(cur, [id_item], _filiais(cur))
+        cur.execute("""
+            UPDATE fardamentos_pedidos_itens
+               SET enviado = FALSE, enviado_em = NULL, enviado_por = NULL,
+                   id_usuario_envio = NULL, atualizado_em = now()
+             WHERE id_item = ANY(%s) AND enviado
+        """, (ids,))
+        desfeitos = cur.rowcount
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+    if desfeitos:
+        flash("Envio desfeito: a linha voltou a pendente.", "success")
+    else:
+        flash("Linha não encontrada ou já pendente.", "error")
+    return redirect(destino)
+
+
+# ------------------------------------------------------------------
+# Sugestão de compra
+# ------------------------------------------------------------------
+def _grade_por_tamanho(itens):
+    """[{peca, linhas: [{tamanho, M, F, total}], total: {M, F, total}}]"""
+    blocos = []
+    for chave_qtd, chave_tam, nome_peca, tamanhos in PECAS:
+        somas = {}
+        for i in itens:
+            if i[chave_qtd]:
+                tam = i[chave_tam] or "?"
+                somas.setdefault(tam, {"M": 0, "F": 0})
+                somas[tam][i["genero"]] += i[chave_qtd]
+        ordem = [t for t in tamanhos if t in somas] + sorted(t for t in somas if t not in tamanhos)
+        linhas = [{"tamanho": t, "M": somas[t]["M"], "F": somas[t]["F"],
+                   "total": somas[t]["M"] + somas[t]["F"]} for t in ordem]
+        total = {"M": sum(l["M"] for l in linhas), "F": sum(l["F"] for l in linhas)}
+        total["total"] = total["M"] + total["F"]
+        blocos.append({"peca": nome_peca, "linhas": linhas, "total": total})
+    return blocos
+
+
+def _grade_por_posto(itens):
+    chaves = [(q, g) for q, _, _, _ in PECAS for g in ("M", "F")]
+    postos = {}
+    for i in itens:
+        p = postos.setdefault(i["cod_filial"], {
+            "cod_filial": i["cod_filial"], "nome_filial": i["nome_filial"],
+            "funcionarios": 0, "valores": {c: 0 for c in chaves},
+        })
+        p["funcionarios"] += 1
+        for q, _, _, _ in PECAS:
+            p["valores"][(q, i["genero"])] += i[q]
+    linhas = sorted(postos.values(), key=lambda p: p["cod_filial"])
+    for p in linhas:
+        p["total"] = sum(p["valores"].values())
+    total = {
+        "funcionarios": sum(p["funcionarios"] for p in linhas),
+        "valores": {c: sum(p["valores"][c] for p in linhas) for c in chaves},
+    }
+    total["total"] = sum(total["valores"].values())
+    return chaves, linhas, total
+
+
+@rh_bp.route("/fardamentos/compra")
+@permissao_obrigatoria("RH", "COMPRA_FARDAMENTOS", redirecionar_para="rh.fardamentos_menu")
+def fardamentos_compra():
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        filiais = _filiais(cur)
+        data_ini, data_fim, cod_filial, situacao = _contexto_filtros(filiais)
+        if situacao not in SITUACOES:
+            situacao = "PENDENTE"
+        itens = _itens(cur, filiais, data_ini, data_fim, cod_filial, situacao)
+    finally:
+        cur.close()
+        conn.close()
+
+    chaves, postos, total_postos = _grade_por_posto(itens)
+    return render_template(
+        "fardamentos/compra.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        filiais=filiais, cod_filial=cod_filial,
+        data_ini=data_ini, data_fim=data_fim,
+        situacao=situacao, situacoes=SITUACOES,
+        blocos=_grade_por_tamanho(itens),
+        chaves=chaves, postos=postos, total_postos=total_postos,
+        pecas=[(q, nome) for q, _, nome, _ in PECAS],
+        generos=GENEROS,
+        url_voltar=url_for("rh.fardamentos_menu"), texto_voltar="← Voltar",
+    )
