@@ -694,6 +694,9 @@ CONTAS_DESPESAS_PADRAO = {
 PAGA_POR_DESPESA = [("MOTORISTA", "Motorista"), ("EMPRESA", "Empresa")]
 ROTULO_PAGA_POR = dict(PAGA_POR_DESPESA)
 
+# Contas que nascem sem obrigar anexo (conta e descritivos); as demais obrigam.
+CONTAS_SEM_ANEXO_PADRAO = {2}  # Diária
+
 DESCRITIVO_GERAL = "Geral"  # em toda conta (01/12/2026)
 DESCRITIVOS_PADRAO = {
     1: ["Salário"],
@@ -732,12 +735,13 @@ def _garantir_contas_despesa(cur, cod_empresa):
         nome = CONTAS_DESPESAS_PADRAO.get(numero, f"Conta {numero:02d}")
         cur.execute(
             """
-            INSERT INTO logistica_contas_despesas (cod_empresa, numero, nome, ativo)
-            VALUES (%s, %s, %s, %s)
+            INSERT INTO logistica_contas_despesas (cod_empresa, numero, nome, ativo, exige_anexo)
+            VALUES (%s, %s, %s, %s, %s)
             ON CONFLICT DO NOTHING
             RETURNING id_conta_despesa
             """,
-            (cod_empresa, numero, nome, numero in CONTAS_DESPESAS_PADRAO),
+            (cod_empresa, numero, nome, numero in CONTAS_DESPESAS_PADRAO,
+             numero not in CONTAS_SEM_ANEXO_PADRAO),
         )
         linha = cur.fetchone()
         if linha:
@@ -745,21 +749,23 @@ def _garantir_contas_despesa(cur, cod_empresa):
             cur.execute(
                 """
                 INSERT INTO logistica_despesas_descritivos
-                    (cod_empresa, id_conta_despesa, nome, ordem)
-                VALUES (%s, %s, %s, 1000)
+                    (cod_empresa, id_conta_despesa, nome, ordem, exige_anexo)
+                VALUES (%s, %s, %s, 1000, %s)
                 ON CONFLICT DO NOTHING
                 """,
-                (cod_empresa, linha["id_conta_despesa"], DESCRITIVO_GERAL),
+                (cod_empresa, linha["id_conta_despesa"], DESCRITIVO_GERAL,
+                 numero not in CONTAS_SEM_ANEXO_PADRAO),
             )
             for ordem, descritivo in enumerate(DESCRITIVOS_PADRAO.get(numero, []), start=1):
                 cur.execute(
                     """
                     INSERT INTO logistica_despesas_descritivos
-                        (cod_empresa, id_conta_despesa, nome, ordem)
-                    VALUES (%s, %s, %s, %s)
+                        (cod_empresa, id_conta_despesa, nome, ordem, exige_anexo)
+                    VALUES (%s, %s, %s, %s, %s)
                     ON CONFLICT DO NOTHING
                     """,
-                    (cod_empresa, linha["id_conta_despesa"], descritivo, ordem * 10),
+                    (cod_empresa, linha["id_conta_despesa"], descritivo, ordem * 10,
+                     numero not in CONTAS_SEM_ANEXO_PADRAO),
                 )
     return True
 
@@ -767,7 +773,7 @@ def _garantir_contas_despesa(cur, cod_empresa):
 def _contas_e_descritivos(cur, cod_empresa):
     cur.execute(
         """
-        SELECT id_conta_despesa AS id, numero, nome, ativo
+        SELECT id_conta_despesa AS id, numero, nome, ativo, exige_anexo
         FROM logistica_contas_despesas
         WHERE cod_empresa = %s
         ORDER BY numero
@@ -777,7 +783,7 @@ def _contas_e_descritivos(cur, cod_empresa):
     contas = cur.fetchall() or []
     cur.execute(
         """
-        SELECT id_descritivo AS id, id_conta_despesa, nome, ativo, ordem
+        SELECT id_descritivo AS id, id_conta_despesa, nome, ativo, ordem, exige_anexo
         FROM logistica_despesas_descritivos
         WHERE cod_empresa = %s
         ORDER BY ordem, nome
@@ -902,6 +908,7 @@ def contas_despesas():
 
         if request.method == "POST":
             acao = request.form.get("acao")
+            exige_anexo = request.form.get("exige_anexo") == "on"
             if acao == "conta":
                 id_conta = _inteiro(request.form.get("id_conta_despesa"))
                 nome = " ".join((request.form.get("nome") or "").split())
@@ -912,10 +919,10 @@ def contas_despesas():
                     cur.execute(
                         """
                         UPDATE logistica_contas_despesas
-                        SET nome = %s, ativo = %s, atualizado_em = NOW()
+                        SET nome = %s, ativo = %s, exige_anexo = %s, atualizado_em = NOW()
                         WHERE id_conta_despesa = %s AND cod_empresa = %s
                         """,
-                        (nome[:80], ativo, id_conta, cod_empresa),
+                        (nome[:80], ativo, exige_anexo, id_conta, cod_empresa),
                     )
                     conn.commit()
                     flash("Conta salva." if cur.rowcount else "Conta não encontrada.",
@@ -932,10 +939,10 @@ def contas_despesas():
                     cur.execute(
                         """
                         UPDATE logistica_despesas_descritivos
-                        SET nome = %s, ativo = %s, atualizado_em = NOW()
+                        SET nome = %s, ativo = %s, exige_anexo = %s, atualizado_em = NOW()
                         WHERE id_descritivo = %s AND cod_empresa = %s
                         """,
-                        (nome[:80], ativo, id_descritivo, cod_empresa),
+                        (nome[:80], ativo, exige_anexo, id_descritivo, cod_empresa),
                     )
                     conn.commit()
                     flash("Descritivo salvo.", "success")
@@ -1212,7 +1219,7 @@ def salvar_despesa():
 
         cur.execute(
             """
-            SELECT c.id_conta_despesa,
+            SELECT c.id_conta_despesa, c.exige_anexo,
                    EXISTS (SELECT 1 FROM logistica_despesas_descritivos d
                            WHERE d.id_conta_despesa = c.id_conta_despesa AND d.ativo) AS tem_descritivo
             FROM logistica_contas_despesas c
@@ -1223,16 +1230,19 @@ def salvar_despesa():
         conta = cur.fetchone()
         if not conta:
             return falhar("Conta de despesa não encontrada.", "id_conta_despesa")
+        exige_anexo = conta["exige_anexo"]
         if id_descritivo:
             cur.execute(
                 """
-                SELECT 1 FROM logistica_despesas_descritivos
+                SELECT exige_anexo FROM logistica_despesas_descritivos
                 WHERE id_descritivo = %s AND id_conta_despesa = %s AND cod_empresa = %s
                 """,
                 (id_descritivo, id_conta, cod_empresa),
             )
-            if not cur.fetchone():
+            descritivo = cur.fetchone()
+            if not descritivo:
                 return falhar("O descritivo não é dessa conta.", "id_descritivo")
+            exige_anexo = exige_anexo and descritivo["exige_anexo"]
         elif conta["tem_descritivo"]:
             return falhar("Escolha o descritivo.", "id_descritivo")
 
@@ -1244,8 +1254,8 @@ def salvar_despesa():
             if not cur.fetchone():
                 return falhar("Despesa não encontrada (pode ter sido excluída).", status=404)
 
-        # Anexo é obrigatório (pedido do cliente, 01/12/2026): toda despesa tem
-        # o comprovante. Na edição contam os que ficam mais os que chegam.
+        # Anexo é obrigatório quando a conta E o descritivo estão marcados em
+        # Contas de Despesa. Na edição contam os que ficam mais os que chegam.
         restantes = 0
         if id_despesa:
             cur.execute(
@@ -1256,7 +1266,7 @@ def salvar_despesa():
                 (id_despesa, list(remover)),
             )
             restantes = cur.fetchone()["n"]
-        if restantes + len(classificados) == 0:
+        if exige_anexo and restantes + len(classificados) == 0:
             return falhar("Anexe o comprovante: tire uma foto ou escolha uma imagem ou PDF.", "anexos")
 
         # Envio ao Storage antes de gravar; se algo falhar, os já enviados saem.

@@ -242,7 +242,7 @@
         <div class="linha-campos">
           <div class="campo">
             <label for="id_conta_despesa">Conta de despesa</label>
-            <select name="id_conta_despesa" id="id_conta_despesa" onchange="montarDescritivos()">
+            <select name="id_conta_despesa" id="id_conta_despesa" onchange="montarDescritivos(); rotularAnexo()">
               <option value="">— escolha —</option>
               {% for c in contas %}
                 <option value="{{ c.id }}" {% if not c.ativo %}data-inativo="1"{% endif %}>{{ c.numero }} - {{ c.nome }}</option>
@@ -251,7 +251,7 @@
           </div>
           <div class="campo">
             <label for="id_descritivo">Descritivo</label>
-            <select name="id_descritivo" id="id_descritivo"><option value="">—</option></select>
+            <select name="id_descritivo" id="id_descritivo" onchange="rotularAnexo()"><option value="">—</option></select>
           </div>
         </div>
 
@@ -293,7 +293,7 @@
         </div>
 
         <div class="campo">
-          <label>Anexos (foto ou PDF) — obrigatório</label>
+          <label>Anexos (foto ou PDF) — <span id="rotuloAnexo">obrigatório</span></label>
           <div class="botoes-captura" id="anexos">
             <label class="btn-captura" for="capturar_foto">📷 Tirar foto</label>
             <label class="btn-captura" for="escolher_arquivos">📁 Escolher foto ou PDF</label>
@@ -365,6 +365,18 @@
     if (manter) sel.value = String(manter);
   }
 
+  // Obriga anexo só se a conta E o descritivo estiverem marcados no cadastro
+  // (a mesma regra do servidor).
+  function exigeAnexo() {
+    const conta = CONTAS.find(function (c) { return String(c.id) === document.getElementById("id_conta_despesa").value; });
+    if (!conta) return true;
+    const desc = conta.descritivos.find(function (d) { return String(d.id) === document.getElementById("id_descritivo").value; });
+    return conta.exige_anexo && (!desc || desc.exige_anexo);
+  }
+  function rotularAnexo() {
+    document.getElementById("rotuloAnexo").textContent = exigeAnexo() ? "obrigatório" : "opcional";
+  }
+
   function abrirForm(idDespesa) {
     limparErro();
     removidos = new Set();
@@ -384,6 +396,7 @@
     selecionar("id_carreta", d.id_carreta);
     selecionar("id_conta_despesa", d.id_conta_despesa);
     montarDescritivos(d.id_descritivo);
+    rotularAnexo();
     selecionar("paga_por", d.paga_por);
     filtrarInativos("cod_filial", d.cod_filial);
     selecionar("cod_filial", d.cod_filial);
@@ -561,7 +574,7 @@
     const anexosQueFicam = (editando ? editando.arquivos : []).filter(function (a) { return !removidos.has(a.id_arquivo); }).length;
     const anexosNovos = Array.from(document.querySelectorAll('#inputsArquivos input[data-usado="1"]'))
       .reduce(function (n, i) { return n + (i.files ? i.files.length : 0); }, 0);
-    if (anexosQueFicam + anexosNovos === 0) return mostrarErro("Anexe o comprovante: tire uma foto ou escolha uma imagem ou PDF.", "anexos"), false;
+    if (exigeAnexo() && anexosQueFicam + anexosNovos === 0) return mostrarErro("Anexe o comprovante: tire uma foto ou escolha uma imagem ou PDF.", "anexos"), false;
 
     const form = document.getElementById("formDespesa");
     const dados = new FormData(form);

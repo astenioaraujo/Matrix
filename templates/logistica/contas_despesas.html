@@ -48,6 +48,8 @@
   São sempre <strong>15 contas</strong>, numeradas de 1 a 15. O nome é editável; a conta que não se usa fica
   <strong>inativa</strong> (some do lançamento). Dentro de cada conta, os <strong>descritivos</strong> detalham
   a despesa (Combustível → Diesel S10, Diesel Comum…).
+  <strong>Obriga anexo</strong>: a despesa só grava com foto ou PDF quando a conta <strong>e</strong> o descritivo
+  estão marcados; desmarcado em qualquer um dos dois, o anexo é opcional.
 </div>
 
 {% with messages = get_flashed_messages(with_categories=true) %}
@@ -70,6 +72,7 @@
             <input type="hidden" name="acao" value="conta">
             <input type="hidden" name="id_conta_despesa" value="{{ c.id }}">
             <input type="text" name="nome" value="{{ c.nome }}" maxlength="80" required>
+            <label style="white-space:nowrap;"><input type="checkbox" name="exige_anexo" {% if c.exige_anexo %}checked{% endif %}> Obriga anexo</label>
             <label style="white-space:nowrap;"><input type="checkbox" name="ativo" {% if c.ativo %}checked{% endif %}> Ativa</label>
             <button type="submit" class="btn-salvar">Salvar</button>
           </form>
@@ -82,6 +85,7 @@
                 <input type="hidden" name="id_conta_despesa" value="{{ c.id }}">
                 <input type="hidden" name="id_descritivo" value="{{ d.id }}">
                 <input type="text" name="nome" value="{{ d.nome }}" maxlength="80" required>
+                <label style="white-space:nowrap;"><input type="checkbox" name="exige_anexo" {% if d.exige_anexo %}checked{% endif %}> Obriga anexo</label>
                 <label style="white-space:nowrap;"><input type="checkbox" name="ativo" {% if d.ativo %}checked{% endif %}> Ativo</label>
                 <button type="submit" class="btn-mini">Salvar</button>
               </form>
