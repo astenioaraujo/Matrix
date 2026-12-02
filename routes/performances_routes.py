@@ -437,7 +437,7 @@ def gerentes_vendas():
                                    + float(r["quantidade_extra"] or 0))
 
             cur.execute("""
-                SELECT cod_filial, ano, mes, meta_quantidade
+                SELECT cod_filial, ano, mes, meta_quantidade, considerar_atingida
                 FROM vendas_metas
                 WHERE cod_empresa = %s
                   AND cod_filial = ANY(%s)
@@ -527,6 +527,11 @@ def montar_grade_gerente(filiais, registros_qtd, registros_comb, registros_metas
         (int(r["ano"]), int(r["mes"]), int(r["cod_filial"])): float(r["meta_quantidade"] or 0)
         for r in registros_metas
     }
+    consideradas = {
+        (int(r["ano"]), int(r["mes"]), int(r["cod_filial"]))
+        for r in registros_metas
+        if r["considerar_atingida"]
+    }
 
     # O mês corrente entra mesmo antes da primeira importação, se já tem meta —
     # é a linha que o gerente vai acompanhar. Mês futuro não entra.
@@ -576,7 +581,10 @@ def montar_grade_gerente(filiais, registros_qtd, registros_comb, registros_metas
             meta = mapa_meta.get((ano, mes, cod_filial))
             if meta:
                 meta_mes += meta
-                venda_com_meta += mapa_qtd.get((ano, mes, cod_filial)) or 0.0
+                venda_com_meta += venda_para_meta(
+                    mapa_qtd.get((ano, mes, cod_filial)), meta,
+                    (ano, mes, cod_filial) in consideradas,
+                ) or 0.0
 
         # Sem venda ainda (mês recém-aberto) o percentual fica em branco, em
         # vez de um 0% vermelho que não diz nada.
@@ -656,6 +664,15 @@ def status_meta(pct):
     if pct >= META_AMARELO:
         return "amarelo"
     return "vermelho"
+
+
+def venda_para_meta(venda, meta, considerar):
+    """A venda que conta para %, prêmio e pontos. No posto marcado como
+    "Considerar 100%" (vendas_metas.considerar_atingida), quem ficou abaixo da
+    meta conta como se a tivesse atingido; quem passou fica com a venda real."""
+    if considerar and venda and meta:
+        return max(float(venda), float(meta))
+    return venda
 
 
 def permissoes_metas():
@@ -1228,10 +1245,15 @@ def acumular_pontos(periodo, ano, mes, regs_qtd, regs_metas, cods_rede):
 
     metas_mes = defaultdict(dict)
     for r in regs_metas:
-        if int(r["cod_filial"]) in cods_rede:
-            metas_mes[(int(r["ano"]), int(r["mes"]))][int(r["cod_filial"])] = float(
-                r["meta_quantidade"]
-            )
+        cod = int(r["cod_filial"])
+        if cod in cods_rede:
+            chave = (int(r["ano"]), int(r["mes"]))
+            meta = float(r["meta_quantidade"])
+            metas_mes[chave][cod] = meta
+            if cod in vendas_mes[chave]:
+                vendas_mes[chave][cod] = venda_para_meta(
+                    vendas_mes[chave][cod], meta, r["considerar_atingida"]
+                )
 
     inicio = (int(periodo["ano_inicio"]), int(periodo["mes_inicio"]))
     acumulado = defaultdict(int)
@@ -1364,6 +1386,58 @@ def excluir_periodo_pontuacao(id_periodo):
 # ---------------------------------------
 # ACOMPANHAMENTO DE METAS (ranking dos postos no mês)
 # ---------------------------------------
+def pode_ajustar_metas():
+    """Quem considera 100% mexe em prêmio e pontos: é quem cuida das Regras de
+    Premiação, não todo gerente que enxerga o acompanhamento."""
+    if str(session.get("tipo_global") or "").strip().lower() == "superusuario":
+        return True
+    return usuario_tem_permissao(
+        session.get("id_usuario"), str(session.get("cod_empresa") or "").strip(),
+        "PERFORMANCES", "REGRAS_PREMIACAO",
+    )
+
+
+@performances_bp.route("/gerentes/acompanhamento-metas/considerar", methods=["POST"])
+@permissao_obrigatoria(
+    "PERFORMANCES",
+    "ACOMPANHAMENTO_METAS",
+    redirecionar_para="performances.menu_performance_gerentes",
+)
+def considerar_meta_atingida():
+    """Marca/desmarca o "Considerar 100%" de um posto no mês."""
+    if not pode_ajustar_metas():
+        return jsonify({"erro": "Sem permissão para considerar a meta atingida."}), 403
+
+    cod_empresa = str(session["cod_empresa"]).strip()
+    dados = request.get_json(silent=True) or {}
+    try:
+        cod_filial = int(dados["cod_filial"])
+        ano = int(dados["ano"])
+        mes = int(dados["mes"])
+        considerar = dados["considerar"]
+        if not isinstance(considerar, bool):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"erro": "Parâmetros incompletos."}), 400
+
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            UPDATE vendas_metas
+            SET considerar_atingida = %s, atualizado_em = now()
+            WHERE cod_empresa = %s AND cod_filial = %s AND ano = %s AND mes = %s
+        """, (considerar, cod_empresa, cod_filial, ano, mes))
+        if not cur.rowcount:
+            conn.rollback()
+            return jsonify({"erro": "Esse posto não tem meta no mês."}), 404
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+    return jsonify({"ok": True})
+
+
 @performances_bp.route("/gerentes/acompanhamento-metas")
 @permissao_obrigatoria(
     "PERFORMANCES",
@@ -1396,13 +1470,15 @@ def acompanhamento_metas():
                 cur, cod_empresa)
 
         cur.execute("""
-            SELECT cod_filial, meta_quantidade
+            SELECT cod_filial, meta_quantidade, considerar_atingida
             FROM vendas_metas
             WHERE cod_empresa = %s
               AND ano = %s
               AND mes = %s
         """, (cod_empresa, ano, mes))
-        mapa_meta = {int(r["cod_filial"]): float(r["meta_quantidade"]) for r in cur.fetchall()}
+        regs_meta_mes = cur.fetchall() or []
+        mapa_meta = {int(r["cod_filial"]): float(r["meta_quantidade"]) for r in regs_meta_mes}
+        consideradas = {int(r["cod_filial"]) for r in regs_meta_mes if r["considerar_atingida"]}
 
         regra_premio = regra_premiacao_do_mes(cur, cod_empresa, ano, mes)
         periodo = periodo_pontuacao_do_mes(cur, cod_empresa, ano, mes)
@@ -1414,7 +1490,7 @@ def acompanhamento_metas():
         regs_metas_periodo = []
         if periodo:
             cur.execute("""
-                SELECT cod_filial, ano, mes, meta_quantidade
+                SELECT cod_filial, ano, mes, meta_quantidade, considerar_atingida
                 FROM vendas_metas
                 WHERE cod_empresa = %s
                   AND (ano, mes) >= (%s, %s)
@@ -1449,8 +1525,15 @@ def acompanhamento_metas():
         if (int(r["ano"]), int(r["mes"])) == (ano, mes)
     }
 
+    # A venda que conta para %, colocação, prêmio e pontos; vendido, projeção e
+    # total continuam com os litros reais.
+    venda_meta = {
+        c: venda_para_meta(v, mapa_meta.get(c), c in consideradas)
+        for c, v in mapa_venda.items()
+    }
+
     ranking = ranking_do_mes(
-        {c: v for c, v in mapa_venda.items() if c in cods_rede},
+        {c: v for c, v in venda_meta.items() if c in cods_rede},
         {c: m for c, m in mapa_meta.items() if c in cods_rede},
         periodo,
     )
@@ -1466,7 +1549,9 @@ def acompanhamento_metas():
         meta = mapa_meta.get(cod)
         if not venda and not meta:
             continue
-        pct = venda / meta * 100 if meta and venda else None
+        pct = venda_meta[cod] / meta * 100 if meta and venda else None
+        falta = meta - (venda or 0) if meta and (venda or 0) < meta else None
+        considerada = cod in consideradas
         linhas.append({
             "cod_filial": cod,
             "nome_filial": filial["nome_filial"],
@@ -1474,10 +1559,13 @@ def acompanhamento_metas():
             "projecao": venda if projetado else None,
             "meta": meta,
             "pct": pct,
-            "falta": meta - (venda or 0) if meta and (venda or 0) < meta else None,
+            "falta": None if considerada else falta,
+            "considerada": considerada,
+            # Só onde a marca faz diferença: vendeu abaixo da meta (ou já marcado).
+            "pode_considerar": bool((venda and falta) or considerada),
             "status_meta": status_meta(pct),
             # Sobre a mesma venda do % e da falta: projetada se o mês não fechou.
-            "premio": calcular_premio(venda, meta, regra_premio),
+            "premio": calcular_premio(venda_meta.get(cod), meta, regra_premio),
             "posicao": ranking[cod][0] if cod in ranking else None,
             "pontos": ranking[cod][1] if cod in ranking else 0,
             "pontos_acumulados": acumulado.get(cod, 0),
@@ -1524,6 +1612,7 @@ def acompanhamento_metas():
         projetado=projetado,
         projecao=projecao if projetado else None,
         sem_meta=not mapa_meta,
+        pode_ajustar=pode_ajustar_metas(),
         # Setas ← →: na virada do ano, o ano acompanha.
         ano_anterior=ano if mes > 1 else ano - 1,
         mes_anterior=mes - 1 if mes > 1 else 12,

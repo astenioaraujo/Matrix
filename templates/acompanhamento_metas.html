@@ -121,6 +121,24 @@
     margin-right: 6px;
   }
 
+  .col-considerar {
+    text-align: center;
+    width: 100px;
+  }
+
+  .col-considerar input {
+    width: 17px;
+    height: 17px;
+    cursor: pointer;
+  }
+
+  .erro-considerar {
+    color: #b02a37;
+    font-weight: 600;
+    margin-bottom: 8px;
+    display: none;
+  }
+
   .col-num {
     min-width: 120px;
   }
@@ -174,6 +192,7 @@
     cursor: pointer;
   }
 
+  .oculta-considerar [data-col="considerar"],
   .oculta-vendido [data-col="vendido"],
   .oculta-projecao [data-col="projecao"],
   .oculta-meta [data-col="meta"],
@@ -272,6 +291,7 @@
    grupo, ela sai limpa, só com as colunas que ficaram marcadas. #}
 <div class="colunas">
   <strong>Mostrar:</strong>
+  {% if pode_ajustar %}<label><input type="checkbox" data-alvo="considerar" checked> Considerar 100%</label>{% endif %}
   <label><input type="checkbox" data-alvo="vendido" checked> Vendido</label>
   {% if projetado %}<label><input type="checkbox" data-alvo="projecao" checked> Projeção</label>{% endif %}
   <label><input type="checkbox" data-alvo="meta" checked> Meta</label>
@@ -280,12 +300,15 @@
   {% if periodo %}<label><input type="checkbox" data-alvo="pontos" checked> Pontos</label>{% endif %}
 </div>
 
+<div class="erro-considerar" id="erro-considerar"></div>
+
 <div class="tabela-wrap" id="tabela-acompanhamento">
   <table>
     <thead>
       <tr>
         <th class="col-pos">#</th>
         <th class="col-posto">POSTO</th>
+        {% if pode_ajustar %}<th class="col-considerar" data-col="considerar">CONSIDERAR 100%</th>{% endif %}
         <th class="col-num" data-col="vendido">VENDIDO</th>
         {% if projetado %}<th class="col-num" data-col="projecao">PROJEÇÃO</th>{% endif %}
         <th class="col-num" data-col="meta">META</th>
@@ -310,6 +333,11 @@
           <td class="col-posto">
             <span class="numero-filial">{{ l.cod_filial }}</span>{{ l.nome_filial }}
           </td>
+          {% if pode_ajustar %}
+            <td class="col-considerar" data-col="considerar">
+              {% if l.pode_considerar %}<input type="checkbox" class="cb-considerar" data-filial="{{ l.cod_filial }}" autocomplete="off" {% if l.considerada %}checked{% endif %} title="Contar a meta deste posto como atingida (100%)">{% endif %}
+            </td>
+          {% endif %}
           <td class="col-num" data-col="vendido">{% if l.realizado %}{{ formatar_numero_br(l.realizado, 0) }}{% endif %}</td>
           {% if projetado %}
             <td class="col-num" data-col="projecao">{% if l.projecao %}{{ formatar_numero_br(l.projecao, 0) }}{% endif %}</td>
@@ -336,6 +364,7 @@
       <tr class="linha-total">
         <td class="col-pos"></td>
         <td class="col-posto">TOTAL</td>
+        {% if pode_ajustar %}<td class="col-considerar" data-col="considerar"></td>{% endif %}
         <td class="col-num" data-col="vendido">{% if total.realizado %}{{ formatar_numero_br(total.realizado, 0) }}{% endif %}</td>
         {% if projetado %}
           <td class="col-num" data-col="projecao">{% if total.projecao %}{{ formatar_numero_br(total.projecao, 0) }}{% endif %}</td>
@@ -363,7 +392,7 @@
 <div class="legenda">
   Do maior para o menor percentual. Mapa de calor de 51 faixas no % atingido, os postos comparados entre si.
   {% if projetado %}O % e a falta usam a <strong>projeção</strong> do mês (vendido ÷ dias com venda × dias do mês), como na tela de Vendas do gerente.{% endif %}
-  O total soma só os postos com meta.
+  O total soma só os postos com meta, sempre com os litros reais.
   {% if tem_regra_premio %}O prêmio segue as Regras de Premiação{% if projetado %} e, enquanto o mês não fecha, é uma <strong>previsão</strong> sobre a projeção{% endif %}.{% endif %}
   {% if periodo %}Pontos: só quem bateu a meta, pela colocação na rede ({{ periodo.pontos_1 }}, {{ periodo.pontos_2 }}, {{ periodo.pontos_3 }}, {{ periodo.pontos_4 }} e {{ periodo.pontos_demais }} do 5º em diante); o acumulado soma do início do período até este mês.{% endif %}
 </div>
@@ -389,6 +418,36 @@
         ocultas = ocultas.filter(function (c) { return c !== col; });
         if (!cb.checked) ocultas.push(col);
         try { localStorage.setItem(CHAVE, JSON.stringify(ocultas)); } catch (e) {}
+      });
+    });
+
+    // Considerar 100%: grava na hora e recarrega, porque a colocação, o prêmio
+    // e os pontos (inclusive dos outros postos) são calculados no servidor.
+    const avisoErro = document.getElementById("erro-considerar");
+    document.querySelectorAll(".cb-considerar").forEach(function (cb) {
+      cb.addEventListener("change", async function () {
+        cb.disabled = true;
+        avisoErro.style.display = "none";
+        try {
+          const resp = await fetch("{{ url_for('performances.considerar_meta_atingida') }}", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              cod_filial: Number(cb.dataset.filial),
+              ano: {{ ano }},
+              mes: {{ mes }},
+              considerar: cb.checked
+            })
+          });
+          const dados = await resp.json();
+          if (!resp.ok) throw new Error(dados.erro);
+          location.reload();
+        } catch (e) {
+          cb.checked = !cb.checked;
+          cb.disabled = false;
+          avisoErro.textContent = "Não foi possível gravar" + (e.message ? ": " + e.message : ".");
+          avisoErro.style.display = "block";
+        }
       });
     });
   })();
