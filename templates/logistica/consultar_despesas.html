@@ -103,6 +103,7 @@
   </select>
   <select name="local" onchange="this.form.submit()">
     <option value="">Todos os locais</option>
+    <option value="T" {% if local == 'T' %}selected{% endif %}>Transportadora própria</option>
     <option value="E" {% if local == 'E' %}selected{% endif %}>Fornecedor externo</option>
     {% for f in filiais %}<option value="{{ f.cod_filial }}" {% if local == f.cod_filial|string %}selected{% endif %}>{{ f.cod_filial }} - {{ f.nome_filial }}</option>{% endfor %}
   </select>
@@ -199,7 +200,7 @@
           <td><span class="conta-num">{{ d.conta_numero }}</span>{{ d.conta_nome }}</td>
           <td>{{ d.descritivo or '' }}</td>
           <td>{{ rotulo_paga_por.get(d.paga_por, '') }}</td>
-          <td>{% if d.fornecedor_externo %}<span style="color:#6a1b9a;font-weight:700;">Fornecedor externo</span>{% elif d.cod_filial %}{{ d.cod_filial }} - {{ d.nome_filial or '' }}{% endif %}</td>
+          <td>{% if d.fornecedor_externo %}<span style="color:#6a1b9a;font-weight:700;">Fornecedor externo</span>{% elif d.transportadora_propria %}<span style="color:#0e7490;font-weight:700;">Transportadora própria</span>{% elif d.cod_filial %}{{ d.cod_filial }} - {{ d.nome_filial or '' }}{% endif %}</td>
           <td class="obs">{{ d.observacao or '' }}</td>
           <td class="num">{{ d.valor|br }}</td>
           <td>

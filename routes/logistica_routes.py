@@ -817,7 +817,7 @@ SQL_DESPESAS = """
            m.nome AS motorista, cv.placa AS cavalo, cr.placa AS carreta,
            c.numero AS conta_numero, c.nome AS conta_nome, ds.nome AS descritivo,
            u.nome AS usuario,
-           d.cod_filial, d.fornecedor_externo, f.nome_filial, d.paga_por
+           d.cod_filial, d.fornecedor_externo, d.transportadora_propria, f.nome_filial, d.paga_por
     FROM logistica_despesas d
     JOIN logistica_contas_despesas c ON c.id_conta_despesa = d.id_conta_despesa
     LEFT JOIN logistica_despesas_descritivos ds ON ds.id_descritivo = d.id_descritivo
@@ -1053,6 +1053,7 @@ def lancar_despesas():
             "id_descritivo": d["id_descritivo"],
             "cod_filial": d["cod_filial"],
             "fornecedor_externo": d["fornecedor_externo"],
+            "transportadora_propria": d["transportadora_propria"],
             "paga_por": d["paga_por"],
             "arquivos": [
                 {k: a[k] for k in ("id_arquivo", "tipo", "url", "nome_original", "tamanho_bytes")}
@@ -1157,9 +1158,13 @@ def salvar_despesa():
     valor = _decimal_br(form.get("valor"))
     reduzir = form.get("reduzir") == "1"
     remover = {int(x) for x in form.getlist("remover_arquivo") if str(x).isdigit()}
+    # Onde foi feita: exatamente uma das três — posto, transportadora própria
+    # ou fornecedor externo. A tela já desmarca as outras; aqui, mais de uma
+    # é recusada em vez de escolher uma por palpite.
     fornecedor_externo = form.get("fornecedor_externo") == "1"
+    transportadora_propria = form.get("transportadora_propria") == "1"
     paga_por = (form.get("paga_por") or "").strip().upper()
-    cod_filial = None if fornecedor_externo else _inteiro(form.get("cod_filial"))
+    cod_filial = _inteiro(form.get("cod_filial"))
 
     if not id_motorista:
         return falhar("Escolha o motorista.", "id_motorista")
@@ -1169,8 +1174,11 @@ def salvar_despesa():
         return falhar("Informe um valor maior que zero.", "valor")
     if paga_por not in ROTULO_PAGA_POR:
         return falhar("Informe quem pagou a despesa: Motorista ou Empresa.", "paga_por")
-    if not fornecedor_externo and cod_filial is None:
-        return falhar("Informe onde foi feita a despesa: escolha o posto ou marque Fornecedor externo.", "cod_filial")
+    marcados = (cod_filial is not None) + fornecedor_externo + transportadora_propria
+    if marcados == 0:
+        return falhar("Informe onde foi feita a despesa: escolha o posto, Transportadora própria ou Fornecedor externo.", "cod_filial")
+    if marcados > 1:
+        return falhar("Escolha só uma: o posto, Transportadora própria ou Fornecedor externo.", "cod_filial")
 
     arquivos = [a for a in request.files.getlist("arquivos") if a and a.filename]
     classificados = []
@@ -1284,11 +1292,13 @@ def salvar_despesa():
                 UPDATE logistica_despesas
                 SET data_despesa = %s, id_motorista = %s, id_cavalo = %s, id_carreta = %s,
                     id_conta_despesa = %s, id_descritivo = %s, valor = %s, observacao = %s,
-                    cod_filial = %s, fornecedor_externo = %s, paga_por = %s, atualizado_em = NOW()
+                    cod_filial = %s, fornecedor_externo = %s, transportadora_propria = %s,
+                    paga_por = %s, atualizado_em = NOW()
                 WHERE id_despesa = %s AND cod_empresa = %s
                 """,
                 (data_despesa, id_motorista, id_cavalo, id_carreta, id_conta, id_descritivo,
-                 valor, observacao, cod_filial, fornecedor_externo, paga_por, id_despesa, cod_empresa),
+                 valor, observacao, cod_filial, fornecedor_externo, transportadora_propria,
+                 paga_por, id_despesa, cod_empresa),
             )
         else:
             cur.execute(
@@ -1296,13 +1306,13 @@ def salvar_despesa():
                 INSERT INTO logistica_despesas
                     (cod_empresa, data_despesa, id_motorista, id_cavalo, id_carreta,
                      id_conta_despesa, id_descritivo, valor, observacao, id_usuario,
-                     cod_filial, fornecedor_externo, paga_por)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     cod_filial, fornecedor_externo, transportadora_propria, paga_por)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id_despesa
                 """,
                 (cod_empresa, data_despesa, id_motorista, id_cavalo, id_carreta,
                  id_conta, id_descritivo, valor, observacao, id_usuario,
-                 cod_filial, fornecedor_externo, paga_por),
+                 cod_filial, fornecedor_externo, transportadora_propria, paga_por),
             )
             id_despesa = cur.fetchone()["id_despesa"]
 
@@ -1417,13 +1427,15 @@ def consultar_despesas():
             "id_conta_despesa": _inteiro(request.args.get("id_conta_despesa")),
         }
 
-        # Local: "" todos, "E" fornecedor externo, número = posto.
+        # Local: "" todos, "E" fornecedor externo, "T" transportadora própria, número = posto.
         local = (request.args.get("local") or "").strip().upper()
 
         condicoes = ["d.cod_empresa = %s", "EXTRACT(YEAR FROM d.data_despesa) = %s"]
         params = [cod_empresa, ano]
         if local == "E":
             condicoes.append("d.fornecedor_externo")
+        elif local == "T":
+            condicoes.append("d.transportadora_propria")
         elif local.isdigit():
             condicoes.append("d.cod_filial = %s")
             params.append(int(local))

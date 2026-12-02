@@ -72,7 +72,9 @@
   .linha-local select { flex: 1; min-width: 220px; }
   .linha-local select:disabled { background: #eee; color: #999; }
   .campo .check-externo { display: inline-flex; align-items: center; margin: 0; font-weight: 700; white-space: nowrap; cursor: pointer; }
+  .checks-local { display: flex; flex-direction: column; gap: 6px; }
   .local-externo { color: #6a1b9a; font-weight: 700; }
+  .local-transportadora { color: #0e7490; font-weight: 700; }
   .campo textarea { resize: vertical; min-height: 54px; font-family: inherit; }
   .campo-erro { border-color: #b00020 !important; background: #fff0f0 !important; }
   .sugerido { font-size: 12px; color: #1e6b34; font-weight: 700; min-height: 15px; margin-top: 2px; }
@@ -145,7 +147,7 @@
         <td><span class="conta-num">{{ d.conta_numero }}</span>{{ d.conta_nome }}</td>
         <td>{{ d.descritivo or '' }}</td>
         <td>{{ rotulo_paga_por.get(d.paga_por, '') }}</td>
-        <td>{% if d.fornecedor_externo %}<span class="local-externo">Fornecedor externo</span>{% elif d.cod_filial %}{{ d.cod_filial }} - {{ d.nome_filial or '' }}{% endif %}</td>
+        <td>{% if d.fornecedor_externo %}<span class="local-externo">Fornecedor externo</span>{% elif d.transportadora_propria %}<span class="local-transportadora">Transportadora própria</span>{% elif d.cod_filial %}{{ d.cod_filial }} - {{ d.nome_filial or '' }}{% endif %}</td>
         <td class="obs">{{ d.observacao or '' }}</td>
         <td class="num">{{ d.valor|br }}</td>
         <td>
@@ -277,10 +279,16 @@
                 <option value="{{ f.cod_filial }}" {% if not f.ativo %}data-inativo="1"{% endif %}>{{ f.cod_filial }} - {{ f.nome_filial }}</option>
               {% endfor %}
             </select>
-            <label class="check-externo">
-              <input type="checkbox" name="fornecedor_externo" value="1" id="fornecedor_externo" onchange="marcouExterno()">
-              Fornecedor externo
-            </label>
+            <div class="checks-local">
+              <label class="check-externo">
+                <input type="checkbox" name="transportadora_propria" value="1" id="transportadora_propria" onchange="marcouCheck(this)">
+                Transportadora própria
+              </label>
+              <label class="check-externo">
+                <input type="checkbox" name="fornecedor_externo" value="1" id="fornecedor_externo" onchange="marcouCheck(this)">
+                Fornecedor externo
+              </label>
+            </div>
           </div>
         </div>
 
@@ -380,7 +388,8 @@
     filtrarInativos("cod_filial", d.cod_filial);
     selecionar("cod_filial", d.cod_filial);
     document.getElementById("fornecedor_externo").checked = !!d.fornecedor_externo;
-    marcouExterno();
+    document.getElementById("transportadora_propria").checked = !!d.transportadora_propria;
+    travarPosto();
     document.getElementById("id_cavalo").dataset.tocado = editando ? "1" : "";
     document.getElementById("id_carreta").dataset.tocado = editando ? "1" : "";
     document.getElementById("sugerido").textContent = "";
@@ -394,17 +403,25 @@
     setTimeout(function () { document.getElementById(editando ? "valor" : "id_motorista").focus(); }, 50);
   }
 
-  // Posto OU fornecedor externo: marcar o externo limpa e trava o posto;
-  // escolher um posto desmarca o externo.
-  function marcouExterno() {
-    const externo = document.getElementById("fornecedor_externo").checked;
+  // Onde foi feita: só uma das três. Marcar Transportadora própria ou
+  // Fornecedor externo desmarca a outra e limpa e trava o posto; escolher
+  // um posto desmarca as duas.
+  const CHECKS_LOCAL = ["transportadora_propria", "fornecedor_externo"];
+  function travarPosto() {
+    const algum = CHECKS_LOCAL.some(function (id) { return document.getElementById(id).checked; });
     const posto = document.getElementById("cod_filial");
-    if (externo) posto.value = "";
-    posto.disabled = externo;
+    if (algum) posto.value = "";
+    posto.disabled = algum;
+  }
+  function marcouCheck(caixa) {
+    if (caixa.checked) {
+      CHECKS_LOCAL.forEach(function (id) { if (id !== caixa.id) document.getElementById(id).checked = false; });
+    }
+    travarPosto();
   }
   function escolheuPosto() {
     if (document.getElementById("cod_filial").value) {
-      document.getElementById("fornecedor_externo").checked = false;
+      CHECKS_LOCAL.forEach(function (id) { document.getElementById(id).checked = false; });
       document.getElementById("cod_filial").disabled = false;
     }
   }
@@ -538,8 +555,9 @@
     if (!valorValido(document.getElementById("valor").value)) return mostrarErro("Informe um valor maior que zero.", "valor"), false;
     if (!document.getElementById("paga_por").value)
       return mostrarErro("Informe quem pagou a despesa: Motorista ou Empresa.", "paga_por"), false;
-    if (!document.getElementById("fornecedor_externo").checked && !document.getElementById("cod_filial").value)
-      return mostrarErro("Informe onde foi feita a despesa: escolha o posto ou marque Fornecedor externo.", "cod_filial"), false;
+    if (!document.getElementById("fornecedor_externo").checked && !document.getElementById("transportadora_propria").checked
+        && !document.getElementById("cod_filial").value)
+      return mostrarErro("Informe onde foi feita a despesa: escolha o posto, Transportadora própria ou Fornecedor externo.", "cod_filial"), false;
     const anexosQueFicam = (editando ? editando.arquivos : []).filter(function (a) { return !removidos.has(a.id_arquivo); }).length;
     const anexosNovos = Array.from(document.querySelectorAll('#inputsArquivos input[data-usado="1"]'))
       .reduce(function (n, i) { return n + (i.files ? i.files.length : 0); }, 0);
