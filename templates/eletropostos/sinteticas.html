@@ -4,6 +4,16 @@
 {% include "components/nav.html" %}
 {% include "eletropostos/_estilo.html" %}
 
+<style>
+  /* Todos os quadros com as mesmas colunas: rótulo, TOTAL e um posto por
+     coluna, na mesma largura — os blocos ficam alinhados de cima a baixo. */
+  table.grade.fixa { table-layout: fixed; width: auto; }
+  table.grade.fixa col.c-rotulo { width: 250px; }
+  table.grade.fixa col.c-valor { width: 140px; }
+  table.grade.fixa th, table.grade.fixa td { overflow: hidden; text-overflow: ellipsis; }
+</style>
+{% macro colunas_fixas(n) %}<colgroup><col class="c-rotulo"><col class="c-valor">{% for i in range(n) %}<col class="c-valor">{% endfor %}</colgroup>{% endmacro %}
+
 {% macro energia(v) %}{% if v is none %}<span class="cinza">—</span>{% else %}{{ fmt(v) }}{% endif %}{% endmacro %}
 
 <div class="card" style="width:max-content;min-width:100%">
@@ -39,11 +49,12 @@
   {% for g in grades %}
   <div class="bloco">
     <div class="bloco-titulo">{{ g.titulo }}</div>
-    <table class="grade">
+    <table class="grade fixa">
+      {{ colunas_fixas(colunas|length) }}
       <tr>
         <th class="esq">Mês</th>
         <th>TOTAL</th>
-        {% for c in colunas %}<th style="min-width:120px">{{ c.cod }} · {{ c.nome }}</th>{% endfor %}
+        {% for c in colunas %}<th>{{ c.cod }} · {{ c.nome }}</th>{% endfor %}
       </tr>
       {% for l in g.linhas %}
       <tr>
@@ -64,10 +75,11 @@
   <div class="bloco" style="margin-top:72px">
     <div class="bloco-titulo">Resumo do mês</div>
     {% set cols = [{'nome': 'TOTAL', 'real': total_real, 'proj': total_proj, 'total': true}] + resumo %}
-    <table class="grade">
+    <table class="grade fixa">
+      {{ colunas_fixas(cols|length - 1) }}
       <tr>
         <th class="esq">{% if eh_projetado %}Realizado até {{ projecao.corte.strftime('%d/%m') }} (ontem){% else %}Realizado no mês{% endif %}</th>
-        {% for c in cols %}<th style="min-width:120px">{% if c.total %}TOTAL{% else %}{{ c.cod_filial }} · {{ c.nome }}{% endif %}</th>{% endfor %}
+        {% for c in cols %}<th>{% if c.total %}TOTAL{% else %}{{ c.cod_filial }} · {{ c.nome }}{% endif %}</th>{% endfor %}
       </tr>
       {% for rotulo, chave, casas in metricas %}
       <tr>
@@ -76,7 +88,7 @@
           {% set v = c.real[chave] %}
           <td {% if c.total %}class="col-total"{% endif %}>
             {% if chave == 'energia' and v is none %}<span class="cinza">—</span>
-            {% elif chave == 'sessoes' %}{{ v }}
+            {% elif chave == 'sessoes' %}{{ fmt(v, 0) }}
             {% elif v is not none %}{{ fmt(v, casas) }}{% if chave == 'mb_pct' %}%{% endif %}{% endif %}
           </td>
         {% endfor %}

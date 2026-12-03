@@ -103,6 +103,7 @@ METRICAS_RESUMO = [
     ("Margem bruta (%)", "mb_pct", 1),
 ]
 METRICAS_PROJECAO = [
+    ("Sessões", "sessoes", 0),
     ("Energia vendida (kWh)", "kwh", 1),
     ("Venda (R$)", "venda", 2),
     ("Operador (R$)", "operador", 2),
@@ -619,7 +620,7 @@ def eletropostos_sinteticas():
     mes_projetado = meses[-1] if projecao else None
 
     # Valores mensais por posto: o mês projetado entra com a projeção.
-    kwh, venda, mb = {}, {}, {}
+    sessoes, kwh, venda, mb = {}, {}, {}, {}
     for chave in meses:
         pct, custo = _parametro_do_mes(parametros, *chave)
         for c in colunas:
@@ -629,15 +630,19 @@ def eletropostos_sinteticas():
             if chave == mes_projetado and c in projecao["postos"]:
                 p = projecao["postos"][c]
                 v_kwh, v_venda = p["kwh"] * p["fator"], p["venda"] * p["fator"]
+                v_sessoes = Decimal(p["sessoes"]) * p["fator"]
             else:
                 v_kwh, v_venda = Decimal(r["kwh"]), Decimal(r["venda"])
+                v_sessoes = Decimal(r["sessoes"])
             res = _resultado(v_venda, v_kwh, pct, custo)
+            sessoes[(chave, c)] = v_sessoes
             kwh[(chave, c)] = res["kwh"]
             venda[(chave, c)] = res["venda"]
             mb[(chave, c)] = res["mb"]
 
     projetados = {mes_projetado} if mes_projetado else set()
     grades = [
+        {"titulo": "Sessões", "linhas": _grade(meses, colunas, sessoes, projetados), "casas": 0},
         {"titulo": "kWh", "linhas": _grade(meses, colunas, kwh, projetados), "casas": 1},
         {"titulo": "Valores", "linhas": _grade(meses, colunas, venda, projetados), "casas": 2},
         {"titulo": "MB", "linhas": _grade(meses, colunas, mb, projetados), "casas": 2},
@@ -646,16 +651,22 @@ def eletropostos_sinteticas():
     # Resumo do mês escolhido: realizado (até ontem, no mês projetado) e projeção.
     pct, custo = _parametro_do_mes(parametros, ano, mes)
     eh_projetado = (ano, mes) == mes_projetado
+    # Um item por coluna das grades de cima (mesmos postos, mesma ordem), para
+    # o resumo ficar alinhado com elas; posto sem venda no mês sai zerado.
     resumo = []
     for c in colunas:
         r = realizado.get(((ano, mes), c))
         if not r:
+            real = _resultado(0, 0, pct, custo)
+            real["sessoes"] = 0
+            resumo.append({"cod_filial": c, "nome": nomes.get(c, c), "real": real, "proj": None})
             continue
         if eh_projetado and c in projecao["postos"]:
             p = projecao["postos"][c]
             real = _resultado(p["venda"], p["kwh"], pct, custo)
             real["sessoes"] = p["sessoes"]
             proj = _resultado(p["venda"] * p["fator"], p["kwh"] * p["fator"], pct, custo)
+            proj["sessoes"] = Decimal(p["sessoes"]) * p["fator"]
         else:
             real = _resultado(r["venda"], r["kwh"], pct, custo)
             real["sessoes"] = int(r["sessoes"])
@@ -667,8 +678,7 @@ def eletropostos_sinteticas():
         if not itens:
             return None
         total = _resultado(sum(i["venda"] for i in itens), sum(i["kwh"] for i in itens), pct, custo)
-        if chave == "real":
-            total["sessoes"] = sum(i["sessoes"] for i in itens)
+        total["sessoes"] = sum(i["sessoes"] for i in itens)
         return total
 
     return render_template(
