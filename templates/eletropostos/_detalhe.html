@@ -1,0 +1,164 @@
+{#
+  Janela de detalhamento das Vendas Sintéticas de eletropostos (CSS + markup + JS).
+  Célula da grade → o mês dia a dia (do posto, ou de todos no TOTAL);
+  dia → as recargas, uma a uma, com "← Voltar ao mês".
+  A tela chama abrirDetalheEletro({ano, mes, filial, metrica}).
+#}
+<style>
+  .clicavel { cursor: pointer; }
+  .clicavel:hover { outline: 2px solid #26418f; outline-offset: -2px; }
+
+  #modal-eletro {
+    display: none; position: fixed; inset: 0; z-index: 9000;
+    background: rgba(0,0,0,.45); align-items: center; justify-content: center;
+  }
+  #modal-eletro.aberto { display: flex; }
+  .eld-caixa {
+    background: #fff; border-radius: 14px; max-width: 96vw; max-height: 92vh; min-width: 640px;
+    display: flex; flex-direction: column; box-shadow: 0 18px 50px rgba(0,0,0,.3);
+  }
+  .eld-topo {
+    padding: 14px 20px; border-bottom: 1px solid #e3e3e3;
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+  }
+  .eld-titulo { font-size: 18px; font-weight: 800; }
+  .eld-sub { font-size: 13px; color: #666; margin-top: 4px; }
+  .eld-fechar { border: none; background: transparent; font-size: 26px; cursor: pointer; line-height: 1; color: #666; }
+  .eld-corpo { overflow: auto; padding: 12px 20px 20px; }
+  .eld-voltar { margin-bottom: 10px; }
+  .eld-grade { border-collapse: collapse; font-size: 13px; }
+  .eld-grade th, .eld-grade td { border: 1px solid #ddd; padding: 5px 10px; white-space: nowrap; text-align: right; }
+  .eld-grade th { background: #f2f2f2; position: sticky; top: 0; z-index: 1; text-align: center; }
+  .eld-grade td.esq, .eld-grade th.esq { text-align: left; }
+  .eld-grade td.n { font-family: Consolas, Menlo, monospace; }
+  .eld-grade th.destaque { background: #dbe8f4; }
+  .eld-grade tr.fds td { background: #f7f7f7; }
+  .eld-grade tr.total td { font-weight: 800; background: #f3f3f3; border-top: 2px solid #9a9a9a; }
+  .eld-grade tr.media td { font-weight: 700; background: #eef2fb; }
+  .eld-grade tr.projecao td { font-weight: 800; background: #fff3cd; border-top: 2px solid #d6b656; border-bottom: 2px solid #d6b656; }
+  .eld-grade tr.zerada td { color: #999; }
+  .eld-vazio { padding: 20px 0; color: #666; }
+  .eld-nota { margin-top: 8px; font-size: 12px; color: #666; }
+</style>
+
+<div id="modal-eletro" onclick="if (event.target === this) fecharDetalheEletro()">
+  <div class="eld-caixa">
+    <div class="eld-topo">
+      <div>
+        <div class="eld-titulo" id="eld-titulo">Detalhamento</div>
+        <div class="eld-sub" id="eld-sub"></div>
+      </div>
+      <button type="button" class="eld-fechar" onclick="fecharDetalheEletro()">&times;</button>
+    </div>
+    <div class="eld-corpo" id="eld-corpo"></div>
+  </div>
+</div>
+
+<script>
+  const ELD_URL = "{{ url_for('vendas.eletropostos_api_detalhe') }}";
+  let eldMes = null;  // parâmetros do mês aberto, para o "← Voltar ao mês"
+
+  function eldNum(v, casas) {
+    if (v === null || v === undefined) return "";
+    return Number(v).toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
+  }
+  function eldEsc(t) {
+    return String(t ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  }
+  function fecharDetalheEletro() { document.getElementById("modal-eletro").classList.remove("aberto"); }
+  document.addEventListener("keydown", e => { if (e.key === "Escape") fecharDetalheEletro(); });
+
+  async function abrirDetalheEletro(params) {
+    const corpo = document.getElementById("eld-corpo");
+    document.getElementById("modal-eletro").classList.add("aberto");
+    corpo.innerHTML = '<div class="eld-vazio">Buscando os dados...</div>';
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) { if (v !== null && v !== undefined && v !== "") q.set(k, v); }
+    let d;
+    try {
+      const r = await fetch(ELD_URL + "?" + q.toString());
+      d = await r.json();
+    } catch (e) {
+      corpo.innerHTML = '<div class="eld-vazio">Não foi possível carregar.</div>';
+      return;
+    }
+    if (d.erro) { corpo.innerHTML = '<div class="eld-vazio">' + eldEsc(d.erro) + "</div>"; return; }
+    document.getElementById("eld-titulo").textContent = d.titulo;
+    document.getElementById("eld-sub").textContent = d.subtitulo;
+    if (d.tipo === "dias") {
+      eldMes = { ano: d.ano, mes: d.mes, filial: d.filial, metrica: d.metrica };
+      corpo.innerHTML = eldDias(d);
+    } else {
+      corpo.innerHTML = eldSessoes(d);
+    }
+  }
+
+  // [chave, rótulo, casas]
+  const ELD_COLS = [["sessoes", "Sessões", 0], ["kwh", "kWh", 1], ["venda", "Valores R$", 2],
+                    ["preco_kwh", "R$/kWh", 2], ["operador", "Operador R$", 2],
+                    ["energia", "Energia R$", 2], ["mb", "MB R$", 2]];
+
+  function eldDias(d) {
+    if (!d.linhas.length) return '<div class="eld-vazio">Sem recargas nesse mês.</div>';
+    let h = '<table class="eld-grade"><tr><th class="esq">Dia</th>';
+    for (const [k, rot] of ELD_COLS) h += '<th' + (k === d.metrica ? ' class="destaque"' : "") + ">" + rot + "</th>";
+    h += "<th>Sem energia</th></tr>";
+    for (const l of d.linhas) {
+      h += '<tr class="clicavel' + (l.fim_semana ? " fds" : "") + '" title="Ver as recargas do dia"'
+         + ' onclick="abrirDetalheEletro({ano:' + d.ano + ",mes:" + d.mes + ",dia:" + l.dia
+         + (d.filial ? ",filial:" + d.filial : "") + '})">';
+      h += '<td class="esq">' + l.data + ' <span style="color:#999">' + l.semana + "</span></td>";
+      for (const [k, , casas] of ELD_COLS) {
+        const cor = (k === d.metrica && l.cor) ? ' style="background:' + l.cor + '"' : "";
+        h += '<td class="n"' + cor + ">" + (k === "energia" && l[k] === null ? "—" : eldNum(l[k], casas)) + "</td>";
+      }
+      h += '<td class="n">' + (l.sem_energia ? '<span style="color:#c62828">' + l.sem_energia + "</span>" : "") + "</td></tr>";
+    }
+    const linha = (cls, rot, o, sem) => {
+      let x = '<tr class="' + cls + '"><td class="esq">' + rot + "</td>";
+      for (const [k, , casas] of ELD_COLS) {
+        let v = o[k];
+        if (k === "preco_kwh" && v === undefined) v = o.kwh ? o.venda / o.kwh : null;
+        x += '<td class="n">' + (k === "energia" && v === null ? "—" : eldNum(v, k === "sessoes" && cls === "media" ? 1 : casas)) + "</td>";
+      }
+      return x + '<td class="n">' + (sem || "") + "</td></tr>";
+    };
+    h += linha("total", "TOTAL", d.total, d.total.sem_energia);
+    if (d.media) h += linha("media", "MÉDIA/DIA <span style='font-weight:400;color:#666'>(" + d.media.dias + " dias)</span>", d.media);
+    if (d.projecao) h += linha("projecao", "PROJEÇÃO DO MÊS", d.projecao);
+    h += "</table>";
+    h += '<div class="eld-nota">Clique num dia para ver as recargas, uma a uma.'
+       + (d.projecao ? " A projeção parte do vendido até " + d.projecao.corte + " (ontem)." : "") + "</div>";
+    return h;
+  }
+
+  function eldSessoes(d) {
+    let h = "";
+    if (eldMes) {
+      h += '<div class="eld-voltar"><button type="button" class="btn" onclick=\'abrirDetalheEletro('
+         + JSON.stringify(eldMes) + ')\'>← Voltar ao mês</button></div>';
+    }
+    if (!d.linhas.length) return h + '<div class="eld-vazio">Sem recargas nesse dia.</div>';
+    h += '<table class="eld-grade"><tr><th>Início</th><th>Fim</th><th>Duração</th><th class="esq">Posto</th>'
+       + "<th>Conector</th><th>kWh</th><th>Pagamento</th><th>Situação</th><th>Pré-autorizado R$</th>"
+       + "<th>Cliente pagou R$</th><th>R$/kWh</th><th>Ociosidade R$</th></tr>";
+    for (const l of d.linhas) {
+      h += "<tr" + (l.kwh ? "" : ' class="zerada"') + ">";
+      h += "<td>" + l.inicio + "</td><td>" + l.fim + "</td><td>" + eldEsc(l.duracao) + "</td>";
+      h += '<td class="esq">' + eldEsc(l.posto) + "</td><td>" + eldEsc(l.conector) + "</td>";
+      h += '<td class="n">' + eldNum(l.kwh, 1) + "</td><td>" + eldEsc(l.pagamento) + "</td><td>" + eldEsc(l.situacao) + "</td>";
+      h += '<td class="n">' + (l.pre_autorizado ? eldNum(l.pre_autorizado, 2) : "") + "</td>";
+      h += '<td class="n">' + eldNum(l.venda, 2) + '</td><td class="n">' + eldNum(l.preco_kwh, 2) + "</td>";
+      h += '<td class="n">' + (l.ociosidade ? eldNum(l.ociosidade, 2) : "") + "</td></tr>";
+    }
+    const comEnergia = d.linhas.filter(l => l.kwh).length, semEnergia = d.linhas.length - comEnergia;
+    h += '<tr class="total"><td colspan="5" class="esq">TOTAL — ' + comEnergia + " sessões"
+       + (semEnergia ? " (+" + semEnergia + " sem energia)" : "") + "</td>"
+       + '<td class="n">' + eldNum(d.total.kwh, 1) + '</td><td colspan="3"></td>'
+       + '<td class="n">' + eldNum(d.total.venda, 2) + '</td><td class="n">'
+       + (d.total.kwh ? eldNum(d.total.venda / d.total.kwh, 2) : "") + '</td><td class="n">'
+       + (d.total.ociosidade ? eldNum(d.total.ociosidade, 2) : "") + "</td></tr></table>";
+    h += '<div class="eld-nota">Pré-autorizado é a reserva no cartão antes da recarga; só "Cliente pagou" é cobrado.</div>';
+    return h;
+  }
+</script>

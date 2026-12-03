@@ -26,7 +26,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
-from flask import render_template, session, redirect, url_for, request, flash
+from flask import render_template, session, redirect, url_for, request, flash, jsonify
 from psycopg2.extras import RealDictCursor
 
 from db import get_connection, copiar_linhas
@@ -591,6 +591,10 @@ def eletropostos_sinteticas():
         """, (cod_empresa,))
         agregados = cur.fetchall()
 
+        cur.execute("SELECT MIN(data) AS d FROM eletropostos_sessoes WHERE cod_empresa = %s",
+                    (cod_empresa,))
+        primeira_data = cur.fetchone()["d"]
+
         projecao = None
         if meses:
             projecao = _projecao_mes(cur, cod_empresa, *meses[-1])
@@ -642,10 +646,10 @@ def eletropostos_sinteticas():
 
     projetados = {mes_projetado} if mes_projetado else set()
     grades = [
-        {"titulo": "Sessões", "linhas": _grade(meses, colunas, sessoes, projetados), "casas": 0},
-        {"titulo": "kWh", "linhas": _grade(meses, colunas, kwh, projetados), "casas": 1},
-        {"titulo": "Valores", "linhas": _grade(meses, colunas, venda, projetados), "casas": 2},
-        {"titulo": "MB", "linhas": _grade(meses, colunas, mb, projetados), "casas": 2},
+        {"titulo": "Sessões", "chave": "sessoes", "linhas": _grade(meses, colunas, sessoes, projetados), "casas": 0},
+        {"titulo": "kWh", "chave": "kwh", "linhas": _grade(meses, colunas, kwh, projetados), "casas": 1},
+        {"titulo": "Valores", "chave": "venda", "linhas": _grade(meses, colunas, venda, projetados), "casas": 2},
+        {"titulo": "MB", "chave": "mb", "linhas": _grade(meses, colunas, mb, projetados), "casas": 2},
     ]
 
     # Resumo do mês escolhido: realizado (até ontem, no mês projetado) e projeção.
@@ -681,10 +685,35 @@ def eletropostos_sinteticas():
         total["sessoes"] = sum(i["sessoes"] for i in itens)
         return total
 
+    # Quadro PROJEÇÃO / RESULTADO FINAL, no desenho do das Vendas Sintéticas de
+    # combustíveis. "Por dia" divide pelos dias de operação do mês: do 1º dia
+    # (ou da primeira recarga da empresa, se o eletroposto começou no meio do
+    # mês) até o fim do mês.
+    total_mes = (_somar("proj") if eh_projetado else None) or _somar("real")
+    quadro = None
+    if total_mes:
+        fim_mes = date(ano, mes, calendar.monthrange(ano, mes)[1])
+        comeco = max(primeira_data, date(ano, mes, 1)) if primeira_data else date(ano, mes, 1)
+        dias = (fim_mes - comeco).days + 1
+        quadro = {
+            "titulo": "PROJEÇÃO" if eh_projetado else "RESULTADO FINAL",
+            "periodo": f"{MESES_CURTOS[mes].capitalize()}/{str(ano)[2:]}",
+            "dias": dias,
+            "linhas": [
+                ("SESSÕES", total_mes["sessoes"], 0, "sessoes"),
+                ("kWh", total_mes["kwh"], 1, "kwh"),
+                ("VALOR", total_mes["venda"], 2, "venda"),
+                ("MB", total_mes["mb"], 2, "mb"),
+                # MB/kWh, kWh/DIA e MB/DIA ficam de fora por enquanto (pedido
+                # do cliente, 03/12/2026) — para voltar, readicionar aqui.
+            ],
+        }
+
     return render_template(
         "eletropostos/sinteticas.html",
         nome_empresa=session.get("nome_empresa"),
         vazio=False,
+        quadro=quadro,
         ano=ano, mes=mes, nome_mes=MESES[mes],
         anterior=anterior, seguinte=seguinte,
         colunas=[{"cod": c, "nome": nomes.get(c, str(c))} for c in colunas],
@@ -703,6 +732,154 @@ def eletropostos_sinteticas():
         pode_diarias=_pode("CONSULTAR_ELETROPOSTOS_DIARIAS"),
         url_voltar=url_for("vendas.menu_eletropostos"),
     )
+
+
+# =========================
+# DETALHAMENTO (janela das Vendas Sintéticas)
+# =========================
+# Clicar numa célula da grade abre o mês daquele posto (ou de todos, no TOTAL)
+# dia a dia; clicar no dia desce às recargas, uma a uma. Mesmo espírito do
+# detalhamento das Vendas Sintéticas de combustíveis.
+def _num(v):
+    return float(v) if v is not None else None
+
+
+@vendas_bp.route("/eletropostos/api/detalhe")
+def eletropostos_api_detalhe():
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return jsonify({"erro": "Sessão expirada."}), 401
+    if not (_pode("CONSULTAR_ELETROPOSTOS_SINTETICAS") or _pode("CONSULTAR_ELETROPOSTOS_DIARIAS")):
+        return jsonify({"erro": "Sem permissão."}), 403
+
+    cod_empresa = _cod_empresa()
+    ano = request.args.get("ano", type=int)
+    mes = request.args.get("mes", type=int)
+    filial = request.args.get("filial", type=int)
+    dia = request.args.get("dia", type=int)
+    metrica = request.args.get("metrica") if request.args.get("metrica") in (
+        "sessoes", "kwh", "venda", "mb") else "venda"
+    if not ano or not mes or not (1 <= mes <= 12):
+        return jsonify({"erro": "Mês inválido."}), 400
+
+    inicio = date(ano, mes, 1)
+    fim = date(ano, mes, calendar.monthrange(ano, mes)[1])
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        nomes = _nomes_filiais(cur, cod_empresa)
+        pct, custo = _parametro_do_mes(_parametros(cur, cod_empresa), ano, mes)
+        alvo = f"{filial} · {nomes.get(filial, filial)}" if filial else "Todos os eletropostos"
+        filtro = "AND cod_filial = %(filial)s" if filial else ""
+        params = {"emp": cod_empresa, "ini": inicio, "fim": fim, "filial": filial}
+
+        if dia:
+            if not (1 <= dia <= fim.day):
+                return jsonify({"erro": "Dia inválido."}), 400
+            params["dia"] = date(ano, mes, dia)
+            cur.execute(f"""
+                SELECT * FROM eletropostos_sessoes
+                WHERE cod_empresa = %(emp)s AND data = %(dia)s {filtro}
+                ORDER BY inicio, id_eletroposto_sessao
+            """, params)
+            linhas = []
+            for s_ in cur.fetchall():
+                linhas.append({
+                    "inicio": s_["inicio"].strftime("%H:%M") if s_["inicio"] else "",
+                    "fim": s_["fim"].strftime("%H:%M") if s_["fim"] else "",
+                    "duracao": s_["duracao"] or "",
+                    "posto": nomes.get(int(s_["cod_filial"]), s_["cod_filial"]),
+                    "conector": s_["id_conector"] or "",
+                    "kwh": _num(s_["energia_kwh"]),
+                    "pagamento": METODOS_PAGAMENTO.get(s_["metodo_pagamento"], s_["metodo_pagamento"] or ""),
+                    "situacao": STATUS_PAGAMENTO.get(s_["status_pagamento"], s_["status_pagamento"] or ""),
+                    "pre_autorizado": _num(s_["valor_pre_autorizado"]),
+                    "venda": _num(s_["valor_final"]),
+                    "preco_kwh": _num(s_["valor_final"] / s_["energia_kwh"]) if s_["energia_kwh"] else None,
+                    "ociosidade": _num(s_["custo_ociosidade"]),
+                })
+            d = params["dia"]
+            return jsonify({
+                "tipo": "sessoes",
+                "titulo": f"Recargas de {d.strftime('%d/%m/%Y')} ({DIAS_SEMANA[d.weekday()]})",
+                "subtitulo": alvo,
+                "linhas": linhas,
+                "total": {
+                    "kwh": sum(l["kwh"] or 0 for l in linhas),
+                    "venda": sum(l["venda"] or 0 for l in linhas),
+                    "ociosidade": sum(l["ociosidade"] or 0 for l in linhas),
+                },
+            })
+
+        cur.execute(f"""
+            SELECT data,
+                   COUNT(*) FILTER (WHERE energia_kwh > 0) AS sessoes,
+                   COUNT(*) FILTER (WHERE energia_kwh = 0) AS sem_energia,
+                   SUM(energia_kwh) AS kwh,
+                   SUM(valor_final) AS venda
+            FROM eletropostos_sessoes
+            WHERE cod_empresa = %(emp)s AND data BETWEEN %(ini)s AND %(fim)s {filtro}
+            GROUP BY data ORDER BY data
+        """, params)
+        dias = cur.fetchall()
+
+        meses = _meses_com_venda(cur, cod_empresa)
+        projecao = _projecao_mes(cur, cod_empresa, *meses[-1]) if meses else None
+    finally:
+        cur.close()
+        conn.close()
+
+    def _linha(sessoes, sem_energia, kwh, venda):
+        r = _resultado(venda, kwh, pct, custo)
+        return {"sessoes": sessoes, "sem_energia": sem_energia,
+                "kwh": _num(r["kwh"]), "venda": _num(r["venda"]), "preco_kwh": _num(r["preco_kwh"]),
+                "operador": _num(r["operador"]), "energia": _num(r["energia"]), "mb": _num(r["mb"])}
+
+    linhas = []
+    for r in dias:
+        l = _linha(int(r["sessoes"]), int(r["sem_energia"]), r["kwh"] or 0, r["venda"] or 0)
+        l.update(dia=r["data"].day, data=r["data"].strftime("%d/%m"),
+                 semana=DIAS_SEMANA[r["data"].weekday()], fim_semana=r["data"].weekday() >= 5)
+        linhas.append(l)
+
+    # Mapa de calor na coluna clicada (dia contra dia).
+    valores = [l[metrica] for l in linhas if l[metrica]]
+    mn, mx = (min(valores), max(valores)) if valores else (0, 0)
+    for l in linhas:
+        l["cor"] = cor_excel_51(l[metrica], mn, mx) if l[metrica] else ""
+
+    total = _linha(sum(r["sessoes"] for r in dias), sum(r["sem_energia"] for r in dias),
+                   sum((r["kwh"] or 0) for r in dias), sum((r["venda"] or 0) for r in dias))
+
+    media = None
+    if linhas:
+        n = len(linhas)
+        media = {k: (total[k] / n if total[k] is not None else None)
+                 for k in ("sessoes", "kwh", "venda", "operador", "energia", "mb")}
+        media["dias"] = n
+
+    proj = None
+    if projecao and (ano, mes) == (projecao["fim_mes"].year, projecao["fim_mes"].month):
+        postos = [p for c, p in projecao["postos"].items() if not filial or c == filial]
+        if postos:
+            r = _resultado(sum(p["venda"] * p["fator"] for p in postos),
+                           sum(p["kwh"] * p["fator"] for p in postos), pct, custo)
+            proj = {"sessoes": _num(sum(Decimal(p["sessoes"]) * p["fator"] for p in postos)),
+                    "kwh": _num(r["kwh"]), "venda": _num(r["venda"]), "operador": _num(r["operador"]),
+                    "energia": _num(r["energia"]), "mb": _num(r["mb"]),
+                    "corte": projecao["corte"].strftime("%d/%m")}
+
+    return jsonify({
+        "tipo": "dias",
+        "titulo": f"{MESES[mes]}/{ano} dia a dia",
+        "subtitulo": alvo,
+        "metrica": metrica,
+        "ano": ano, "mes": mes, "filial": filial,
+        "linhas": linhas,
+        "total": total,
+        "media": media,
+        "projecao": proj,
+    })
 
 
 # =========================

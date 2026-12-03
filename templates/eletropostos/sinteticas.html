@@ -11,6 +11,24 @@
   table.grade.fixa col.c-rotulo { width: 250px; }
   table.grade.fixa col.c-valor { width: 140px; }
   table.grade.fixa th, table.grade.fixa td { overflow: hidden; text-overflow: ellipsis; }
+
+  /* Quadro PROJEÇÃO — desenho das Vendas Sintéticas de combustíveis, com o
+     cabeçalho verde e letra branca para não se confundir com aquele */
+  .resumo-projecao { width: 390px; border: 2px solid #2c2c2c; background: #fff; margin: 14px 0 6px; }
+  .resumo-topo, .resumo-linha { display: grid; grid-template-columns: 1fr 1fr; }
+  .resumo-topo div {
+    background: #2e7d32; font-weight: 800; font-size: 18px; text-align: center;
+    padding: 8px 10px; border-bottom: 2px solid #2c2c2c; color: #fff; white-space: nowrap;
+  }
+  .resumo-linha .rotulo {
+    background: #fff; font-weight: 800; font-size: 18px; padding: 6px 12px;
+    border-right: 1px solid #cfcfcf; border-bottom: 1px solid #cfcfcf; text-align: center;
+  }
+  .resumo-linha .valor {
+    background: #bfbfbf; font-weight: 800; font-size: 18px; padding: 6px 12px;
+    border-bottom: 1px solid #cfcfcf; text-align: right;
+  }
+  .resumo-linha.clicavel:hover { outline-offset: 0; }
 </style>
 {% macro colunas_fixas(n) %}<colgroup><col class="c-rotulo"><col class="c-valor">{% for i in range(n) %}<col class="c-valor">{% endfor %}</colgroup>{% endmacro %}
 
@@ -46,6 +64,19 @@
     {% if pode_configurar %}· <a href="{{ url_for('vendas.eletropostos_configurar') }}">parâmetros</a>{% endif %}
   </div>
 
+  {% if quadro %}
+  <div class="resumo-projecao">
+    <div class="resumo-topo"><div>{{ quadro.titulo }}</div><div>{{ quadro.periodo }}</div></div>
+    {% for rotulo, valor, casas, metrica in quadro.linhas %}
+    <div class="resumo-linha clicavel" title="Ver o mês dia a dia"
+         onclick="abrirDetalheEletro({ano: {{ ano }}, mes: {{ mes }}, metrica: '{{ metrica }}'})">
+      <div class="rotulo">{{ rotulo }}</div>
+      <div class="valor">{{ fmt(valor, casas) }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
   {% for g in grades %}
   <div class="bloco">
     <div class="bloco-titulo">{{ g.titulo }}</div>
@@ -62,16 +93,22 @@
           <a href="{{ url_for('vendas.eletropostos_sinteticas', ano=l.ano, mes=l.mes) }}">{{ l.rotulo }}</a>
           {% if l.projetado %}<span class="selo selo-proj">proj.</span>{% endif %}
         </td>
-        <td class="col-total" style="background:{{ l.cor_total or '#faf7dd' }}">{{ fmt(l.total, g.casas) }}</td>
+        <td class="col-total clicavel" style="background:{{ l.cor_total or '#faf7dd' }}"
+            title="Ver {{ l.rotulo }} dia a dia — todos os eletropostos"
+            onclick="abrirDetalheEletro({ano: {{ l.ano }}, mes: {{ l.mes }}, metrica: '{{ g.chave }}'})">{{ fmt(l.total, g.casas) }}</td>
         {% for v in l.valores %}
-        <td style="background:{{ l.cores[loop.index0] }}">{% if v is not none %}{{ fmt(v, g.casas) }}{% endif %}</td>
+        {% if v is not none %}
+        <td class="clicavel" style="background:{{ l.cores[loop.index0] }}"
+            title="Ver {{ l.rotulo }} dia a dia — {{ colunas[loop.index0].nome }}"
+            onclick="abrirDetalheEletro({ano: {{ l.ano }}, mes: {{ l.mes }}, filial: {{ colunas[loop.index0].cod }}, metrica: '{{ g.chave }}'})">{{ fmt(v, g.casas) }}</td>
+        {% else %}<td></td>{% endif %}
         {% endfor %}
       </tr>
       {% endfor %}
     </table>
   </div>
   {% endfor %}
-  <div class="nota">Margem bruta = venda − operador − energia da concessionária, com os parâmetros de cada mês. Nada disso é gravado: mudar um parâmetro refaz a conta.</div>
+  <div class="nota">Clique em qualquer valor para ver o mês dia a dia; no dia a dia, clique no dia para ver as recargas. Margem bruta = venda − operador − energia da concessionária, com os parâmetros de cada mês. Nada disso é gravado: mudar um parâmetro refaz a conta.</div>
   <div class="bloco" style="margin-top:72px">
     <div class="bloco-titulo">Resumo do mês</div>
     {% set cols = [{'nome': 'TOTAL', 'real': total_real, 'proj': total_proj, 'total': true}] + resumo %}
@@ -123,4 +160,5 @@
 
   {% endif %}
 </div>
+{% include "eletropostos/_detalhe.html" %}
 {% endblock %}
