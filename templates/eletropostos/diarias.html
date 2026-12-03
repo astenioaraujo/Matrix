@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+{% include "eletropostos/_estilo.html" %}
+
+{% macro energia(v) %}{% if v is none %}<span class="cinza">—</span>{% else %}{{ fmt(v) }}{% endif %}{% endmacro %}
+{% macro link(a, m, modo_=modo, dia=None) %}{{ url_for('vendas.eletropostos_diarias', ano=a, mes=m, modo=modo_, filial=filial or None, dia=dia) }}{% endmacro %}
+
+<div class="card" style="width:max-content;min-width:100%">
+  <div class="pagina-titulo">⚡ Vendas Diárias — Eletropostos</div>
+  <div class="pagina-subtitulo">{{ nome_empresa }}</div>
+
+  <form method="get" class="filtros">
+    <input type="hidden" name="modo" value="{{ modo }}">
+    <div>
+      <label>Mês</label>
+      <select name="mes">{% for m in range(1, 13) %}<option value="{{ m }}" {% if m == mes %}selected{% endif %}>{{ meses[m] }}</option>{% endfor %}</select>
+    </div>
+    <div>
+      <label>Ano</label>
+      <input type="number" name="ano" value="{{ ano }}" style="width:90px">
+    </div>
+    <div>
+      <label>Posto</label>
+      <select name="filial">
+        <option value="">Todos</option>
+        {% for p in postos %}<option value="{{ p.cod_filial }}" {% if p.cod_filial == filial %}selected{% endif %}>{{ p.nome_filial }}</option>{% endfor %}
+      </select>
+    </div>
+    <button class="btn btn-primario" type="submit">Filtrar</button>
+  </form>
+
+  <div class="navegacao-mes">
+    <a class="seta" href="{{ link(anterior[0], anterior[1]) }}">←</a>
+    <span>{{ nome_mes }}/{{ ano }}</span>
+    <a class="seta" href="{{ link(seguinte[0], seguinte[1]) }}">→</a>
+  </div>
+
+  <div class="nota">
+    Operador {{ fmt(pct_operador) }}% ·
+    {% if custo_kwh is none %}<span class="vermelho">custo do kWh da concessionária não informado — margem sem a energia</span>
+    {% else %}energia R$ {{ fmt(custo_kwh, 4) }}/kWh{% endif %}
+  </div>
+
+  <div class="abas" style="margin-top:16px">
+    <a class="{{ 'ativa' if modo == 'dia' }}" href="{{ link(ano, mes, 'dia') }}">Por dia (sintético)</a>
+    <a class="{{ 'ativa' if modo == 'sessoes' }}" href="{{ link(ano, mes, 'sessoes') }}">Recargas (analítico)</a>
+  </div>
+
+  {% if modo == 'dia' %}
+    {% if not dias %}
+      <div class="aviso aviso-amarelo">Nenhuma recarga em {{ nome_mes }}/{{ ano }}.</div>
+    {% else %}
+    <table class="grade">
+      <tr>
+        <th class="esq">Dia</th><th>Sessões</th><th>kWh</th><th>Venda R$</th><th>R$/kWh</th>
+        <th>Operador R$</th><th>Energia R$</th><th>Margem bruta R$</th><th>Ociosidade R$</th><th>Sem energia</th>
+      </tr>
+      {% for d in dias %}
+      <tr {% if d.fim_semana %}style="background:#f6f6f6"{% endif %}>
+        <td class="esq"><a href="{{ link(ano, mes, 'sessoes', d.data.day) }}">{{ d.data.strftime('%d/%m') }}</a> <span class="cinza">{{ d.semana }}</span></td>
+        {% if d.res %}
+          {% set r = d.res %}
+          <td>{{ r.sessoes }}</td><td>{{ fmt(r.kwh, 1) }}</td>
+          <td style="background:{{ d.cor }}">{{ fmt(r.venda) }}</td>
+          <td>{{ fmt(r.preco_kwh) }}</td><td>{{ fmt(r.operador) }}</td><td>{{ energia(r.energia) }}</td>
+          <td>{{ fmt(r.mb) }}</td><td>{% if r.ociosidade %}{{ fmt(r.ociosidade) }}{% endif %}</td>
+          <td>{% if r.sem_energia %}<span class="vermelho">{{ r.sem_energia }}</span>{% endif %}</td>
+        {% else %}
+          <td colspan="9" class="cinza" style="text-align:center">sem recarga</td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+      {% set r = total %}
+      <tr class="total">
+        <td class="esq">TOTAL</td><td>{{ r.sessoes }}</td><td>{{ fmt(r.kwh, 1) }}</td><td>{{ fmt(r.venda) }}</td>
+        <td>{{ fmt(r.preco_kwh) }}</td><td>{{ fmt(r.operador) }}</td><td>{{ energia(r.energia) }}</td>
+        <td>{{ fmt(r.mb) }}</td><td>{% if r.ociosidade %}{{ fmt(r.ociosidade) }}{% endif %}</td><td>{% if r.sem_energia %}{{ r.sem_energia }}{% endif %}</td>
+      </tr>
+    </table>
+    <div class="nota">"Sem energia" = sessões que começaram e não entregaram nada (pagamento cancelado, sem cobrança). Muitas seguidas num posto podem indicar problema no carregador.</div>
+
+    {% if resumo_postos|length > 1 %}
+    <div class="bloco">
+      <div class="bloco-titulo">Por posto no mês</div>
+      <table class="grade">
+        <tr><th class="esq">Posto</th><th>Sessões</th><th>kWh</th><th>Venda R$</th><th>R$/kWh</th><th>Operador R$</th><th>Energia R$</th><th>Margem bruta R$</th><th>Sem energia</th></tr>
+        {% for p in resumo_postos %}{% set r = p.res %}
+        <tr>
+          <td class="esq"><a href="{{ url_for('vendas.eletropostos_diarias', ano=ano, mes=mes, modo='dia', filial=p.cod_filial) }}">{{ p.nome }}</a></td>
+          <td>{{ r.sessoes }}</td><td>{{ fmt(r.kwh, 1) }}</td><td>{{ fmt(r.venda) }}</td><td>{{ fmt(r.preco_kwh) }}</td>
+          <td>{{ fmt(r.operador) }}</td><td>{{ energia(r.energia) }}</td><td>{{ fmt(r.mb) }}</td>
+          <td>{% if r.sem_energia %}<span class="vermelho">{{ r.sem_energia }}</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </table>
+    </div>
+    {% endif %}
+    {% endif %}
+
+  {% else %}
+    <div class="nota" style="margin-bottom:8px">
+      {% if dia_filtro %}Recargas de {{ '%02d' % dia_filtro }}/{{ '%02d' % mes }}/{{ ano }} ·
+        <a href="{{ link(ano, mes, 'sessoes') }}">ver o mês inteiro</a>
+      {% else %}Recargas de {{ nome_mes }}/{{ ano }}{% endif %}
+      — {{ sessoes|length }} sessões
+    </div>
+    {% if sessoes %}
+    <table class="grade">
+      <tr>
+        <th class="esq">Data</th><th>Início</th><th>Fim</th><th>Duração</th><th class="esq">Posto</th><th>Conector</th>
+        <th>kWh</th><th>Pagamento</th><th>Situação</th><th>Pré-autorizado R$</th><th>Cliente pagou R$</th><th>R$/kWh</th><th>Ociosidade R$</th>
+      </tr>
+      {% for s in sessoes %}
+      <tr {% if not s.energia_kwh %}style="color:#999"{% endif %}>
+        <td class="esq">{{ s.data.strftime('%d/%m/%Y') }}</td>
+        <td>{{ s.inicio.strftime('%H:%M') if s.inicio }}</td>
+        <td>{{ s.fim.strftime('%H:%M') if s.fim }}</td>
+        <td>{{ s.duracao or '' }}</td>
+        <td class="esq">{{ s.posto }}</td>
+        <td>{{ s.id_conector or '' }} {{ s.tipo_conector or '' }}{% if s.potencia_kw %} · {{ fmt(s.potencia_kw, 0) }} kW{% endif %}</td>
+        <td>{{ fmt(s.energia_kwh, 1) }}</td>
+        <td>{{ s.metodo }}</td>
+        <td>{{ s.status_pag }}</td>
+        <td>{% if s.valor_pre_autorizado %}{{ fmt(s.valor_pre_autorizado) }}{% endif %}</td>
+        <td>{{ fmt(s.valor_final) }}</td>
+        <td>{{ fmt(s.preco_kwh) }}</td>
+        <td>{% if s.custo_ociosidade %}{{ fmt(s.custo_ociosidade) }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+      <tr class="total">
+        <td class="esq" colspan="6">TOTAL</td>
+        <td>{{ fmt(total_sessoes.kwh, 1) }}</td><td colspan="3"></td>
+        <td>{{ fmt(total_sessoes.venda) }}</td>
+        <td>{% if total_sessoes.kwh %}{{ fmt(total_sessoes.venda / total_sessoes.kwh) }}{% endif %}</td>
+        <td>{% if total_sessoes.ociosidade %}{{ fmt(total_sessoes.ociosidade) }}{% endif %}</td>
+      </tr>
+    </table>
+    <div class="nota">Pré-autorizado é a reserva feita no cartão antes da recarga; só o valor de "Cliente pagou" é cobrado, o resto volta ao cliente.</div>
+    {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

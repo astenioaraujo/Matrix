@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+{% include "eletropostos/_estilo.html" %}
+
+<div class="card">
+  <div class="pagina-titulo">⚡ Configurações — Eletropostos</div>
+  <div class="pagina-subtitulo">{{ nome_empresa }}</div>
+  {% include "eletropostos/_flash.html" %}
+
+  <div class="bloco">
+    <div class="bloco-titulo">Postos com eletroposto</div>
+    <p class="nota" style="margin-top:0">O texto é como o posto vem escrito na coluna <strong>ELETROPOSTO</strong> do arquivo de sessões
+      (maiúsculas, acentos e espaços duplos não importam). Recarga de um texto que não está aqui é ignorada na importação.</p>
+    <table class="grade">
+      <tr><th class="esq">Posto</th><th class="esq">Texto no arquivo</th><th>Ordem</th><th>Ativo</th><th>Recargas</th><th></th></tr>
+      {% for p in postos %}
+      {% set fid = 'fp' ~ p.id_eletroposto %}
+      <tr>
+          <td class="esq">
+            <form id="{{ fid }}" method="post">
+              <input type="hidden" name="acao" value="salvar_posto">
+              <input type="hidden" name="id_eletroposto" value="{{ p.id_eletroposto }}">
+            </form>
+            <select form="{{ fid }}" name="cod_filial">{% for f in filiais %}<option value="{{ f.cod_filial }}" {% if f.cod_filial == p.cod_filial %}selected{% endif %}>{{ f.cod_filial }} · {{ f.nome_filial }}</option>{% endfor %}</select>
+          </td>
+          <td class="esq"><input form="{{ fid }}" name="nome_importacao" value="{{ p.nome_importacao }}" style="width:340px"></td>
+          <td><input form="{{ fid }}" name="ordem" type="number" value="{{ p.ordem or 10 }}" style="width:60px"></td>
+          <td style="text-align:center"><input form="{{ fid }}" type="checkbox" name="ativo" value="1" {% if p.ativo %}checked{% endif %}></td>
+          <td>{{ sessoes_por_filial.get(p.cod_filial, 0) }}</td>
+          <td><button form="{{ fid }}" class="btn" type="submit">Salvar</button>
+          {% if not sessoes_por_filial.get(p.cod_filial) %}
+          <form method="post" style="display:inline" onsubmit="return confirmarEnvio(this, 'Excluir este eletroposto?')">
+            <input type="hidden" name="acao" value="excluir_posto">
+            <input type="hidden" name="id_eletroposto" value="{{ p.id_eletroposto }}">
+            <button class="btn btn-perigo" type="submit">Excluir</button>
+          </form>
+          {% endif %}
+          </td>
+      </tr>
+      {% endfor %}
+      <tr style="background:#f3f9ff">
+          <td class="esq">
+            <form id="fp-novo" method="post"><input type="hidden" name="acao" value="salvar_posto"></form>
+            <select form="fp-novo" name="cod_filial"><option value="">— novo posto —</option>{% for f in filiais %}<option value="{{ f.cod_filial }}">{{ f.cod_filial }} · {{ f.nome_filial }}</option>{% endfor %}</select>
+          </td>
+          <td class="esq"><input form="fp-novo" name="nome_importacao" placeholder="ex.: POSTO 30 DE SETEMBRO ABOLIÇÃO" style="width:340px"></td>
+          <td><input form="fp-novo" name="ordem" type="number" value="10" style="width:60px"></td>
+          <td style="text-align:center"><input form="fp-novo" type="checkbox" name="ativo" value="1" checked></td>
+          <td></td>
+          <td><button form="fp-novo" class="btn btn-primario" type="submit">Incluir</button></td>
+      </tr>
+    </table>
+  </div>
+
+  <div class="bloco">
+    <div class="bloco-titulo">Parâmetros de cálculo</div>
+    <p class="nota" style="margin-top:0">Cada linha vale do mês dela até a próxima. Para mudar o percentual ou o custo, inclua uma vigência nova —
+      os meses anteriores continuam com o parâmetro deles. Custo do kWh em branco = ainda não se sabe (a margem sai sem a energia).</p>
+    <table class="grade">
+      <tr><th>Vigência (a partir de)</th><th>% operador</th><th>Custo do kWh concessionária (R$)</th><th class="esq">Observação</th><th></th></tr>
+      {% for p in parametros %}
+      {% set fid = 'fpar' ~ p.id_eletroposto_parametro %}
+      <tr>
+          <td>
+            <form id="{{ fid }}" method="post">
+              <input type="hidden" name="acao" value="salvar_parametro">
+              <input type="hidden" name="id_eletroposto_parametro" value="{{ p.id_eletroposto_parametro }}">
+            </form>
+            <select form="{{ fid }}" name="mes">{% for m in range(1, 13) %}<option value="{{ m }}" {% if m == p.vigencia.month %}selected{% endif %}>{{ meses[m] }}</option>{% endfor %}</select>
+            <input form="{{ fid }}" name="ano" type="number" value="{{ p.vigencia.year }}" style="width:80px">
+          </td>
+          <td><input form="{{ fid }}" name="pct_operador" value="{{ fmt(p.pct_operador) }}" style="width:80px;text-align:right"></td>
+          <td><input form="{{ fid }}" name="custo_kwh_energia" value="{{ fmt(p.custo_kwh_energia, 4) if p.custo_kwh_energia is not none else '' }}" placeholder="em branco" style="width:120px;text-align:right"></td>
+          <td class="esq"><input form="{{ fid }}" name="observacao" value="{{ p.observacao or '' }}" style="width:300px"></td>
+          <td><button form="{{ fid }}" class="btn" type="submit">Salvar</button>
+          <form method="post" style="display:inline" onsubmit="return confirmarEnvio(this, 'Excluir esta vigência?')">
+            <input type="hidden" name="acao" value="excluir_parametro">
+            <input type="hidden" name="id_eletroposto_parametro" value="{{ p.id_eletroposto_parametro }}">
+            <button class="btn btn-perigo" type="submit">Excluir</button>
+          </form>
+          </td>
+      </tr>
+      {% endfor %}
+      <tr style="background:#f3f9ff">
+          <td>
+            <form id="fpar-novo" method="post"><input type="hidden" name="acao" value="salvar_parametro"></form>
+            <select form="fpar-novo" name="mes">{% for m in range(1, 13) %}<option value="{{ m }}" {% if m == mes_atual %}selected{% endif %}>{{ meses[m] }}</option>{% endfor %}</select>
+            <input form="fpar-novo" name="ano" type="number" value="{{ ano_atual }}" style="width:80px">
+          </td>
+          <td><input form="fpar-novo" name="pct_operador" value="15,00" style="width:80px;text-align:right"></td>
+          <td><input form="fpar-novo" name="custo_kwh_energia" placeholder="em branco" style="width:120px;text-align:right"></td>
+          <td class="esq"><input form="fpar-novo" name="observacao" style="width:300px"></td>
+          <td><button form="fpar-novo" class="btn btn-primario" type="submit">Incluir</button></td>
+      </tr>
+    </table>
+  </div>
+</div>
+{% endblock %}

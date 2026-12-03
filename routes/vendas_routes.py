@@ -1269,7 +1269,7 @@ def atualizar_job_importacao(
 # PAINEL
 # =========================
 @vendas_bp.route("/painel")
-@permissao_obrigatoria("VENDAS", "CONSULTAR_PAINEL", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "CONSULTAR_PAINEL", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_painel():
     if "id_usuario" not in session:
         return redirect(url_for("auth.index"))
@@ -1386,7 +1386,7 @@ def vendas_painel():
         resumo_projecao=resumo_projecao,
         variacoes_projecoes=variacoes_projecoes,
         formatar_numero_br=formatar_numero_br,
-        url_voltar=url_for("sistema.menu_vendas"),
+        url_voltar=url_for("sistema.menu_vendas_combustiveis"),
         texto_voltar="← Voltar"
     )
 
@@ -1395,7 +1395,7 @@ def vendas_painel():
 # PARÂMETROS DE VENDAS
 # =========================
 @vendas_bp.route("/parametros", methods=["GET", "POST"])
-@permissao_obrigatoria("VENDAS", "PARAMETROS", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "PARAMETROS", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_parametros():
     if "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
@@ -1427,7 +1427,7 @@ def vendas_parametros():
         sistema_origem_atual=obter_sistema_origem_painel(cod_empresa),
         sistemas_origem_diarias=SISTEMAS_ORIGEM_DIARIAS,
         sistema_origem_diarias_atual=obter_sistema_origem_diarias(cod_empresa),
-        url_voltar=url_for("sistema.menu_vendas"),
+        url_voltar=url_for("sistema.menu_vendas_combustiveis"),
         texto_voltar="← Voltar"
     )
 
@@ -1454,7 +1454,7 @@ def importar_painel_ocloset(cod_empresa, nome_empresa, padrao):
             # do O Closet costuma vir com um intervalo maior.
             "data_inicial_sugerida": hoje.replace(day=1).isoformat(),
             "data_final_sugerida": (hoje - timedelta(days=1)).isoformat(),
-            "url_voltar": url_for("sistema.menu_vendas"),
+            "url_voltar": url_for("sistema.menu_vendas_combustiveis"),
             "texto_voltar": "← Voltar",
         }
         base.update(kw)
@@ -1636,7 +1636,7 @@ def importar_painel_ocloset(cod_empresa, nome_empresa, padrao):
 # IMPORTAÇÃO DO PAINEL
 # =========================
 @vendas_bp.route("/painel/importar", methods=["GET", "POST"])
-@permissao_obrigatoria("VENDAS", "IMPORTAR_PAINEL", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "IMPORTAR_PAINEL", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_importar_painel():
     if "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
@@ -1656,7 +1656,7 @@ def vendas_importar_painel():
             mes_sugerido=padrao["mes"],
             dia_base_sugerido=padrao["dia_base"],
             dias_mes_sugerido=padrao["dias_mes"],
-            url_voltar=url_for("sistema.menu_vendas"),
+            url_voltar=url_for("sistema.menu_vendas_combustiveis"),
             texto_voltar="← Voltar"
         )
 
@@ -1933,7 +1933,7 @@ def vendas_importar_painel():
         mes_sugerido=mes,
         dia_base_sugerido=dia_base,
         dias_mes_sugerido=dias_mes,
-        url_voltar=url_for("sistema.menu_vendas"),
+        url_voltar=url_for("sistema.menu_vendas_combustiveis"),
         texto_voltar="← Voltar para o Menu"
     )
 
@@ -1942,7 +1942,7 @@ def vendas_importar_painel():
 # VENDAS DIÁRIAS
 # =========================
 @vendas_bp.route("/diarias")
-@permissao_obrigatoria("VENDAS", "CONSULTAR_VENDAS_DIARIAS", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "CONSULTAR_VENDAS_DIARIAS", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_diarias():
     if "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
@@ -2006,7 +2006,7 @@ def vendas_diarias():
         data_fim=data_fim.strftime("%Y-%m-%d"),
         linhas_totais=linhas_totais,
         formatar_numero_br=formatar_numero_br,
-        url_voltar=url_for("sistema.menu_vendas"),
+        url_voltar=url_for("sistema.menu_vendas_combustiveis"),
         texto_voltar="← Voltar"
     )
 # =========================
@@ -2022,7 +2022,7 @@ def importar_diarias_ocloset(cod_empresa, nome_empresa):
     def pagina(**kw):
         base = {
             "nome_empresa": nome_empresa,
-            "url_voltar": url_for("sistema.menu_vendas"),
+            "url_voltar": url_for("sistema.menu_vendas_combustiveis"),
             "texto_voltar": "← Voltar",
         }
         base.update(kw)
@@ -2190,7 +2190,7 @@ def resumir_custos_suspeitos(linhas):
 
 
 @vendas_bp.route("/diarias/importar", methods=["GET", "POST"])
-@permissao_obrigatoria("VENDAS", "IMPORTAR_VENDAS_DIARIAS", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "IMPORTAR_VENDAS_DIARIAS", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_importar_diarias():
 
     if "cod_empresa" not in session:
@@ -2207,7 +2207,7 @@ def vendas_importar_diarias():
             "vendas_importar_diarias.html",
             nome_empresa=nome_empresa,
             job_id=None,
-            url_voltar=url_for("sistema.menu_vendas"),
+            url_voltar=url_for("sistema.menu_vendas_combustiveis"),
             texto_voltar="← Voltar"
         )
 
@@ -2610,7 +2610,7 @@ def vendas_importar_diarias():
         job_id=job_id,
         custos_suspeitos=custos_suspeitos,
         resumo_suspeitos=resumir_custos_suspeitos(custos_suspeitos),
-        url_voltar=url_for("sistema.menu_vendas"),
+        url_voltar=url_for("sistema.menu_vendas_combustiveis"),
         texto_voltar="← Voltar"
     )
 
@@ -2618,7 +2618,7 @@ def vendas_importar_diarias():
 # CONSULTAS
 # =========================
 @vendas_bp.route("/consultas")
-@permissao_obrigatoria("VENDAS", "CONSULTAS", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "CONSULTAS", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_consultas():
     if "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
@@ -2743,7 +2743,7 @@ def vendas_consultas():
         data_ini=data_ini.strftime("%Y-%m-%d"),
         data_fim=data_fim.strftime("%Y-%m-%d"),
         formatar_numero_br=formatar_numero_br,
-        url_voltar=url_for("sistema.menu_vendas"),
+        url_voltar=url_for("sistema.menu_vendas_combustiveis"),
         texto_voltar="← Voltar"
     )
 
@@ -2752,7 +2752,7 @@ def vendas_consultas():
 # --------------------------------------------------------
 
 @vendas_bp.route("/diarias/importar/progresso/<job_id>")
-@permissao_obrigatoria("VENDAS", "IMPORTAR_VENDAS_DIARIAS", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "IMPORTAR_VENDAS_DIARIAS", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_importar_diarias_progresso(job_id):
     if "cod_empresa" not in session:
         return {"ok": False, "erro": "sessao_expirada"}, 401
@@ -2808,7 +2808,7 @@ def vendas_importar_diarias_progresso(job_id):
 # ------------------------------------------
 
 @vendas_bp.route("/consulta_produto")
-@permissao_obrigatoria("VENDAS", "CONSULTA_POR_PRODUTO", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "CONSULTA_POR_PRODUTO", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_consulta_produto():
     if "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
@@ -2922,7 +2922,7 @@ def vendas_consulta_produto():
         data_ini=data_ini.strftime("%Y-%m-%d"),
         produto_sel=produto_sel,
         formatar_numero_br=formatar_numero_br,
-        url_voltar=url_for("sistema.menu_vendas"),
+        url_voltar=url_for("sistema.menu_vendas_combustiveis"),
         texto_voltar="← Voltar"
     )
 
@@ -2987,7 +2987,7 @@ def _fechar_resumo(acc):
 
 
 @vendas_bp.route("/resumo")
-@permissao_obrigatoria("VENDAS", "RESUMO_VENDAS", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "RESUMO_VENDAS", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_resumo():
     if "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
@@ -3136,7 +3136,7 @@ def vendas_resumo():
         fatias=fatias,
         fora_da_pizza=fora_da_pizza,
         formatar_numero_br=formatar_numero_br,
-        url_voltar=url_for("sistema.menu_vendas"),
+        url_voltar=url_for("sistema.menu_vendas_combustiveis"),
         texto_voltar="← Voltar"
     )
 
@@ -3192,7 +3192,7 @@ _cod_produto_das_vendas = cod_produto_das_vendas
 
 
 @vendas_bp.route("/margem_unitaria")
-@permissao_obrigatoria("VENDAS", "MARGEM_UNITARIA", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "MARGEM_UNITARIA", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_margem_unitaria():
     if "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
@@ -3395,7 +3395,7 @@ def vendas_margem_unitaria():
         sem_cadastro=sem_cadastro,
         data_sel=data_sel.strftime("%Y-%m-%d"),
         formatar_numero_br=formatar_numero_br,
-        url_voltar=url_for("sistema.menu_vendas"),
+        url_voltar=url_for("sistema.menu_vendas_combustiveis"),
         texto_voltar="← Voltar",
     )
 
@@ -3420,7 +3420,7 @@ BLOCOS_VENDAS_POR_DIA = [
 
 
 @vendas_bp.route("/por_dia")
-@permissao_obrigatoria("VENDAS", "VENDAS_POR_DIA", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "VENDAS_POR_DIA", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_por_dia():
     if "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
@@ -3622,7 +3622,7 @@ def vendas_por_dia():
         sem_cadastro=sem_cadastro,
         data_sel=data_sel.strftime("%Y-%m-%d"),
         formatar_numero_br=formatar_numero_br,
-        url_voltar=url_for("sistema.menu_vendas"),
+        url_voltar=url_for("sistema.menu_vendas_combustiveis"),
         texto_voltar="← Voltar",
     )
 
@@ -3983,7 +3983,7 @@ def _rankings_mes(filiais, regs_qtd, regs_val, regs_mb, meta):
 
 @vendas_bp.route("/painel-diarias")
 @permissao_obrigatoria("VENDAS", "CONSULTAR_VENDAS_SINTETICAS",
-                       redirecionar_para="sistema.menu_vendas")
+                       redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_painel_diarias():
     if "id_usuario" not in session:
         return redirect(url_for("auth.index"))
@@ -4060,7 +4060,7 @@ def vendas_painel_diarias():
         comparativo=comparativo,
         meta=meta,
         formatar_numero_br=formatar_numero_br,
-        url_voltar=url_for("sistema.menu_vendas"),
+        url_voltar=url_for("sistema.menu_vendas_combustiveis"),
         texto_voltar="← Voltar"
     )
 
@@ -4199,7 +4199,7 @@ def _montar_grade_detalhe(metrica, rotulos, colunas, celulas):
 
 @vendas_bp.route("/api/painel-diarias/detalhe")
 @permissao_obrigatoria("VENDAS", "CONSULTAR_VENDAS_SINTETICAS",
-                       redirecionar_para="sistema.menu_vendas")
+                       redirecionar_para="sistema.menu_vendas_combustiveis")
 def api_painel_diarias_detalhe():
     cod_empresa = str(session.get("cod_empresa") or "").strip()
 
@@ -4639,7 +4639,7 @@ def _dono_analise():
 
 
 @vendas_bp.route("/analise")
-@permissao_obrigatoria("VENDAS", "ANALISE_VENDAS", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "ANALISE_VENDAS", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_analise():
     if "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
@@ -4668,13 +4668,13 @@ def vendas_analise():
         analisar=analisar,
         analise=analise,
         ia_configurada=analise_vendas_service.ia_configurada(),
-        url_voltar=url_for("sistema.menu_vendas"),
+        url_voltar=url_for("sistema.menu_vendas_combustiveis"),
         texto_voltar="← Voltar"
     )
 
 
 @vendas_bp.route("/api/analise/iniciar", methods=["POST"])
-@permissao_obrigatoria("VENDAS", "ANALISE_VENDAS", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "ANALISE_VENDAS", redirecionar_para="sistema.menu_vendas_combustiveis")
 def api_analise_iniciar():
     if "cod_empresa" not in session:
         return jsonify({"ok": False, "erro": "Sessão expirada."}), 401
@@ -4706,7 +4706,7 @@ def api_analise_iniciar():
 
 
 @vendas_bp.route("/api/analise/andamento/<job_id>")
-@permissao_obrigatoria("VENDAS", "ANALISE_VENDAS", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "ANALISE_VENDAS", redirecionar_para="sistema.menu_vendas_combustiveis")
 def api_analise_andamento(job_id):
     if "cod_empresa" not in session:
         return jsonify({"ok": False, "erro": "Sessão expirada."}), 401
@@ -4774,7 +4774,7 @@ def _descricao_venda_extra(cur, cod_empresa, cod_filial, cod_produto, descricao_
 
 
 @vendas_bp.route("/extras", methods=["GET"])
-@permissao_obrigatoria("VENDAS", "INFORMAR_VENDAS_EXTRAS", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "INFORMAR_VENDAS_EXTRAS", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_extras():
     if "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
@@ -4852,7 +4852,7 @@ def vendas_extras():
 
 
 @vendas_bp.route("/extras/salvar", methods=["POST"])
-@permissao_obrigatoria("VENDAS", "INFORMAR_VENDAS_EXTRAS", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "INFORMAR_VENDAS_EXTRAS", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_extras_salvar():
     if "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
@@ -4989,7 +4989,7 @@ def vendas_extras_salvar():
 
 
 @vendas_bp.route("/extras/<int:id_venda>/excluir", methods=["POST"])
-@permissao_obrigatoria("VENDAS", "INFORMAR_VENDAS_EXTRAS", redirecionar_para="sistema.menu_vendas")
+@permissao_obrigatoria("VENDAS", "INFORMAR_VENDAS_EXTRAS", redirecionar_para="sistema.menu_vendas_combustiveis")
 def vendas_extras_excluir(id_venda):
     if "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
@@ -5029,3 +5029,7 @@ def vendas_extras_excluir(id_venda):
     return redirect(url_for("vendas.vendas_extras",
                             ano=request.form.get("ano_filtro") or None,
                             filial=request.form.get("filial_filtro") or None))
+
+
+# Eletropostos mora em arquivo próprio, nas mesmas rotas do blueprint de Vendas.
+from routes import eletropostos_routes  # noqa: E402,F401

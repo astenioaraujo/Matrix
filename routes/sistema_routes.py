@@ -125,54 +125,119 @@ def entrar_vendas():
     return redirect(url_for("sistema.menu_vendas"))
 
 
-@sistema_bp.route("/menu_vendas")
-def menu_vendas():
-    if "id_usuario" not in session:
-        return redirect(url_for("auth.index"))
+# Opções de Vendas que são de combustíveis (o menu que existia até 03/12/2026).
+# O botão Combustíveis aparece para quem tem qualquer uma delas — nenhuma
+# permissão nova: quem já via uma tela continua vendo, um nível abaixo.
+OPCOES_VENDAS_COMBUSTIVEIS = [
+    "CONSULTAR_PAINEL",
+    "IMPORTAR_PAINEL",
+    "CONSULTAR_VENDAS_SINTETICAS",
+    "CONSULTAR_VENDAS_DIARIAS",
+    "IMPORTAR_VENDAS_DIARIAS",
+    "INFORMAR_VENDAS_EXTRAS",
+    "CONSULTAS",
+    "CONSULTA_POR_PRODUTO",
+    "RESUMO_VENDAS",
+    "MARGEM_UNITARIA",
+    "VENDAS_POR_DIA",
+    "ANALISE_VENDAS",
+    "PARAMETROS",
+]
 
-    if "cod_empresa" not in session:
-        return redirect(url_for("auth.index"))
+# Eletropostos: o menu abre com qualquer uma destas.
+OPCOES_VENDAS_ELETROPOSTOS = [
+    "MENU_ELETROPOSTOS",
+    "CONSULTAR_ELETROPOSTOS_SINTETICAS",
+    "CONSULTAR_ELETROPOSTOS_DIARIAS",
+    "IMPORTAR_ELETROPOSTOS",
+    "CONFIGURAR_ELETROPOSTOS",
+]
 
-    id_usuario = session["id_usuario"]
-    cod_empresa = str(session["cod_empresa"]).strip()
+
+def _permissoes_vendas(opcoes):
+    """{opcao: bool} numa consulta só (superusuário: tudo True)."""
     tipo_global = str(session.get("tipo_global") or "").strip().lower()
+    if tipo_global == "superusuario":
+        return {opcao: True for opcao in opcoes}
 
+    from db import get_connection as _conexao
+    conn = _conexao()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT DISTINCT opcao
+            FROM usuarios_permissoes
+            WHERE id_usuario = %s
+              AND cod_empresa = %s
+              AND sistema = 'VENDAS'
+              AND ativo = TRUE
+              AND opcao = ANY(%s)
+        """, (session["id_usuario"], str(session["cod_empresa"]).strip(), list(opcoes)))
+        tem = {r[0] for r in cur.fetchall()}
+    finally:
+        cur.close()
+        conn.close()
+    return {opcao: opcao in tem for opcao in opcoes}
+
+
+def _barrar_menu_vendas():
+    """Redirect se não pode abrir Vendas; None se pode."""
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    tipo_global = str(session.get("tipo_global") or "").strip().lower()
     if tipo_global != "superusuario":
-        if not usuario_tem_permissao(id_usuario, cod_empresa, "VENDAS", "MENU"):
+        if not usuario_tem_permissao(session["id_usuario"], str(session["cod_empresa"]).strip(),
+                                     "VENDAS", "MENU"):
             flash("Você não tem permissão para acessar o menu de Vendas.", "error")
             return redirect(url_for("sistema.selecionar_sistema"))
+    return None
 
-    # Cada botão do menu aparece só para quem tem a opção correspondente.
-    # Superusuário vê tudo.
-    opcoes_vendas = [
-        "CONSULTAR_PAINEL",
-        "IMPORTAR_PAINEL",
-        "CONSULTAR_VENDAS_SINTETICAS",
-        "CONSULTAR_VENDAS_DIARIAS",
-        "IMPORTAR_VENDAS_DIARIAS",
-        "INFORMAR_VENDAS_EXTRAS",
-        "CONSULTAS",
-        "CONSULTA_POR_PRODUTO",
-        "RESUMO_VENDAS",
-        "MARGEM_UNITARIA",
-        "VENDAS_POR_DIA",
-        "ANALISE_VENDAS",
-        "PARAMETROS",
-    ]
-    if tipo_global == "superusuario":
-        pode_vendas = {opcao: True for opcao in opcoes_vendas}
-    else:
-        pode_vendas = {
-            opcao: usuario_tem_permissao(id_usuario, cod_empresa, "VENDAS", opcao)
-            for opcao in opcoes_vendas
-        }
+
+@sistema_bp.route("/menu_vendas")
+def menu_vendas():
+    """Primeiro nível de Vendas: Combustíveis e Eletropostos."""
+    barrar = _barrar_menu_vendas()
+    if barrar:
+        return barrar
+
+    pode = _permissoes_vendas(OPCOES_VENDAS_COMBUSTIVEIS + OPCOES_VENDAS_ELETROPOSTOS)
+    pode_combustiveis = any(pode[o] for o in OPCOES_VENDAS_COMBUSTIVEIS)
+    pode_eletropostos = any(pode[o] for o in OPCOES_VENDAS_ELETROPOSTOS)
+
+    # Só uma das duas portas: entra direto nela, sem tela de um botão só.
+    if pode_combustiveis and not pode_eletropostos:
+        return redirect(url_for("sistema.menu_vendas_combustiveis"))
+    if pode_eletropostos and not pode_combustiveis:
+        return redirect(url_for("vendas.menu_eletropostos"))
 
     return render_template(
         "menu_vendas.html",
         nome_empresa=session.get("nome_empresa"),
-        empresa_ativa=session.get("cod_empresa"),
-        pode_vendas=pode_vendas,
+        pode_combustiveis=pode_combustiveis,
+        pode_eletropostos=pode_eletropostos,
         url_voltar=url_for("sistema.selecionar_sistema")
+    )
+
+
+@sistema_bp.route("/menu_vendas/combustiveis")
+def menu_vendas_combustiveis():
+    barrar = _barrar_menu_vendas()
+    if barrar:
+        return barrar
+
+    pode = _permissoes_vendas(OPCOES_VENDAS_COMBUSTIVEIS + OPCOES_VENDAS_ELETROPOSTOS)
+    tem_eletropostos = any(pode[o] for o in OPCOES_VENDAS_ELETROPOSTOS)
+
+    return render_template(
+        "menu_vendas_combustiveis.html",
+        nome_empresa=session.get("nome_empresa"),
+        empresa_ativa=session.get("cod_empresa"),
+        pode_vendas=pode,
+        # Quem só tem combustíveis entra direto aqui: o Voltar vai ao menu
+        # principal, senão cairia de volta nesta mesma tela.
+        url_voltar=url_for("sistema.menu_vendas") if tem_eletropostos
+        else url_for("sistema.selecionar_sistema")
     )
 
 @sistema_bp.route("/entrar_configuracoes")

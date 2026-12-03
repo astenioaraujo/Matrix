@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+{% include "eletropostos/_estilo.html" %}
+
+{% macro energia(v) %}{% if v is none %}<span class="cinza">—</span>{% else %}{{ fmt(v) }}{% endif %}{% endmacro %}
+
+<div class="card" style="width:max-content;min-width:100%">
+  <div class="pagina-titulo">⚡ Vendas Sintéticas — Eletropostos</div>
+  <div class="pagina-subtitulo">{{ nome_empresa }}</div>
+
+  {% if vazio %}
+    <div class="aviso aviso-amarelo">Nenhuma venda de eletroposto importada ainda.</div>
+  {% else %}
+
+  <div class="navegacao-mes">
+    <a class="seta {% if not anterior %}desligada{% endif %}"
+       href="{% if anterior %}{{ url_for('vendas.eletropostos_sinteticas', ano=anterior[0], mes=anterior[1]) }}{% endif %}">←</a>
+    <span>{{ nome_mes }}/{{ ano }}</span>
+    <a class="seta {% if not seguinte %}desligada{% endif %}"
+       href="{% if seguinte %}{{ url_for('vendas.eletropostos_sinteticas', ano=seguinte[0], mes=seguinte[1]) }}{% endif %}">→</a>
+    {% if eh_projetado %}
+      <span class="selo selo-proj" style="font-size:13px">PROJEÇÃO</span>
+    {% else %}
+      <span class="selo" style="font-size:13px;background:#e8f5e9;color:#1b5e20">RESULTADO FINAL</span>
+    {% endif %}
+    {% if pode_diarias %}<a class="btn" style="font-size:13px" href="{{ url_for('vendas.eletropostos_diarias', ano=ano, mes=mes) }}">Ver dia a dia</a>{% endif %}
+  </div>
+
+  <div class="nota">
+    Operador: <strong>{{ fmt(pct_operador) }}%</strong> da venda ·
+    Energia da concessionária:
+    {% if custo_kwh is none %}<span class="vermelho"><strong>custo do kWh não informado</strong> — a margem bruta está sem o custo da energia</span>
+    {% else %}<strong>R$ {{ fmt(custo_kwh, 4) }}</strong> por kWh{% endif %}
+    {% if pode_configurar %}· <a href="{{ url_for('vendas.eletropostos_configurar') }}">parâmetros</a>{% endif %}
+  </div>
+
+  <div class="bloco">
+    <div class="bloco-titulo">Resumo do mês</div>
+    <table class="grade">
+      <tr>
+        <th class="esq" rowspan="2">Posto</th>
+        <th colspan="9">{% if eh_projetado %}Realizado até {{ projecao.corte.strftime('%d/%m') }} (ontem){% else %}Realizado no mês{% endif %}</th>
+        {% if eh_projetado %}<th colspan="5" style="background:#ede7f6">Projeção até {{ projecao.fim_mes.strftime('%d/%m') }}</th>{% endif %}
+      </tr>
+      <tr>
+        <th>Sessões</th><th>kWh</th><th>Venda R$</th><th>R$/kWh</th><th>Operador R$</th><th>Energia R$</th><th>Margem bruta R$</th><th>MB R$/kWh</th><th>MB %</th>
+        {% if eh_projetado %}<th style="background:#ede7f6">kWh</th><th style="background:#ede7f6">Venda R$</th><th style="background:#ede7f6">Operador R$</th><th style="background:#ede7f6">Energia R$</th><th style="background:#ede7f6">Margem bruta R$</th>{% endif %}
+      </tr>
+      {% for l in resumo + [{'nome': 'TOTAL', 'real': total_real, 'proj': total_proj, 'total': true}] %}
+      {% set r = l.real %}
+      <tr {% if l.total %}class="total"{% endif %}>
+        <td class="esq">{{ l.nome }}</td>
+        <td>{{ r.sessoes }}</td>
+        <td>{{ fmt(r.kwh, 1) }}</td>
+        <td>{{ fmt(r.venda) }}</td>
+        <td>{{ fmt(r.preco_kwh, 2) }}</td>
+        <td>{{ fmt(r.operador) }}</td>
+        <td>{{ energia(r.energia) }}</td>
+        <td>{{ fmt(r.mb) }}</td>
+        <td>{{ fmt(r.mb_kwh, 2) }}</td>
+        <td>{% if r.venda %}{{ fmt(r.mb / r.venda * 100, 1) }}%{% endif %}</td>
+        {% if eh_projetado %}
+          {% set p = l.proj %}
+          {% if p %}
+          <td>{{ fmt(p.kwh, 1) }}</td><td>{{ fmt(p.venda) }}</td><td>{{ fmt(p.operador) }}</td><td>{{ energia(p.energia) }}</td><td>{{ fmt(p.mb) }}</td>
+          {% else %}<td colspan="5" class="cinza">sem base</td>{% endif %}
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </table>
+    {% if eh_projetado %}
+    <div class="nota">
+      A projeção usa o que foi vendido até ontem: as recargas de hoje ainda não entram.
+      Cada posto é projetado pelos dias em que operou —
+      {% for c, p in projecao.postos.items() %}{{ p.nome }}: {{ p.dias_base }} de {{ p.dias_mes }} dias{% if not loop.last %}; {% endif %}{% endfor %}.
+    </div>
+    {% endif %}
+  </div>
+
+  {% for g in grades %}
+  <div class="bloco">
+    <div class="bloco-titulo">{{ g.titulo }}</div>
+    <table class="grade">
+      <tr>
+        <th class="esq">Mês</th>
+        <th>TOTAL</th>
+        {% for c in colunas %}<th style="min-width:120px">{{ c.cod }} · {{ c.nome }}</th>{% endfor %}
+      </tr>
+      {% for l in g.linhas %}
+      <tr>
+        <td class="esq">
+          <a href="{{ url_for('vendas.eletropostos_sinteticas', ano=l.ano, mes=l.mes) }}">{{ l.rotulo }}</a>
+          {% if l.projetado %}<span class="selo selo-proj">proj.</span>{% endif %}
+        </td>
+        <td class="col-total" style="background:{{ l.cor_total or '#faf7dd' }}">{{ fmt(l.total, g.casas) }}</td>
+        {% for v in l.valores %}
+        <td style="background:{{ l.cores[loop.index0] }}">{% if v is not none %}{{ fmt(v, g.casas) }}{% endif %}</td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% endfor %}
+  <div class="nota">Margem bruta = venda − operador − energia da concessionária, com os parâmetros de cada mês. Nada disso é gravado: mudar um parâmetro refaz a conta.</div>
+
+  {% endif %}
+</div>
+{% endblock %}

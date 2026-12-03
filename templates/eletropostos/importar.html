@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+{% include "eletropostos/_estilo.html" %}
+
+<div class="card">
+  <div class="pagina-titulo">⚡ Importar Vendas Diárias — Eletropostos</div>
+  <div class="pagina-subtitulo">{{ nome_empresa }}</div>
+  {% include "eletropostos/_flash.html" %}
+
+  <p>Arquivo <strong>de sessões</strong> exportado do portal do eletroposto (<code>sessoes-....csv</code>), uma linha por recarga.
+     Pode reimportar à vontade: a recarga já importada é atualizada, não duplica.</p>
+
+  <form method="post" enctype="multipart/form-data" class="filtros">
+    <div>
+      <label>Arquivo (.csv)</label>
+      <input type="file" name="arquivo" accept=".csv,text/csv" required>
+    </div>
+    <button class="btn btn-primario" type="submit">Importar</button>
+  </form>
+
+  <div class="nota">
+    Postos reconhecidos no arquivo:
+    {% for p in postos %}<strong>{{ p.nome_importacao }}</strong> → {{ p.nome_filial }}{% if not loop.last %}; {% endif %}{% else %}<span class="vermelho">nenhum cadastrado</span>{% endfor %}.
+    {% if pode_configurar %}<a href="{{ url_for('vendas.eletropostos_configurar') }}">Configurar</a>{% endif %}
+  </div>
+
+  {% if erro %}<div class="aviso aviso-erro">{{ erro }}</div>{% endif %}
+
+  {% if resultado %}
+  <div class="bloco">
+    <div class="aviso aviso-ok">
+      Importação concluída: {{ resultado.lidas }} sessões lidas —
+      <strong>{{ resultado.novas }}</strong> novas, <strong>{{ resultado.atualizadas }}</strong> atualizadas.
+      {% if resultado.data_min %}Período: {{ resultado.data_min.strftime('%d/%m/%Y') }} a {{ resultado.data_max.strftime('%d/%m/%Y') }}.{% endif %}
+    </div>
+
+    {% if resultado.ignoradas %}
+    <div class="aviso aviso-amarelo">
+      <strong>Eletroposto sem cadastro — sessões ignoradas:</strong>
+      <ul>{% for nome, n in resultado.ignoradas.items() %}<li>“{{ nome }}”: {{ n }} sessão(ões)</li>{% endfor %}</ul>
+      Cadastre o texto em Configurações e importe o arquivo de novo.
+    </div>
+    {% endif %}
+
+    {% if resultado.erros %}
+    <div class="aviso aviso-erro">
+      <strong>Linhas recusadas:</strong>
+      <ul>{% for e in resultado.erros %}<li>{{ e }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+
+    {% if resultado.postos %}
+    <table class="grade">
+      <tr><th class="esq">Posto</th><th>Sessões</th><th>kWh</th><th>Cliente pagou (R$)</th></tr>
+      {% for p in resultado.postos %}
+      <tr><td class="esq">{{ p.nome }}</td><td>{{ p.sessoes }}</td><td>{{ fmt(p.kwh, 1) }}</td><td>{{ fmt(p.venda) }}</td></tr>
+      {% endfor %}
+      <tr class="total"><td class="esq">TOTAL</td><td>{{ resultado.total_sessoes }}</td><td>{{ fmt(resultado.total_kwh, 1) }}</td><td>{{ fmt(resultado.total_venda) }}</td></tr>
+    </table>
+    <div class="nota">Sessões do arquivo inteiro (inclusive canceladas, que entram com zero).</div>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

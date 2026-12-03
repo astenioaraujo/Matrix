@@ -19,7 +19,7 @@ MODULOS_SISTEMA = [
      "blueprints": ["financeiro", "importacoes", "relatorios"]},
     {"chave": "vendas", "sigla": "VEN", "sistema": "VENDAS", "nome": "Vendas", "icone": "📊",
      "cor": "#2a8f4a", "endpoint": "sistema.menu_vendas",
-     "blueprints": ["vendas"], "endpoints": ["sistema.menu_vendas"]},
+     "blueprints": ["vendas"], "endpoints": ["sistema.menu_vendas", "sistema.menu_vendas_combustiveis"]},
     {"chave": "logistica", "sigla": "LOG", "sistema": "LOGISTICA", "nome": "Logística", "icone": "🚛",
      "cor": "#0e7490", "endpoint": "logistica.menu_logistica", "blueprints": ["logistica"]},
     {"chave": "compliance", "sigla": "COM", "sistema": "COMPLIANCE", "nome": "Compliance", "icone": "🛡️",

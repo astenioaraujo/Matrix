@@ -4,16 +4,8 @@
 {% include "components/nav.html" %}
 
 <style>
-  .pagina-titulo {
-    font-size: 36px;
-    font-weight: 700;
-    margin-bottom: 10px;
-  }
-
-  .empresa {
-    font-size: 22px;
-    margin-bottom: 30px;
-  }
+  .pagina-titulo { font-size: 36px; font-weight: 700; margin-bottom: 10px; }
+  .empresa { font-size: 22px; margin-bottom: 30px; }
 
   .menu-botoes {
     display: grid;
@@ -26,6 +18,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    gap: 8px;
     width: 220px;
     height: 60px;
     border-radius: 12px;
@@ -40,26 +33,10 @@
     box-sizing: border-box;
   }
 
-  .menu-botoes a:hover {
-    transform: translateY(-2px);
-    filter: brightness(0.95);
-  }
+  .menu-botoes a:hover { transform: translateY(-2px); filter: brightness(0.95); }
 
-  .btn-painel { background: #1565c0; }
-  .btn-importar-painel { background: #6a1b9a; }
-  .btn-diarias { background: #00897b; }
-  .btn-importar-diarias { background: #00695c; }
-  .btn-extras { background: #2e7d32; }
-  .btn-consultas { background: #5e35b1; }
-  .btn-produto { background: #d97706; color: #fff; }
-  .btn-resumo { background: #b45309; }
-  .btn-margem { background: #ad1457; }
-  .btn-vendas-dia { background: #00695c; }
-  .btn-analise { background: #283593; }
-  .btn-painel-diarias { background: #4527a0; }
-  .btn-parametros { background: #37474f; }
-  .btn-voltar { background: #444; }
-
+  .btn-combustiveis { background: #2a8f4a; }
+  .btn-eletropostos { background: #0277bd; }
 </style>
 
 <div class="card">
@@ -71,91 +48,22 @@
   </div>
 
   <div class="menu-botoes">
-
-    {# O Painel importado saiu do menu: as Vendas Sintéticas passaram a ser
-       lidas das vendas diárias, e uma importação só basta. As rotas e as
-       rotinas de importação continuam inteiras, só não têm mais porta de
-       entrada — para voltar, basta reativar os dois blocos abaixo.
-    {% if pode_vendas.CONSULTAR_PAINEL %}
-    <a class="btn-painel" href="{{ url_for('vendas.vendas_painel') }}">
-      Consultar Painel
+    {% if pode_combustiveis %}
+    <a class="btn-combustiveis" href="{{ url_for('sistema.menu_vendas_combustiveis') }}">
+      ⛽ Combustíveis
     </a>
     {% endif %}
 
-    {% if pode_vendas.IMPORTAR_PAINEL %}
-    <a class="btn-importar-painel" href="{{ url_for('vendas.vendas_importar_painel') }}">
-      Importar Painel
+    {% if pode_eletropostos %}
+    <a class="btn-eletropostos" href="{{ url_for('vendas.menu_eletropostos') }}">
+      ⚡ Eletropostos
     </a>
     {% endif %}
-    #}
-
-    {% if pode_vendas.CONSULTAR_VENDAS_SINTETICAS %}
-    <a class="btn-painel-diarias" href="{{ url_for('vendas.vendas_painel_diarias') }}">
-      Consultar Vendas Sintéticas
-    </a>
-    {% endif %}
-
-    {% if pode_vendas.CONSULTAR_VENDAS_DIARIAS %}
-    <a class="btn-diarias" href="{{ url_for('vendas.vendas_diarias') }}">
-      Consultar Vendas Diárias
-    </a>
-    {% endif %}
-
-    {% if pode_vendas.IMPORTAR_VENDAS_DIARIAS %}
-    <a class="btn-importar-diarias" href="{{ url_for('vendas.vendas_importar_diarias') }}">
-      Importar Vendas Diárias
-    </a>
-    {% endif %}
-
-    {% if pode_vendas.INFORMAR_VENDAS_EXTRAS %}
-    <a class="btn-extras" href="{{ url_for('vendas.vendas_extras') }}">
-      Informar Vendas Extras
-    </a>
-    {% endif %}
-
-    {% if pode_vendas.CONSULTAS %}
-    <a class="btn-consultas" href="{{ url_for('vendas.vendas_consultas') }}">
-      Vendas por Filial
-    </a>
-    {% endif %}
-
-    {% if pode_vendas.CONSULTA_POR_PRODUTO %}
-    <a class="btn-produto" href="{{ url_for('vendas.vendas_consulta_produto') }}">
-      Consulta por Produto
-    </a>
-    {% endif %}
-
-    {% if pode_vendas.RESUMO_VENDAS %}
-    <a class="btn-resumo" href="{{ url_for('vendas.vendas_resumo') }}">
-      Resumo de Vendas
-    </a>
-    {% endif %}
-
-    {% if pode_vendas.MARGEM_UNITARIA %}
-    <a class="btn-margem" href="{{ url_for('vendas.vendas_margem_unitaria') }}">
-      Margem Unitária por Dia
-    </a>
-    {% endif %}
-
-    {% if pode_vendas.VENDAS_POR_DIA %}
-    <a class="btn-vendas-dia" href="{{ url_for('vendas.vendas_por_dia') }}">
-      Vendas por Dia
-    </a>
-    {% endif %}
-
-    {% if pode_vendas.ANALISE_VENDAS %}
-    <a class="btn-analise" href="{{ url_for('vendas.vendas_analise') }}">
-      Análise de Vendas
-    </a>
-    {% endif %}
-
-    {% if pode_vendas.PARAMETROS %}
-    <a class="btn-parametros" href="{{ url_for('vendas.vendas_parametros') }}">
-      Parâmetros
-    </a>
-    {% endif %}
-
   </div>
+
+  {% if not pode_combustiveis and not pode_eletropostos %}
+  <p>Nenhuma opção de Vendas liberada para o seu usuário nesta empresa.</p>
+  {% endif %}
 
 </div>
 

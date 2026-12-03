@@ -1,0 +1,5 @@
+{% with mensagens = get_flashed_messages(with_categories=true) %}
+  {% for categoria, mensagem in mensagens %}
+    <div class="aviso {{ 'aviso-erro' if categoria == 'error' else 'aviso-ok' }}">{{ mensagem }}</div>
+  {% endfor %}
+{% endwith %}

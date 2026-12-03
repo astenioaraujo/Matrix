@@ -1017,6 +1017,22 @@ Transcreve a folha em papel "Dados da drenagem do fundo de tanques de óleo dies
 
 # Módulo Vendas
 
+## Menu: Combustíveis e Eletropostos (03/12/2026)
+
+O menu de Vendas (`sistema.menu_vendas`, `templates/menu_vendas.html`) virou primeiro nível com dois botões: **⛽ Combustíveis** (`/menu_vendas/combustiveis`, `menu_vendas_combustiveis.html` — tudo o que era o menu de Vendas) e **⚡ Eletropostos**. **Nenhuma permissão nova para Combustíveis**: o botão aparece com qualquer uma das opções antigas (`OPCOES_VENDAS_COMBUSTIVEIS` em `routes/sistema_routes.py`), então quem via uma tela continua vendo, um nível abaixo. Quem só pode uma das duas portas entra direto nela. O Voltar das telas de combustíveis aponta para `sistema.menu_vendas_combustiveis` — tela nova de combustíveis usa esse endpoint, não `menu_vendas`.
+
+## Eletropostos (03/12/2026)
+
+Venda de energia nos carregadores de carro elétrico (EMP012: Abolição, Leste Oeste e Santa Júlia, desde 26/11/2026). `routes/eletropostos_routes.py` (rotas no blueprint de Vendas, importado no fim de `vendas_routes.py`), templates em `templates/eletropostos/`, `migrations/criar_eletropostos.sql`. Permissões (`VENDAS`): `MENU_ELETROPOSTOS` 820, `CONSULTAR_ELETROPOSTOS_SINTETICAS` 825, `CONSULTAR_ELETROPOSTOS_DIARIAS` 830, `IMPORTAR_ELETROPOSTOS` 835, `CONFIGURAR_ELETROPOSTOS` 840 — nenhuma concedida; o menu abre com qualquer uma. **Controle à parte dos combustíveis**: nada entra em `vendas_diarias`.
+
+- **Importação**: o CSV de **sessões** do portal da operadora (JSL-CarCharge, sistema Voltbras; `;`, uma linha por recarga) vai para `eletropostos_sessoes`, única por `(cod_empresa, id_sessao)` — reimportar **atualiza** (pagamento pré-autorizado vira capturado), não duplica. COPY numa temporária + `INSERT ... ON CONFLICT DO UPDATE`. Dinheiro vem com vírgula decimal e kWh com ponto (`_numero` trata os dois); datas `03/12/2026 - 02h03`, hora local. `data` = dia do início da recarga.
+- **Posto** pelo texto da coluna `ELETROPOSTO`, cadastrado em `eletropostos` (Configurações), casado sem acento/maiúscula/espaço duplo. Texto sem cadastro é **ignorado e listado** no resultado. Posto com sessão não se exclui — desativa.
+- **Venda = `valor_final`** (o que o cliente pagou). `valor_pre_autorizado` é só a reserva no cartão antes da recarga — não é cobrança. Sessão cancelada vem com 0 kWh e R$ 0 e fica gravada ("sem energia" na tela: várias seguidas indicam carregador com problema — Leste Oeste, 28/11).
+- **Margem bruta = venda − operador − energia**, nunca gravada. `eletropostos_parametros` por **vigência** (dia 1 do mês, vale até a próxima): `pct_operador` (15% na EMP012) e `custo_kwh_energia` (R$/kWh da concessionária; **em branco** até chegar a conta da COSERN — a margem sai sem a energia e as telas avisam em vermelho). O custo é por empresa, não por posto.
+- **Vendas Sintéticas**: resumo do mês por posto (sessões, kWh, venda, R$/kWh, operador, energia, MB) + grades mês × posto de kWh, venda e MB com mapa de calor (escala das células e outra da coluna TOTAL). **Projeção** só no mês mais recente com venda e enquanto faltar dia: base = vendido **até ontem** (ou até o último dia importado, se atrasado), e cada posto projetado pelos **dias em que operou** no mês (posto que começou no meio do mês não é dividido pelos dias sem carregador).
+- **Vendas Diárias**: mês/ano + posto; aba **Por dia** (do primeiro ao último dia com recarga, total e quadro por posto) e aba **Recargas** (analítico, sessão a sessão; clicar no dia filtra).
+- Os dois relatórios do portal se cruzam por `ID_DO_PAGAMENTO` (sessões) = `ID DO PAGAMENTO` (histórico de pagamentos, xlsx, horário em UTC). O histórico traz a taxa da Voltbras (cartão ~9,4% até 28/11, ~7% depois; carteira digital sem taxa) e a quantia que vai à JSL — **não** o repasse ao posto, que é contrato. Por decisão do cliente a tela usa o percentual fixo do operador, não esse arquivo.
+
 ## Parâmetros (origem da importação do painel)
 
 `vendas_parametros` (`migrations/criar_tabela_vendas_parametros.sql`), uma linha por empresa. Hoje só `sistema_origem_painel`: `WEBPOSTOS` (EMP010/011/011ADM/012) ou `OCLOSET` (EMP013). Empresa sem linha = WebPostos. Tela em `Vendas → Parâmetros` (`templates/vendas_parametros.html`, permissão `VENDAS/PARAMETROS` 770). Os rótulos saem de `SISTEMAS_ORIGEM_PAINEL`; o selo "Origem: …" nas telas de importação vem do template global `origem_painel_empresa()` (cacheado em `g`).

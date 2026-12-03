@@ -1,0 +1,980 @@
+"""Vendas → Eletropostos (03/12/2026).
+
+Venda de energia nos carregadores de carro elétrico. O portal da operadora
+(JSL-CarCharge, sistema Voltbras) exporta o relatório de sessões em CSV — uma
+linha por recarga —, que é importado para `eletropostos_sessoes`. Controle à
+parte dos combustíveis: nada daqui entra em `vendas_diarias`.
+
+    venda        = soma de VALOR_FINAL (o que o cliente pagou)
+    operador     = venda × % do operador          (parâmetro, 15% na EMP012)
+    energia      = kWh × custo do kWh da concessionária (parâmetro; em branco
+                   enquanto não se sabe — a margem sai sem ele, e a tela avisa)
+    margem bruta = venda − operador − energia
+
+Nada disso é gravado: os parâmetros valem por vigência (do mês dela até a
+próxima) e são aplicados na consulta.
+
+As rotas ficam no blueprint de Vendas (prefixo /vendas); este arquivo é
+importado no fim de vendas_routes.py.
+"""
+import calendar
+import csv
+import io
+import unicodedata
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
+
+from flask import render_template, session, redirect, url_for, request, flash
+from psycopg2.extras import RealDictCursor
+
+from db import get_connection, copiar_linhas
+from security_helpers import permissao_obrigatoria, usuario_tem_permissao
+from routes.vendas_routes import vendas_bp, formatar_numero_br, cor_excel_51
+
+FUSO = ZoneInfo("America/Recife")
+
+OPCOES_ELETROPOSTOS = [
+    "MENU_ELETROPOSTOS",
+    "CONSULTAR_ELETROPOSTOS_SINTETICAS",
+    "CONSULTAR_ELETROPOSTOS_DIARIAS",
+    "IMPORTAR_ELETROPOSTOS",
+    "CONFIGURAR_ELETROPOSTOS",
+]
+
+# % do operador quando a empresa não tem parâmetro nenhum cadastrado.
+PCT_OPERADOR_PADRAO = Decimal("15")
+
+MESES = ["", "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho",
+         "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
+MESES_CURTOS = ["", "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago",
+                "set", "out", "nov", "dez"]
+DIAS_SEMANA = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
+
+METODOS_PAGAMENTO = {"PaymentCard": "Cartão", "Wallet": "Carteira"}
+STATUS_PAGAMENTO = {"Captured": "Pago", "Cancelled": "Cancelado",
+                    "PreAuthorized": "Pré-autorizado", "Refunded": "Reembolsado"}
+
+# Colunas do CSV que a importação exige. As demais são lidas se vierem.
+COLUNAS_OBRIGATORIAS = [
+    "ID_DA_SESSAO", "ELETROPOSTO", "INICIO_DA_TRANSFERENCIA_DE_ENERGIA",
+    "ENERGIA_CONSUMIDA_kWh", "VALOR_FINAL",
+]
+
+# (coluna no banco, coluna no CSV, conversor)
+COLUNAS_SESSAO = [
+    ("id_estacao", "ID_DA_ESTACAO", "texto"),
+    ("id_conector", "ID_DO_CONECTOR", "texto"),
+    ("tipo_conector", "TIPO_DO_CONECTOR", "texto"),
+    ("potencia_kw", "POTENCIA_MAXIMA_DO_CONECTOR_KW", "numero"),
+    ("tipo_corrente", "TIPO_DA_CORRENTE_DO_CONECTOR", "texto"),
+    ("status_sessao", "STATUS", "texto"),
+    ("fim", "FIM_DA_TRANSFERENCIA_DE_ENERGIA", "data_hora"),
+    ("energia_kwh", "ENERGIA_CONSUMIDA_kWh", "numero0"),
+    ("duracao", "DURACAO_DA_RECARGA_hh_mm_ss", "texto"),
+    ("id_consumidor", "ID_DO_CONSUMIDOR", "texto"),
+    ("metodo_desbloqueio", "METODO_DE_DESBLOQUEIO", "texto"),
+    ("id_pagamento", "ID_DO_PAGAMENTO", "texto"),
+    ("status_pagamento", "STATUS_DO_PAGAMENTO", "texto"),
+    ("metodo_pagamento", "METODO_DE_PAGAMENTO", "texto"),
+    ("cupom", "CUPOM_APLICADO", "texto"),
+    ("valor_antes_desconto", "VALOR_ANTES_DO_DESCONTO", "numero0"),
+    ("valor_pre_autorizado", "VALOR_PRE_AUTORIZADO", "numero0"),
+    ("valor_capturado", "VALOR_CAPTURADO", "numero0"),
+    ("valor_reembolsado", "VALOR_REEMBOLSADO", "numero0"),
+    ("valor_final", "VALOR_FINAL", "numero0"),
+    ("tempo_ocioso_cobrado", "TEMPO_OCIOSO_COBRADO", "texto"),
+    ("custo_ociosidade", "CUSTO_DA_OCIOSIDADE", "numero0"),
+]
+
+
+# =========================
+# AUXILIARES
+# =========================
+def _hoje():
+    return datetime.now(FUSO).date()
+
+
+def _cod_empresa():
+    return str(session["cod_empresa"]).strip()
+
+
+def _normalizar(texto):
+    """Maiúsculas, sem acento e sem espaço duplo — para casar o nome do arquivo."""
+    texto = unicodedata.normalize("NFKD", str(texto or ""))
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    return " ".join(texto.upper().split())
+
+
+def _numero(texto):
+    """'48,51' / '1.234,56' / '27.10' → Decimal. Vazio ou '-' → None.
+
+    O arquivo mistura os formatos: dinheiro vem com vírgula decimal e a
+    energia, com ponto. Com vírgula, o ponto é milhar; sem vírgula, é decimal.
+    """
+    t = str(texto or "").strip()
+    if not t or t == "-":
+        return None
+    if "," in t:
+        t = t.replace(".", "").replace(",", ".")
+    try:
+        return Decimal(t)
+    except InvalidOperation:
+        raise ValueError(f"número inválido: {texto!r}")
+
+
+def _data_hora(texto):
+    """'03/12/2026 - 02h03' → datetime. Vazio ou '-' → None."""
+    t = str(texto or "").strip()
+    if not t or t == "-":
+        return None
+    for formato in ("%d/%m/%Y - %Hh%M", "%d/%m/%Y %H:%M", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(t, formato)
+        except ValueError:
+            continue
+    raise ValueError(f"data inválida: {texto!r}")
+
+
+def _converter(valor, tipo):
+    if tipo == "texto":
+        t = str(valor or "").strip()
+        return None if t in ("", "-") else t
+    if tipo == "numero":
+        return _numero(valor)
+    if tipo == "numero0":
+        return _numero(valor) or Decimal("0")
+    if tipo == "data_hora":
+        return _data_hora(valor)
+    raise ValueError(tipo)
+
+
+def _pode(opcao):
+    if str(session.get("tipo_global") or "").strip().lower() == "superusuario":
+        return True
+    return usuario_tem_permissao(session["id_usuario"], _cod_empresa(), "VENDAS", opcao)
+
+
+def _permissoes():
+    return {opcao: _pode(opcao) for opcao in OPCOES_ELETROPOSTOS}
+
+
+def _fmt(valor, casas=2):
+    if valor is None:
+        return ""
+    return formatar_numero_br(valor, casas)
+
+
+def _postos(cur, cod_empresa, so_ativos=False):
+    cur.execute(f"""
+        SELECT e.id_eletroposto, e.cod_filial, e.nome_importacao, e.ativo, e.ordem,
+               f.nome_filial
+        FROM eletropostos e
+        LEFT JOIN filiais f
+               ON f.cod_empresa = e.cod_empresa AND f.cod_filial = e.cod_filial
+        WHERE e.cod_empresa = %s
+          {"AND e.ativo" if so_ativos else ""}
+        ORDER BY e.ordem, e.cod_filial
+    """, (cod_empresa,))
+    return cur.fetchall()
+
+
+def _nomes_filiais(cur, cod_empresa):
+    cur.execute("""
+        SELECT cod_filial, nome_filial FROM filiais
+        WHERE cod_empresa = %s ORDER BY cod_filial
+    """, (cod_empresa,))
+    return {int(r["cod_filial"]): r["nome_filial"] for r in cur.fetchall()}
+
+
+def _parametros(cur, cod_empresa):
+    cur.execute("""
+        SELECT id_eletroposto_parametro, vigencia, pct_operador, custo_kwh_energia, observacao
+        FROM eletropostos_parametros
+        WHERE cod_empresa = %s
+        ORDER BY vigencia
+    """, (cod_empresa,))
+    return cur.fetchall()
+
+
+def _parametro_do_mes(parametros, ano, mes):
+    """A vigência mais recente que começa até o mês pedido."""
+    escolhido = None
+    for p in parametros:
+        if p["vigencia"] <= date(ano, mes, 1):
+            escolhido = p
+    if escolhido:
+        return escolhido["pct_operador"], escolhido["custo_kwh_energia"]
+    return PCT_OPERADOR_PADRAO, None
+
+
+def _resultado(venda, kwh, pct, custo_kwh):
+    """Operador, energia e margem bruta de um total (nunca gravados)."""
+    venda = Decimal(str(venda or 0))
+    kwh = Decimal(str(kwh or 0))
+    operador = venda * Decimal(str(pct)) / Decimal("100")
+    energia = (kwh * Decimal(str(custo_kwh))) if custo_kwh is not None else None
+    mb = venda - operador - (energia or Decimal("0"))
+    return {
+        "venda": venda,
+        "kwh": kwh,
+        "operador": operador,
+        "energia": energia,
+        "mb": mb,
+        "preco_kwh": (venda / kwh) if kwh else None,
+        "mb_kwh": (mb / kwh) if kwh else None,
+    }
+
+
+def _mes_anterior(ano, mes):
+    return (ano - 1, 12) if mes == 1 else (ano, mes - 1)
+
+
+def _mes_seguinte(ano, mes):
+    return (ano + 1, 1) if mes == 12 else (ano, mes + 1)
+
+
+def _meses_com_venda(cur, cod_empresa):
+    cur.execute("""
+        SELECT DISTINCT EXTRACT(YEAR FROM data)::int AS ano,
+                        EXTRACT(MONTH FROM data)::int AS mes
+        FROM eletropostos_sessoes
+        WHERE cod_empresa = %s
+        ORDER BY 1, 2
+    """, (cod_empresa,))
+    return [(r["ano"], r["mes"]) for r in cur.fetchall()]
+
+
+def _navegacao_meses(meses, ano, mes):
+    """(anterior, seguinte) entre os meses com venda, para as setas ← →."""
+    anteriores = [m for m in meses if m < (ano, mes)]
+    seguintes = [m for m in meses if m > (ano, mes)]
+    return (anteriores[-1] if anteriores else None,
+            seguintes[0] if seguintes else None)
+
+
+# =========================
+# MENU
+# =========================
+@vendas_bp.route("/eletropostos")
+def menu_eletropostos():
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    pode = _permissoes()
+    if not any(pode.values()):
+        flash("Você não tem permissão para acessar Eletropostos.", "error")
+        return redirect(url_for("sistema.menu_vendas"))
+
+    return render_template(
+        "eletropostos/menu.html",
+        nome_empresa=session.get("nome_empresa"),
+        pode=pode,
+        url_voltar=url_for("sistema.menu_vendas"),
+    )
+
+
+# =========================
+# IMPORTAÇÃO
+# =========================
+def ler_csv_sessoes(conteudo):
+    """Lê o CSV de sessões do portal. Devolve (linhas, erros).
+
+    Cada linha é um dict com as colunas do banco já convertidas, mais
+    `id_sessao`, `nome_eletroposto`, `inicio` e `data`. ID repetido no arquivo
+    fica com a última ocorrência.
+    """
+    for codificacao in ("utf-8-sig", "latin-1"):
+        try:
+            texto = conteudo.decode(codificacao)
+            break
+        except UnicodeDecodeError:
+            continue
+
+    primeira = texto.split("\n", 1)[0]
+    separador = ";" if primeira.count(";") >= primeira.count(",") else ","
+    leitor = csv.DictReader(io.StringIO(texto), delimiter=separador)
+
+    cabecalho = [c.strip() for c in (leitor.fieldnames or [])]
+    faltando = [c for c in COLUNAS_OBRIGATORIAS if c not in cabecalho]
+    if faltando:
+        raise ValueError(
+            "O arquivo não parece ser o relatório de sessões do eletroposto "
+            f"(faltam as colunas {', '.join(faltando)})."
+        )
+
+    linhas = {}
+    erros = []
+    for numero, bruto in enumerate(leitor, start=2):
+        bruto = {(k or "").strip(): v for k, v in bruto.items()}
+        id_sessao = (bruto.get("ID_DA_SESSAO") or "").strip()
+        if not id_sessao:
+            continue
+        try:
+            inicio = _data_hora(bruto.get("INICIO_DA_TRANSFERENCIA_DE_ENERGIA"))
+            if inicio is None:
+                raise ValueError("sessão sem data de início")
+            linha = {
+                "id_sessao": id_sessao,
+                "nome_eletroposto": (bruto.get("ELETROPOSTO") or "").strip(),
+                "inicio": inicio,
+                "data": inicio.date(),
+            }
+            for coluna, coluna_csv, tipo in COLUNAS_SESSAO:
+                linha[coluna] = _converter(bruto.get(coluna_csv), tipo)
+        except ValueError as e:
+            erros.append(f"Linha {numero}: {e}")
+            continue
+        linhas[id_sessao] = linha
+
+    return list(linhas.values()), erros
+
+
+def gravar_sessoes(cur, cod_empresa, linhas, mapa_postos):
+    """Grava as sessões cujo eletroposto está cadastrado.
+
+    Reimportar não duplica: a sessão é única por empresa e ID, e a que já
+    existe é atualizada (um pagamento pré-autorizado vira capturado depois).
+    Devolve (novas, atualizadas, ignoradas por nome).
+    """
+    ignoradas = defaultdict(int)
+    registros = []
+    colunas = (["cod_empresa", "cod_filial", "id_sessao", "nome_eletroposto", "inicio", "data"]
+               + [c for c, _, _ in COLUNAS_SESSAO])
+
+    for linha in linhas:
+        cod_filial = mapa_postos.get(_normalizar(linha["nome_eletroposto"]))
+        if cod_filial is None:
+            ignoradas[linha["nome_eletroposto"] or "(sem nome)"] += 1
+            continue
+        registro = dict(linha, cod_empresa=cod_empresa, cod_filial=cod_filial)
+        registros.append(tuple(registro[c] for c in colunas))
+
+    if not registros:
+        return 0, 0, dict(ignoradas)
+
+    # COPY numa tabela temporária e um INSERT ... SELECT com upsert: o texto do
+    # comando não cresce com o arquivo (ver copiar_linhas em db.py).
+    cur.execute(f"""
+        CREATE TEMP TABLE tmp_eletropostos_sessoes ON COMMIT DROP AS
+        SELECT {", ".join(colunas)} FROM eletropostos_sessoes WITH NO DATA
+    """)
+    copiar_linhas(cur, "tmp_eletropostos_sessoes", colunas, registros)
+
+    atualizar = ", ".join(f"{c} = EXCLUDED.{c}" for c in colunas
+                          if c not in ("cod_empresa", "id_sessao"))
+    cur.execute(f"""
+        INSERT INTO eletropostos_sessoes ({", ".join(colunas)})
+        SELECT {", ".join(colunas)} FROM tmp_eletropostos_sessoes
+        ON CONFLICT (cod_empresa, id_sessao) DO UPDATE
+           SET {atualizar}, atualizado_em = now()
+        RETURNING (xmax = 0) AS nova
+    """)
+    resultado = [r["nova"] for r in cur.fetchall()]
+    cur.execute("DROP TABLE IF EXISTS tmp_eletropostos_sessoes")
+    novas = sum(1 for r in resultado if r)
+    return novas, len(resultado) - novas, dict(ignoradas)
+
+
+@vendas_bp.route("/eletropostos/importar", methods=["GET", "POST"])
+@permissao_obrigatoria("VENDAS", "IMPORTAR_ELETROPOSTOS", redirecionar_para="vendas.menu_eletropostos")
+def eletropostos_importar():
+    cod_empresa = _cod_empresa()
+    resultado = None
+    erro = None
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        postos = _postos(cur, cod_empresa, so_ativos=True)
+
+        if request.method == "POST":
+            arquivo = request.files.get("arquivo")
+            try:
+                if not arquivo or not arquivo.filename:
+                    raise ValueError("Escolha o arquivo de sessões (.csv) exportado do portal.")
+                if not postos:
+                    raise ValueError("Nenhum eletroposto cadastrado para a empresa. "
+                                     "Cadastre em Eletropostos → Configurações.")
+
+                linhas, erros_linha = ler_csv_sessoes(arquivo.read())
+                if not linhas:
+                    raise ValueError("Nenhuma sessão encontrada no arquivo.")
+
+                mapa = {_normalizar(p["nome_importacao"]): int(p["cod_filial"]) for p in postos}
+                novas, atualizadas, ignoradas = gravar_sessoes(cur, cod_empresa, linhas, mapa)
+                conn.commit()
+
+                gravadas = [l for l in linhas if _normalizar(l["nome_eletroposto"]) in mapa]
+                nomes = _nomes_filiais(cur, cod_empresa)
+                por_posto = defaultdict(lambda: {"sessoes": 0, "kwh": Decimal(0), "venda": Decimal(0)})
+                for l in gravadas:
+                    cod = mapa[_normalizar(l["nome_eletroposto"])]
+                    por_posto[cod]["sessoes"] += 1
+                    por_posto[cod]["kwh"] += l["energia_kwh"]
+                    por_posto[cod]["venda"] += l["valor_final"]
+
+                resultado = {
+                    "lidas": len(linhas),
+                    "novas": novas,
+                    "atualizadas": atualizadas,
+                    "ignoradas": ignoradas,
+                    "erros": erros_linha,
+                    "data_min": min((l["data"] for l in gravadas), default=None),
+                    "data_max": max((l["data"] for l in gravadas), default=None),
+                    "postos": [
+                        {"cod_filial": cod, "nome": nomes.get(cod, cod), **v}
+                        for cod, v in sorted(por_posto.items())
+                    ],
+                }
+                resultado["total_kwh"] = sum(p["kwh"] for p in resultado["postos"])
+                resultado["total_venda"] = sum(p["venda"] for p in resultado["postos"])
+                resultado["total_sessoes"] = sum(p["sessoes"] for p in resultado["postos"])
+            except ValueError as e:
+                conn.rollback()
+                erro = str(e)
+    finally:
+        cur.close()
+        conn.close()
+
+    return render_template(
+        "eletropostos/importar.html",
+        nome_empresa=session.get("nome_empresa"),
+        postos=postos,
+        resultado=resultado,
+        erro=erro,
+        fmt=_fmt,
+        pode_configurar=_pode("CONFIGURAR_ELETROPOSTOS"),
+        url_voltar=url_for("vendas.menu_eletropostos"),
+    )
+
+
+# =========================
+# CONSULTAR VENDAS SINTÉTICAS
+# =========================
+def _projecao_mes(cur, cod_empresa, ano, mes):
+    """Projeção do mês por posto, ou None se o mês não é projetado.
+
+    Só o mês mais recente com venda é projetado, e só enquanto faltar dia. A
+    base é o que foi vendido **até ontem** (o dia de hoje vem pela metade) — ou
+    até o último dia importado, se a importação está atrasada. Cada posto é
+    projetado pelos dias em que de fato operou: posto que começou no meio do
+    mês não é dividido pelos dias em que nem tinha carregador.
+    """
+    fim_mes = date(ano, mes, calendar.monthrange(ano, mes)[1])
+    inicio_mes = date(ano, mes, 1)
+
+    cur.execute("""
+        SELECT MAX(data) AS ultima FROM eletropostos_sessoes WHERE cod_empresa = %s
+    """, (cod_empresa,))
+    ultima = cur.fetchone()["ultima"]
+    if not ultima or (ultima.year, ultima.month) != (ano, mes):
+        return None
+
+    corte = min(ultima, _hoje() - timedelta(days=1))
+    if corte >= fim_mes or corte < inicio_mes:
+        return None
+
+    cur.execute("""
+        SELECT cod_filial,
+               MIN(data) AS primeira,
+               COUNT(*) FILTER (WHERE energia_kwh > 0 AND data <= %(corte)s
+                                  AND data >= %(inicio)s) AS sessoes,
+               COALESCE(SUM(energia_kwh) FILTER (WHERE data <= %(corte)s
+                                                   AND data >= %(inicio)s), 0) AS kwh,
+               COALESCE(SUM(valor_final) FILTER (WHERE data <= %(corte)s
+                                                   AND data >= %(inicio)s), 0) AS venda
+        FROM eletropostos_sessoes
+        WHERE cod_empresa = %(emp)s AND data <= %(fim)s
+        GROUP BY cod_filial
+    """, {"emp": cod_empresa, "corte": corte, "inicio": inicio_mes, "fim": fim_mes})
+
+    postos = {}
+    for r in cur.fetchall():
+        comeco = max(r["primeira"], inicio_mes)
+        if comeco > corte:
+            # Só tem o dia de hoje: não há base para projetar.
+            continue
+        dias_base = (corte - comeco).days + 1
+        dias_mes = (fim_mes - comeco).days + 1
+        fator = Decimal(dias_mes) / Decimal(dias_base)
+        postos[int(r["cod_filial"])] = {
+            "sessoes": int(r["sessoes"]),
+            "kwh": Decimal(r["kwh"]),
+            "venda": Decimal(r["venda"]),
+            "dias_base": dias_base,
+            "dias_mes": dias_mes,
+            "fator": fator,
+        }
+
+    return {"corte": corte, "fim_mes": fim_mes, "postos": postos}
+
+
+def _grade(meses, colunas, valores, projetados):
+    """Meses nas linhas, postos nas colunas, TOTAL ao lado.
+
+    Mapa de calor igual ao das Vendas Sintéticas: uma escala para todas as
+    células de posto e outra só para a coluna TOTAL.
+    """
+    linhas = []
+    for chave in meses:
+        celulas = [valores.get((chave, c)) for c in colunas]
+        reais = [v for v in celulas if v is not None]
+        linhas.append({
+            "ano": chave[0],
+            "mes": chave[1],
+            "rotulo": f"{MESES_CURTOS[chave[1]]}/{str(chave[0])[2:]}",
+            "projetado": chave in projetados,
+            "valores": celulas,
+            "total": sum(reais) if reais else None,
+        })
+
+    todos = [v for l in linhas for v in l["valores"] if v]
+    mn, mx = (min(todos), max(todos)) if todos else (0, 0)
+    tot = [l["total"] for l in linhas if l["total"]]
+    mnt, mxt = (min(tot), max(tot)) if tot else (0, 0)
+    for l in linhas:
+        l["cores"] = [cor_excel_51(v, mn, mx) if v else "" for v in l["valores"]]
+        l["cor_total"] = cor_excel_51(l["total"], mnt, mxt) if l["total"] else ""
+    return linhas
+
+
+@vendas_bp.route("/eletropostos/sinteticas")
+@permissao_obrigatoria("VENDAS", "CONSULTAR_ELETROPOSTOS_SINTETICAS",
+                       redirecionar_para="vendas.menu_eletropostos")
+def eletropostos_sinteticas():
+    cod_empresa = _cod_empresa()
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        meses = _meses_com_venda(cur, cod_empresa)
+        parametros = _parametros(cur, cod_empresa)
+        nomes = _nomes_filiais(cur, cod_empresa)
+
+        cur.execute("""
+            SELECT EXTRACT(YEAR FROM data)::int AS ano,
+                   EXTRACT(MONTH FROM data)::int AS mes,
+                   cod_filial,
+                   COUNT(*) FILTER (WHERE energia_kwh > 0) AS sessoes,
+                   SUM(energia_kwh) AS kwh,
+                   SUM(valor_final) AS venda,
+                   MAX(data) AS ultima
+            FROM eletropostos_sessoes
+            WHERE cod_empresa = %s
+            GROUP BY 1, 2, 3
+        """, (cod_empresa,))
+        agregados = cur.fetchall()
+
+        projecao = None
+        if meses:
+            projecao = _projecao_mes(cur, cod_empresa, *meses[-1])
+            if projecao:
+                for c, p in projecao["postos"].items():
+                    p["nome"] = nomes.get(c, c)
+    finally:
+        cur.close()
+        conn.close()
+
+    if not meses:
+        return render_template(
+            "eletropostos/sinteticas.html",
+            nome_empresa=session.get("nome_empresa"),
+            vazio=True,
+            url_voltar=url_for("vendas.menu_eletropostos"),
+        )
+
+    ano = request.args.get("ano", type=int)
+    mes = request.args.get("mes", type=int)
+    if (ano, mes) not in meses:
+        ano, mes = meses[-1]
+    anterior, seguinte = _navegacao_meses(meses, ano, mes)
+
+    colunas = sorted({int(r["cod_filial"]) for r in agregados})
+    realizado = {((r["ano"], r["mes"]), int(r["cod_filial"])): r for r in agregados}
+    mes_projetado = meses[-1] if projecao else None
+
+    # Valores mensais por posto: o mês projetado entra com a projeção.
+    kwh, venda, mb = {}, {}, {}
+    for chave in meses:
+        pct, custo = _parametro_do_mes(parametros, *chave)
+        for c in colunas:
+            r = realizado.get((chave, c))
+            if not r:
+                continue
+            if chave == mes_projetado and c in projecao["postos"]:
+                p = projecao["postos"][c]
+                v_kwh, v_venda = p["kwh"] * p["fator"], p["venda"] * p["fator"]
+            else:
+                v_kwh, v_venda = Decimal(r["kwh"]), Decimal(r["venda"])
+            res = _resultado(v_venda, v_kwh, pct, custo)
+            kwh[(chave, c)] = res["kwh"]
+            venda[(chave, c)] = res["venda"]
+            mb[(chave, c)] = res["mb"]
+
+    projetados = {mes_projetado} if mes_projetado else set()
+    grades = [
+        {"titulo": "Energia vendida (kWh)", "linhas": _grade(meses, colunas, kwh, projetados), "casas": 1},
+        {"titulo": "Venda (R$)", "linhas": _grade(meses, colunas, venda, projetados), "casas": 2},
+        {"titulo": "Margem bruta (R$)", "linhas": _grade(meses, colunas, mb, projetados), "casas": 2},
+    ]
+
+    # Resumo do mês escolhido: realizado (até ontem, no mês projetado) e projeção.
+    pct, custo = _parametro_do_mes(parametros, ano, mes)
+    eh_projetado = (ano, mes) == mes_projetado
+    resumo = []
+    for c in colunas:
+        r = realizado.get(((ano, mes), c))
+        if not r:
+            continue
+        if eh_projetado and c in projecao["postos"]:
+            p = projecao["postos"][c]
+            real = _resultado(p["venda"], p["kwh"], pct, custo)
+            real["sessoes"] = p["sessoes"]
+            proj = _resultado(p["venda"] * p["fator"], p["kwh"] * p["fator"], pct, custo)
+        else:
+            real = _resultado(r["venda"], r["kwh"], pct, custo)
+            real["sessoes"] = int(r["sessoes"])
+            proj = None
+        resumo.append({"cod_filial": c, "nome": nomes.get(c, c), "real": real, "proj": proj})
+
+    def _somar(chave):
+        itens = [l[chave] for l in resumo if l[chave]]
+        if not itens:
+            return None
+        total = _resultado(sum(i["venda"] for i in itens), sum(i["kwh"] for i in itens), pct, custo)
+        if chave == "real":
+            total["sessoes"] = sum(i["sessoes"] for i in itens)
+        return total
+
+    return render_template(
+        "eletropostos/sinteticas.html",
+        nome_empresa=session.get("nome_empresa"),
+        vazio=False,
+        ano=ano, mes=mes, nome_mes=MESES[mes],
+        anterior=anterior, seguinte=seguinte,
+        colunas=[{"cod": c, "nome": nomes.get(c, str(c))} for c in colunas],
+        grades=grades,
+        resumo=resumo,
+        total_real=_somar("real"),
+        total_proj=_somar("proj") if eh_projetado else None,
+        eh_projetado=eh_projetado,
+        projecao=projecao if eh_projetado else None,
+        pct_operador=pct,
+        custo_kwh=custo,
+        fmt=_fmt,
+        pode_configurar=_pode("CONFIGURAR_ELETROPOSTOS"),
+        pode_diarias=_pode("CONSULTAR_ELETROPOSTOS_DIARIAS"),
+        url_voltar=url_for("vendas.menu_eletropostos"),
+    )
+
+
+# =========================
+# CONSULTAR VENDAS DIÁRIAS
+# =========================
+@vendas_bp.route("/eletropostos/diarias")
+@permissao_obrigatoria("VENDAS", "CONSULTAR_ELETROPOSTOS_DIARIAS",
+                       redirecionar_para="vendas.menu_eletropostos")
+def eletropostos_diarias():
+    cod_empresa = _cod_empresa()
+    modo = request.args.get("modo") if request.args.get("modo") in ("dia", "sessoes") else "dia"
+    filial = request.args.get("filial", type=int)
+    dia_filtro = request.args.get("dia", type=int)
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        meses = _meses_com_venda(cur, cod_empresa)
+        parametros = _parametros(cur, cod_empresa)
+        nomes = _nomes_filiais(cur, cod_empresa)
+        postos = _postos(cur, cod_empresa)
+
+        ano = request.args.get("ano", type=int)
+        mes = request.args.get("mes", type=int)
+        if not ano or not mes or not (1 <= mes <= 12):
+            ano, mes = meses[-1] if meses else (_hoje().year, _hoje().month)
+
+        inicio = date(ano, mes, 1)
+        fim = date(ano, mes, calendar.monthrange(ano, mes)[1])
+        filtro_filial = "AND cod_filial = %(filial)s" if filial else ""
+        params = {"emp": cod_empresa, "ini": inicio, "fim": fim, "filial": filial}
+
+        cur.execute(f"""
+            SELECT data, cod_filial,
+                   COUNT(*) FILTER (WHERE energia_kwh > 0) AS sessoes,
+                   COUNT(*) FILTER (WHERE energia_kwh = 0) AS sem_energia,
+                   SUM(energia_kwh) AS kwh,
+                   SUM(valor_final) AS venda,
+                   SUM(custo_ociosidade) AS ociosidade
+            FROM eletropostos_sessoes
+            WHERE cod_empresa = %(emp)s AND data BETWEEN %(ini)s AND %(fim)s
+              {filtro_filial}
+            GROUP BY data, cod_filial
+        """, params)
+        diarios = cur.fetchall()
+
+        sessoes = []
+        if modo == "sessoes":
+            filtro_dia = ""
+            if dia_filtro and 1 <= dia_filtro <= fim.day:
+                params["dia"] = date(ano, mes, dia_filtro)
+                filtro_dia = "AND data = %(dia)s"
+            else:
+                dia_filtro = None
+            cur.execute(f"""
+                SELECT * FROM eletropostos_sessoes
+                WHERE cod_empresa = %(emp)s AND data BETWEEN %(ini)s AND %(fim)s
+                  {filtro_filial} {filtro_dia}
+                ORDER BY inicio DESC, id_eletroposto_sessao DESC
+            """, params)
+            sessoes = cur.fetchall()
+    finally:
+        cur.close()
+        conn.close()
+
+    pct, custo = _parametro_do_mes(parametros, ano, mes)
+    anterior, seguinte = _mes_anterior(ano, mes), _mes_seguinte(ano, mes)
+
+    # Por dia (todos os postos filtrados somados)
+    por_dia = defaultdict(lambda: {"sessoes": 0, "sem_energia": 0, "kwh": 0, "venda": 0, "ociosidade": 0})
+    por_posto = defaultdict(lambda: {"sessoes": 0, "sem_energia": 0, "kwh": 0, "venda": 0, "ociosidade": 0})
+    for r in diarios:
+        for alvo in (por_dia[r["data"]], por_posto[int(r["cod_filial"])]):
+            alvo["sessoes"] += int(r["sessoes"])
+            alvo["sem_energia"] += int(r["sem_energia"])
+            alvo["kwh"] += Decimal(r["kwh"] or 0)
+            alvo["venda"] += Decimal(r["venda"] or 0)
+            alvo["ociosidade"] += Decimal(r["ociosidade"] or 0)
+
+    def _linha(soma):
+        res = _resultado(soma["venda"], soma["kwh"], pct, custo)
+        res.update(sessoes=soma["sessoes"], sem_energia=soma["sem_energia"],
+                   ociosidade=soma["ociosidade"])
+        return res
+
+    # Do primeiro ao último dia com recarga no mês: dia vazio no meio aparece
+    # ("sem recarga"); antes da primeira, o posto nem operava.
+    ultimo_dia = max(por_dia) if por_dia else None
+    dias = []
+    if ultimo_dia:
+        d = min(por_dia)
+        while d <= ultimo_dia:
+            soma = por_dia.get(d)
+            dias.append({
+                "data": d,
+                "semana": DIAS_SEMANA[d.weekday()],
+                "fim_semana": d.weekday() >= 5,
+                "res": _linha(soma) if soma else None,
+            })
+            d += timedelta(days=1)
+
+    vendas_dia = [x["res"]["venda"] for x in dias if x["res"] and x["res"]["venda"]]
+    mn, mx = (min(vendas_dia), max(vendas_dia)) if vendas_dia else (0, 0)
+    for x in dias:
+        x["cor"] = cor_excel_51(x["res"]["venda"], mn, mx) if x["res"] and x["res"]["venda"] else ""
+
+    soma_total = {"sessoes": 0, "sem_energia": 0, "kwh": 0, "venda": 0, "ociosidade": 0}
+    for soma in por_dia.values():
+        for k in soma_total:
+            soma_total[k] += soma[k]
+
+    resumo_postos = [
+        {"cod_filial": c, "nome": nomes.get(c, c), "res": _linha(s)}
+        for c, s in sorted(por_posto.items())
+    ]
+
+    lista = []
+    for s in sessoes:
+        lista.append({
+            **s,
+            "posto": nomes.get(int(s["cod_filial"]), s["cod_filial"]),
+            "metodo": METODOS_PAGAMENTO.get(s["metodo_pagamento"], s["metodo_pagamento"] or ""),
+            "status_pag": STATUS_PAGAMENTO.get(s["status_pagamento"], s["status_pagamento"] or ""),
+            "preco_kwh": (s["valor_final"] / s["energia_kwh"]) if s["energia_kwh"] else None,
+        })
+
+    return render_template(
+        "eletropostos/diarias.html",
+        nome_empresa=session.get("nome_empresa"),
+        ano=ano, mes=mes, nome_mes=MESES[mes], meses=MESES,
+        anterior=anterior, seguinte=seguinte,
+        modo=modo, filial=filial, dia_filtro=dia_filtro,
+        postos=postos,
+        dias=dias,
+        total=_linha(soma_total) if por_dia else None,
+        resumo_postos=resumo_postos,
+        sessoes=lista,
+        total_sessoes={
+            "kwh": sum(s["energia_kwh"] for s in sessoes),
+            "venda": sum(s["valor_final"] for s in sessoes),
+            "ociosidade": sum(s["custo_ociosidade"] for s in sessoes),
+        },
+        pct_operador=pct,
+        custo_kwh=custo,
+        fmt=_fmt,
+        url_voltar=url_for("vendas.menu_eletropostos"),
+    )
+
+
+# =========================
+# CONFIGURAÇÕES
+# =========================
+@vendas_bp.route("/eletropostos/configurar", methods=["GET", "POST"])
+@permissao_obrigatoria("VENDAS", "CONFIGURAR_ELETROPOSTOS", redirecionar_para="vendas.menu_eletropostos")
+def eletropostos_configurar():
+    cod_empresa = _cod_empresa()
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        if request.method == "POST":
+            acao = request.form.get("acao")
+            try:
+                mensagem = _salvar_configuracao(cur, cod_empresa, acao, request.form)
+                conn.commit()
+                flash(mensagem, "success")
+            except ValueError as e:
+                conn.rollback()
+                flash(str(e), "error")
+            return redirect(url_for("vendas.eletropostos_configurar"))
+
+        postos = _postos(cur, cod_empresa)
+        cur.execute("""
+            SELECT cod_filial, COUNT(*) AS n FROM eletropostos_sessoes
+            WHERE cod_empresa = %s GROUP BY cod_filial
+        """, (cod_empresa,))
+        sessoes_por_filial = {int(r["cod_filial"]): int(r["n"]) for r in cur.fetchall()}
+        cur.execute("""
+            SELECT cod_filial, nome_filial FROM filiais
+            WHERE cod_empresa = %s AND ativo = TRUE ORDER BY cod_filial
+        """, (cod_empresa,))
+        filiais = cur.fetchall()
+        parametros = list(reversed(_parametros(cur, cod_empresa)))
+    finally:
+        cur.close()
+        conn.close()
+
+    return render_template(
+        "eletropostos/configurar.html",
+        nome_empresa=session.get("nome_empresa"),
+        postos=postos,
+        sessoes_por_filial=sessoes_por_filial,
+        filiais=filiais,
+        parametros=parametros,
+        meses=MESES,
+        ano_atual=_hoje().year,
+        mes_atual=_hoje().month,
+        fmt=_fmt,
+        url_voltar=url_for("vendas.menu_eletropostos"),
+    )
+
+
+def _salvar_configuracao(cur, cod_empresa, acao, form):
+    if acao == "salvar_posto":
+        id_posto = form.get("id_eletroposto", type=int)
+        cod_filial = form.get("cod_filial", type=int)
+        nome = " ".join((form.get("nome_importacao") or "").split())
+        ativo = form.get("ativo") == "1"
+        ordem = form.get("ordem", type=int) or 10
+        if not cod_filial:
+            raise ValueError("Escolha o posto.")
+        if not nome:
+            raise ValueError("Informe como o posto vem escrito no arquivo (coluna ELETROPOSTO).")
+        cur.execute("SELECT 1 FROM filiais WHERE cod_empresa = %s AND cod_filial = %s",
+                    (cod_empresa, cod_filial))
+        if not cur.fetchone():
+            raise ValueError("Posto inexistente.")
+
+        cur.execute("""
+            SELECT id_eletroposto, cod_filial, nome_importacao FROM eletropostos
+            WHERE cod_empresa = %s AND id_eletroposto IS DISTINCT FROM %s
+        """, (cod_empresa, id_posto))
+        for outro in cur.fetchall():
+            if _normalizar(outro["nome_importacao"]) == _normalizar(nome):
+                raise ValueError(f"O texto “{nome}” já está ligado a outro posto.")
+
+        if id_posto:
+            cur.execute("""
+                UPDATE eletropostos
+                   SET cod_filial = %s, nome_importacao = %s, ativo = %s, ordem = %s,
+                       atualizado_em = now()
+                 WHERE id_eletroposto = %s AND cod_empresa = %s
+            """, (cod_filial, nome, ativo, ordem, id_posto, cod_empresa))
+            if cur.rowcount == 0:
+                raise ValueError("Eletroposto não encontrado.")
+            return "Eletroposto atualizado."
+        cur.execute("""
+            INSERT INTO eletropostos (cod_empresa, cod_filial, nome_importacao, ativo, ordem)
+            VALUES (%s, %s, %s, %s, %s)
+        """, (cod_empresa, cod_filial, nome, ativo, ordem))
+        return "Eletroposto incluído."
+
+    if acao == "excluir_posto":
+        id_posto = form.get("id_eletroposto", type=int)
+        cur.execute("""
+            SELECT e.cod_filial,
+                   EXISTS (SELECT 1 FROM eletropostos_sessoes s
+                           WHERE s.cod_empresa = e.cod_empresa AND s.cod_filial = e.cod_filial) AS tem
+            FROM eletropostos e WHERE e.id_eletroposto = %s AND e.cod_empresa = %s
+        """, (id_posto, cod_empresa))
+        r = cur.fetchone()
+        if not r:
+            raise ValueError("Eletroposto não encontrado.")
+        if r["tem"]:
+            raise ValueError("Este posto já tem vendas importadas: desmarque Ativo em vez de excluir.")
+        cur.execute("DELETE FROM eletropostos WHERE id_eletroposto = %s AND cod_empresa = %s",
+                    (id_posto, cod_empresa))
+        return "Eletroposto excluído."
+
+    if acao == "salvar_parametro":
+        id_param = form.get("id_eletroposto_parametro", type=int)
+        ano = form.get("ano", type=int)
+        mes = form.get("mes", type=int)
+        if not ano or not mes or not (1 <= mes <= 12) or not (2000 <= ano <= 2100):
+            raise ValueError("Informe o mês e o ano de início da vigência.")
+        pct = _numero(form.get("pct_operador"))
+        if pct is None or pct < 0 or pct >= 100:
+            raise ValueError("Informe o % do operador (entre 0 e 99,99).")
+        custo_txt = (form.get("custo_kwh_energia") or "").strip()
+        custo = _numero(custo_txt) if custo_txt else None
+        if custo is not None and custo < 0:
+            raise ValueError("O custo do kWh não pode ser negativo.")
+        observacao = (form.get("observacao") or "").strip() or None
+        vigencia = date(ano, mes, 1)
+
+        cur.execute("""
+            SELECT id_eletroposto_parametro FROM eletropostos_parametros
+            WHERE cod_empresa = %s AND vigencia = %s
+              AND id_eletroposto_parametro IS DISTINCT FROM %s
+        """, (cod_empresa, vigencia, id_param))
+        if cur.fetchone():
+            raise ValueError(f"Já existe vigência em {mes:02d}/{ano}: edite a existente.")
+
+        if id_param:
+            cur.execute("""
+                UPDATE eletropostos_parametros
+                   SET vigencia = %s, pct_operador = %s, custo_kwh_energia = %s,
+                       observacao = %s, atualizado_em = now()
+                 WHERE id_eletroposto_parametro = %s AND cod_empresa = %s
+            """, (vigencia, pct, custo, observacao, id_param, cod_empresa))
+            if cur.rowcount == 0:
+                raise ValueError("Vigência não encontrada.")
+            return "Parâmetros atualizados."
+        cur.execute("""
+            INSERT INTO eletropostos_parametros
+                (cod_empresa, vigencia, pct_operador, custo_kwh_energia, observacao)
+            VALUES (%s, %s, %s, %s, %s)
+        """, (cod_empresa, vigencia, pct, custo, observacao))
+        return "Vigência incluída."
+
+    if acao == "excluir_parametro":
+        cur.execute("""
+            DELETE FROM eletropostos_parametros
+            WHERE id_eletroposto_parametro = %s AND cod_empresa = %s
+        """, (form.get("id_eletroposto_parametro", type=int), cod_empresa))
+        if cur.rowcount == 0:
+            raise ValueError("Vigência não encontrada.")
+        return "Vigência excluída."
+
+    raise ValueError("Ação desconhecida.")
