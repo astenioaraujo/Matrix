@@ -36,49 +36,6 @@
     {% if pode_configurar %}· <a href="{{ url_for('vendas.eletropostos_configurar') }}">parâmetros</a>{% endif %}
   </div>
 
-  <div class="bloco">
-    <div class="bloco-titulo">Resumo do mês</div>
-    <table class="grade">
-      <tr>
-        <th class="esq" rowspan="2">Posto</th>
-        <th colspan="9">{% if eh_projetado %}Realizado até {{ projecao.corte.strftime('%d/%m') }} (ontem){% else %}Realizado no mês{% endif %}</th>
-        {% if eh_projetado %}<th colspan="5" style="background:#ede7f6">Projeção até {{ projecao.fim_mes.strftime('%d/%m') }}</th>{% endif %}
-      </tr>
-      <tr>
-        <th>Sessões</th><th>kWh</th><th>Venda R$</th><th>R$/kWh</th><th>Operador R$</th><th>Energia R$</th><th>Margem bruta R$</th><th>MB R$/kWh</th><th>MB %</th>
-        {% if eh_projetado %}<th style="background:#ede7f6">kWh</th><th style="background:#ede7f6">Venda R$</th><th style="background:#ede7f6">Operador R$</th><th style="background:#ede7f6">Energia R$</th><th style="background:#ede7f6">Margem bruta R$</th>{% endif %}
-      </tr>
-      {% for l in resumo + [{'nome': 'TOTAL', 'real': total_real, 'proj': total_proj, 'total': true}] %}
-      {% set r = l.real %}
-      <tr {% if l.total %}class="total"{% endif %}>
-        <td class="esq">{{ l.nome }}</td>
-        <td>{{ r.sessoes }}</td>
-        <td>{{ fmt(r.kwh, 1) }}</td>
-        <td>{{ fmt(r.venda) }}</td>
-        <td>{{ fmt(r.preco_kwh, 2) }}</td>
-        <td>{{ fmt(r.operador) }}</td>
-        <td>{{ energia(r.energia) }}</td>
-        <td>{{ fmt(r.mb) }}</td>
-        <td>{{ fmt(r.mb_kwh, 2) }}</td>
-        <td>{% if r.venda %}{{ fmt(r.mb / r.venda * 100, 1) }}%{% endif %}</td>
-        {% if eh_projetado %}
-          {% set p = l.proj %}
-          {% if p %}
-          <td>{{ fmt(p.kwh, 1) }}</td><td>{{ fmt(p.venda) }}</td><td>{{ fmt(p.operador) }}</td><td>{{ energia(p.energia) }}</td><td>{{ fmt(p.mb) }}</td>
-          {% else %}<td colspan="5" class="cinza">sem base</td>{% endif %}
-        {% endif %}
-      </tr>
-      {% endfor %}
-    </table>
-    {% if eh_projetado %}
-    <div class="nota">
-      A projeção usa o que foi vendido até ontem: as recargas de hoje ainda não entram.
-      Cada posto é projetado pelos dias em que operou —
-      {% for c, p in projecao.postos.items() %}{{ p.nome }}: {{ p.dias_base }} de {{ p.dias_mes }} dias{% if not loop.last %}; {% endif %}{% endfor %}.
-    </div>
-    {% endif %}
-  </div>
-
   {% for g in grades %}
   <div class="bloco">
     <div class="bloco-titulo">{{ g.titulo }}</div>
@@ -104,6 +61,53 @@
   </div>
   {% endfor %}
   <div class="nota">Margem bruta = venda − operador − energia da concessionária, com os parâmetros de cada mês. Nada disso é gravado: mudar um parâmetro refaz a conta.</div>
+  <div class="bloco" style="margin-top:72px">
+    <div class="bloco-titulo">Resumo do mês</div>
+    {% set cols = [{'nome': 'TOTAL', 'real': total_real, 'proj': total_proj, 'total': true}] + resumo %}
+    <table class="grade">
+      <tr>
+        <th class="esq">{% if eh_projetado %}Realizado até {{ projecao.corte.strftime('%d/%m') }} (ontem){% else %}Realizado no mês{% endif %}</th>
+        {% for c in cols %}<th style="min-width:120px">{% if c.total %}TOTAL{% else %}{{ c.cod_filial }} · {{ c.nome }}{% endif %}</th>{% endfor %}
+      </tr>
+      {% for rotulo, chave, casas in metricas %}
+      <tr>
+        <td class="esq">{{ rotulo }}</td>
+        {% for c in cols %}
+          {% set v = c.real[chave] %}
+          <td {% if c.total %}class="col-total"{% endif %}>
+            {% if chave == 'energia' and v is none %}<span class="cinza">—</span>
+            {% elif chave == 'sessoes' %}{{ v }}
+            {% elif v is not none %}{{ fmt(v, casas) }}{% if chave == 'mb_pct' %}%{% endif %}{% endif %}
+          </td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+      {% if eh_projetado %}
+      <tr><th class="esq" style="background:#ede7f6">Projeção até {{ projecao.fim_mes.strftime('%d/%m') }}</th>
+        {% for c in cols %}<th style="background:#ede7f6"></th>{% endfor %}</tr>
+      {% for rotulo, chave, casas in metricas_proj %}
+      <tr>
+        <td class="esq">{{ rotulo }}</td>
+        {% for c in cols %}
+          <td {% if c.total %}class="col-total"{% endif %}>
+            {% if not c.proj %}<span class="cinza">sem base</span>
+            {% elif chave == 'energia' and c.proj[chave] is none %}<span class="cinza">—</span>
+            {% else %}{{ fmt(c.proj[chave], casas) }}{% endif %}
+          </td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+      {% endif %}
+    </table>
+    {% if eh_projetado %}
+    <div class="nota">
+      A projeção usa o que foi vendido até ontem: as recargas de hoje ainda não entram.
+      Cada posto é projetado pelos dias em que operou —
+      {% for c, p in projecao.postos.items() %}{{ p.nome }}: {{ p.dias_base }} de {{ p.dias_mes }} dias{% if not loop.last %}; {% endif %}{% endfor %}.
+    </div>
+    {% endif %}
+  </div>
+
 
   {% endif %}
 </div>

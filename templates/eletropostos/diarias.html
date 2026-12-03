@@ -84,14 +84,23 @@
     {% if resumo_postos|length > 1 %}
     <div class="bloco">
       <div class="bloco-titulo">Por posto no mês</div>
+      {% set cols = [{'nome': 'TOTAL', 'res': total, 'total': true}] + resumo_postos %}
       <table class="grade">
-        <tr><th class="esq">Posto</th><th>Sessões</th><th>kWh</th><th>Venda R$</th><th>R$/kWh</th><th>Operador R$</th><th>Energia R$</th><th>Margem bruta R$</th><th>Sem energia</th></tr>
-        {% for p in resumo_postos %}{% set r = p.res %}
         <tr>
-          <td class="esq"><a href="{{ url_for('vendas.eletropostos_diarias', ano=ano, mes=mes, modo='dia', filial=p.cod_filial) }}">{{ p.nome }}</a></td>
-          <td>{{ r.sessoes }}</td><td>{{ fmt(r.kwh, 1) }}</td><td>{{ fmt(r.venda) }}</td><td>{{ fmt(r.preco_kwh) }}</td>
-          <td>{{ fmt(r.operador) }}</td><td>{{ energia(r.energia) }}</td><td>{{ fmt(r.mb) }}</td>
-          <td>{% if r.sem_energia %}<span class="vermelho">{{ r.sem_energia }}</span>{% endif %}</td>
+          <th class="esq"></th>
+          {% for c in cols %}<th style="min-width:120px">{% if c.total %}TOTAL{% else %}<a href="{{ url_for('vendas.eletropostos_diarias', ano=ano, mes=mes, modo='dia', filial=c.cod_filial) }}">{{ c.cod_filial }} · {{ c.nome }}</a>{% endif %}</th>{% endfor %}
+        </tr>
+        {% for rotulo, chave, casas in metricas + [('Sessões sem energia', 'sem_energia', 0)] %}
+        <tr>
+          <td class="esq">{{ rotulo }}</td>
+          {% for c in cols %}
+            {% set v = c.res[chave] %}
+            <td {% if c.total %}class="col-total"{% endif %}>
+              {% if chave == 'energia' and v is none %}<span class="cinza">—</span>
+              {% elif chave in ('sessoes', 'sem_energia') %}<span {% if chave == 'sem_energia' and v %}class="vermelho"{% endif %}>{{ v }}</span>
+              {% elif v is not none %}{{ fmt(v, casas) }}{% if chave == 'mb_pct' %}%{% endif %}{% endif %}
+            </td>
+          {% endfor %}
         </tr>
         {% endfor %}
       </table>

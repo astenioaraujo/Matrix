@@ -89,6 +89,28 @@ COLUNAS_SESSAO = [
 ]
 
 
+# Quadros por posto: postos nas colunas, as métricas nas linhas (o padrão do
+# sistema). (rótulo, chave em _resultado, casas decimais)
+METRICAS_RESUMO = [
+    ("Sessões", "sessoes", 0),
+    ("Energia vendida (kWh)", "kwh", 1),
+    ("Venda (R$)", "venda", 2),
+    ("Preço médio (R$/kWh)", "preco_kwh", 2),
+    ("Operador (R$)", "operador", 2),
+    ("Energia concessionária (R$)", "energia", 2),
+    ("Margem bruta (R$)", "mb", 2),
+    ("Margem bruta (R$/kWh)", "mb_kwh", 2),
+    ("Margem bruta (%)", "mb_pct", 1),
+]
+METRICAS_PROJECAO = [
+    ("Energia vendida (kWh)", "kwh", 1),
+    ("Venda (R$)", "venda", 2),
+    ("Operador (R$)", "operador", 2),
+    ("Energia concessionária (R$)", "energia", 2),
+    ("Margem bruta (R$)", "mb", 2),
+]
+
+
 # =========================
 # AUXILIARES
 # =========================
@@ -224,6 +246,7 @@ def _resultado(venda, kwh, pct, custo_kwh):
         "mb": mb,
         "preco_kwh": (venda / kwh) if kwh else None,
         "mb_kwh": (mb / kwh) if kwh else None,
+        "mb_pct": (mb / venda * 100) if venda else None,
     }
 
 
@@ -615,9 +638,9 @@ def eletropostos_sinteticas():
 
     projetados = {mes_projetado} if mes_projetado else set()
     grades = [
-        {"titulo": "Energia vendida (kWh)", "linhas": _grade(meses, colunas, kwh, projetados), "casas": 1},
-        {"titulo": "Venda (R$)", "linhas": _grade(meses, colunas, venda, projetados), "casas": 2},
-        {"titulo": "Margem bruta (R$)", "linhas": _grade(meses, colunas, mb, projetados), "casas": 2},
+        {"titulo": "kWh", "linhas": _grade(meses, colunas, kwh, projetados), "casas": 1},
+        {"titulo": "Valores", "linhas": _grade(meses, colunas, venda, projetados), "casas": 2},
+        {"titulo": "MB", "linhas": _grade(meses, colunas, mb, projetados), "casas": 2},
     ]
 
     # Resumo do mês escolhido: realizado (até ontem, no mês projetado) e projeção.
@@ -664,6 +687,8 @@ def eletropostos_sinteticas():
         pct_operador=pct,
         custo_kwh=custo,
         fmt=_fmt,
+        metricas=METRICAS_RESUMO,
+        metricas_proj=METRICAS_PROJECAO,
         pode_configurar=_pode("CONFIGURAR_ELETROPOSTOS"),
         pode_diarias=_pode("CONSULTAR_ELETROPOSTOS_DIARIAS"),
         url_voltar=url_for("vendas.menu_eletropostos"),
@@ -804,6 +829,7 @@ def eletropostos_diarias():
         dias=dias,
         total=_linha(soma_total) if por_dia else None,
         resumo_postos=resumo_postos,
+        metricas=METRICAS_RESUMO,
         sessoes=lista,
         total_sessoes={
             "kwh": sum(s["energia_kwh"] for s in sessoes),

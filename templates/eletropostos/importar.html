@@ -52,12 +52,15 @@
     {% endif %}
 
     {% if resultado.postos %}
+    {% set cols = [{'nome': 'TOTAL', 'sessoes': resultado.total_sessoes, 'kwh': resultado.total_kwh, 'venda': resultado.total_venda, 'total': true}] + resultado.postos %}
     <table class="grade">
-      <tr><th class="esq">Posto</th><th>Sessões</th><th>kWh</th><th>Cliente pagou (R$)</th></tr>
-      {% for p in resultado.postos %}
-      <tr><td class="esq">{{ p.nome }}</td><td>{{ p.sessoes }}</td><td>{{ fmt(p.kwh, 1) }}</td><td>{{ fmt(p.venda) }}</td></tr>
-      {% endfor %}
-      <tr class="total"><td class="esq">TOTAL</td><td>{{ resultado.total_sessoes }}</td><td>{{ fmt(resultado.total_kwh, 1) }}</td><td>{{ fmt(resultado.total_venda) }}</td></tr>
+      <tr>
+        <th class="esq"></th>
+        {% for c in cols %}<th style="min-width:110px">{% if c.total %}TOTAL{% else %}{{ c.cod_filial }} · {{ c.nome }}{% endif %}</th>{% endfor %}
+      </tr>
+      <tr><td class="esq">Sessões</td>{% for c in cols %}<td {% if c.total %}class="col-total"{% endif %}>{{ c.sessoes }}</td>{% endfor %}</tr>
+      <tr><td class="esq">Energia (kWh)</td>{% for c in cols %}<td {% if c.total %}class="col-total"{% endif %}>{{ fmt(c.kwh, 1) }}</td>{% endfor %}</tr>
+      <tr><td class="esq">Cliente pagou (R$)</td>{% for c in cols %}<td {% if c.total %}class="col-total"{% endif %}>{{ fmt(c.venda) }}</td>{% endfor %}</tr>
     </table>
     <div class="nota">Sessões do arquivo inteiro (inclusive canceladas, que entram com zero).</div>
     {% endif %}
