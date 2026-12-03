@@ -88,7 +88,7 @@
       <table class="grade">
         <tr>
           <th class="esq"></th>
-          {% for c in cols %}<th style="min-width:120px">{% if c.total %}TOTAL{% else %}<a href="{{ url_for('vendas.eletropostos_diarias', ano=ano, mes=mes, modo='dia', filial=c.cod_filial) }}">{{ c.cod_filial }} · {{ c.nome }}</a>{% endif %}</th>{% endfor %}
+          {% for c in cols %}<th style="min-width:120px" {% if c.total %}class="col-total"{% endif %}>{% if c.total %}TOTAL{% else %}<a href="{{ url_for('vendas.eletropostos_diarias', ano=ano, mes=mes, modo='dia', filial=c.cod_filial) }}">{{ c.cod_filial }} · {{ c.nome }}</a>{% endif %}</th>{% endfor %}
         </tr>
         {% for rotulo, chave, casas in metricas + [('Sessões sem energia', 'sem_energia', 0)] %}
         <tr>

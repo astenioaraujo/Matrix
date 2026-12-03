@@ -56,7 +56,7 @@
     <table class="grade">
       <tr>
         <th class="esq"></th>
-        {% for c in cols %}<th style="min-width:110px">{% if c.total %}TOTAL{% else %}{{ c.cod_filial }} · {{ c.nome }}{% endif %}</th>{% endfor %}
+        {% for c in cols %}<th style="min-width:110px" {% if c.total %}class="col-total"{% endif %}>{% if c.total %}TOTAL{% else %}{{ c.cod_filial }} · {{ c.nome }}{% endif %}</th>{% endfor %}
       </tr>
       <tr><td class="esq">Sessões</td>{% for c in cols %}<td {% if c.total %}class="col-total"{% endif %}>{{ c.sessoes }}</td>{% endfor %}</tr>
       <tr><td class="esq">Energia (kWh)</td>{% for c in cols %}<td {% if c.total %}class="col-total"{% endif %}>{{ fmt(c.kwh, 1) }}</td>{% endfor %}</tr>

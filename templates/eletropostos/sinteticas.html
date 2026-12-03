@@ -53,7 +53,7 @@
       {{ colunas_fixas(colunas|length) }}
       <tr>
         <th class="esq">Mês</th>
-        <th>TOTAL</th>
+        <th class="col-total">TOTAL</th>
         {% for c in colunas %}<th>{{ c.cod }} · {{ c.nome }}</th>{% endfor %}
       </tr>
       {% for l in g.linhas %}
@@ -79,7 +79,7 @@
       {{ colunas_fixas(cols|length - 1) }}
       <tr>
         <th class="esq">{% if eh_projetado %}Realizado até {{ projecao.corte.strftime('%d/%m') }} (ontem){% else %}Realizado no mês{% endif %}</th>
-        {% for c in cols %}<th>{% if c.total %}TOTAL{% else %}{{ c.cod_filial }} · {{ c.nome }}{% endif %}</th>{% endfor %}
+        {% for c in cols %}<th {% if c.total %}class="col-total"{% endif %}>{% if c.total %}TOTAL{% else %}{{ c.cod_filial }} · {{ c.nome }}{% endif %}</th>{% endfor %}
       </tr>
       {% for rotulo, chave, casas in metricas %}
       <tr>
@@ -96,7 +96,7 @@
       {% endfor %}
       {% if eh_projetado %}
       <tr><th class="esq" style="background:#ede7f6">Projeção até {{ projecao.fim_mes.strftime('%d/%m') }}</th>
-        {% for c in cols %}<th style="background:#ede7f6"></th>{% endfor %}</tr>
+        {% for c in cols %}<th style="background:#ede7f6" {% if c.total %}class="col-total"{% endif %}></th>{% endfor %}</tr>
       {% for rotulo, chave, casas in metricas_proj %}
       <tr>
         <td class="esq">{{ rotulo }}</td>
