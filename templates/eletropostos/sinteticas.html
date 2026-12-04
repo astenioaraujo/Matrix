@@ -58,9 +58,10 @@
 
   <div class="nota">
     Operador: <strong>{{ fmt(pct_operador) }}%</strong> da venda ·
-    Energia da concessionária:
-    {% if custo_kwh is none %}<span class="vermelho"><strong>custo do kWh não informado</strong> — a margem bruta está sem o custo da energia</span>
-    {% else %}<strong>R$ {{ fmt(custo_kwh, 4) }}</strong> por kWh{% endif %}
+    Custo do kWh da concessionária: {% for c in custos_mes %}{{ c.nome }}
+      {% if c.fora is none %}<span class="vermelho">sem custo</span>
+      {% elif c.ponta == c.fora %}R$ {{ fmt(c.fora, 4) }}
+      {% else %}R$ {{ fmt(c.fora, 4) }} (ponta {{ fmt(c.ponta, 4) }}){% endif %}{% if not loop.last %}; {% endif %}{% endfor %}
     {% if pode_configurar %}· <a href="{{ url_for('vendas.eletropostos_configurar') }}">parâmetros</a>{% endif %}
   </div>
 
@@ -154,6 +155,33 @@
       {% for c, p in projecao.postos.items() %}{{ p.nome }}: {{ p.dias_base }} de {{ p.dias_mes }} dias{% if not loop.last %}; {% endif %}{% endfor %}.
     </div>
     {% endif %}
+  </div>
+
+  <div class="bloco" style="margin-top:48px">
+    <div class="bloco-titulo">Ponta × Fora da ponta</div>
+    {% set colsf = [{'total': true, 'f': total_faixas}] + colunas_faixas %}
+    <table class="grade fixa">
+      {{ colunas_fixas(colsf|length - 1) }}
+      {% for faixa, titulo in [('ponta', 'Ponta (17h30 às 20h30)'), ('fora', 'Fora da ponta')] %}
+      <tr>
+        <th class="esq" style="background:{{ '#fde2e2' if faixa == 'ponta' else '#e3f2e5' }}">{{ titulo }}</th>
+        {% for c in colsf %}<th {% if c.total %}class="col-total"{% endif %} style="background:{{ '#fde2e2' if faixa == 'ponta' else '#e3f2e5' }}">{% if c.total %}TOTAL{% else %}{{ c.cod }} · {{ c.nome }}{% endif %}</th>{% endfor %}
+      </tr>
+      {% for rotulo, chave, casas in metricas_faixa %}
+      <tr>
+        <td class="esq">{{ rotulo }}</td>
+        {% for c in colsf %}
+          {% set v = c.f[faixa][chave] %}
+          <td {% if c.total %}class="col-total"{% endif %}>
+            {% if chave in ('energia', 'custo_kwh') and v is none %}<span class="cinza">—</span>
+            {% elif v is not none %}{{ fmt(v, casas) }}{% endif %}
+          </td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+      {% endfor %}
+    </table>
+    <div class="nota">{% if eh_projetado %}Realizado até {{ projecao.corte.strftime('%d/%m') }} (ontem). {% endif %}Ponta = recarga iniciada entre 17h30 e 20h30, de segunda a sexta. O preço de venda na ponta (R$ 2,20) vale desde 01/12/2026.</div>
   </div>
 
 

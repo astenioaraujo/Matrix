@@ -110,6 +110,33 @@ METRICAS_PROJECAO = [
     ("Energia concessionária (R$)", "energia", 2),
     ("Margem bruta (R$)", "mb", 2),
 ]
+# Quadro Ponta × Fora da ponta (cada linha aparece nas duas faixas)
+METRICAS_FAIXA = [
+    ("Sessões", "sessoes", 0),
+    ("Energia vendida (kWh)", "kwh", 1),
+    ("Venda (R$)", "venda", 2),
+    ("Preço de venda (R$/kWh)", "preco_kwh", 2),
+    ("Custo da energia (R$/kWh)", "custo_kwh", 4),
+    ("Energia concessionária (R$)", "energia", 2),
+    ("Margem bruta (R$)", "mb", 2),
+    ("Margem bruta (R$/kWh)", "mb_kwh", 2),
+]
+
+
+def _faixas(sessoes, kwh, venda, sessoes_ponta, kwh_ponta, venda_ponta, pct, custos):
+    """Um posto partido em ponta e fora da ponta, cada faixa com o seu custo."""
+    kwh, kwh_ponta = Decimal(str(kwh or 0)), Decimal(str(kwh_ponta or 0))
+    venda, venda_ponta = Decimal(str(venda or 0)), Decimal(str(venda_ponta or 0))
+    fora_custo, ponta_custo = custos
+    ponta = _resultado(venda_ponta, kwh_ponta, pct,
+                       kwh_ponta * Decimal(str(ponta_custo)) if ponta_custo is not None else None)
+    ponta["sessoes"] = int(sessoes_ponta)
+    ponta["custo_kwh"] = ponta_custo
+    fora = _resultado(venda - venda_ponta, kwh - kwh_ponta, pct,
+                      (kwh - kwh_ponta) * Decimal(str(fora_custo)) if fora_custo is not None else None)
+    fora["sessoes"] = int(sessoes) - int(sessoes_ponta)
+    fora["custo_kwh"] = fora_custo
+    return {"ponta": ponta, "fora": fora}
 
 
 # =========================
@@ -232,12 +259,88 @@ def _parametro_do_mes(parametros, ano, mes):
     return PCT_OPERADOR_PADRAO, None
 
 
-def _resultado(venda, kwh, pct, custo_kwh):
-    """Operador, energia e margem bruta de um total (nunca gravados)."""
+# Horário de ponta da COSERN: 17h30 às 20h30, de segunda a sexta. A recarga
+# é classificada pela hora de INÍCIO — é como o operador cobra os R$ 2,20 desde
+# 01/12/2026 (começou às 17h43, paga 2,20 até o fim; às 17h23, 1,79 a recarga
+# inteira). Feriados não são descontados. Calculado na consulta, nunca gravado.
+SQL_PONTA = ("(EXTRACT(ISODOW FROM inicio) BETWEEN 1 AND 5 "
+             "AND inicio::time >= TIME '17:30' AND inicio::time < TIME '20:30')")
+
+
+def _eh_ponta(inicio):
+    if not inicio or inicio.weekday() >= 5:
+        return False
+    hm = (inicio.hour, inicio.minute)
+    return (17, 30) <= hm < (20, 30)
+
+
+def _custos_postos(cur, cod_empresa):
+    cur.execute("""
+        SELECT id_eletroposto_custo, cod_filial, vigencia, custo_kwh_energia,
+               custo_kwh_ponta, observacao
+        FROM eletropostos_custos_energia
+        WHERE cod_empresa = %s
+        ORDER BY cod_filial, vigencia
+    """, (cod_empresa,))
+    return cur.fetchall()
+
+
+def _custo_do_posto(parametros, custos_postos, ano, mes, cod_filial):
+    """(custo fora da ponta, custo na ponta) do kWh do posto no mês.
+
+    Vigência do próprio posto (a mais recente até o mês); sem ela, o custo
+    único da empresa (eletropostos_parametros), igual nas duas faixas. Ponta
+    em branco = mesmo custo de fora da ponta (tarifa B3 monômia).
+    """
+    escolhido = None
+    for c in custos_postos:
+        if int(c["cod_filial"]) == int(cod_filial) and c["vigencia"] <= date(ano, mes, 1):
+            escolhido = c
+    if escolhido:
+        fora = escolhido["custo_kwh_energia"]
+        ponta = escolhido["custo_kwh_ponta"]
+        return fora, (ponta if ponta is not None else fora)
+    _, custo = _parametro_do_mes(parametros, ano, mes)
+    return custo, custo
+
+
+def _energia(kwh, kwh_ponta, custos):
+    """Custo da energia: kWh fora da ponta × custo fora + kWh na ponta × custo ponta."""
+    fora, ponta = custos
+    if fora is None:
+        return None
+    kwh = Decimal(str(kwh or 0))
+    kwh_ponta = Decimal(str(kwh_ponta or 0))
+    return (kwh - kwh_ponta) * Decimal(str(fora)) + kwh_ponta * Decimal(str(ponta))
+
+
+def _somar_energia(a, b):
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return a + b
+
+
+def _somar_resultados(itens, pct):
+    """Total de vários postos: a energia é a soma da de cada um (cada posto
+    tem o seu custo), não o kWh total vezes um custo só."""
+    energia = None
+    for i in itens:
+        energia = _somar_energia(energia, i["energia"])
+    total = _resultado(sum(i["venda"] for i in itens), sum(i["kwh"] for i in itens), pct, energia)
+    if all("sessoes" in i for i in itens):
+        total["sessoes"] = sum(i["sessoes"] for i in itens)
+    return total
+
+
+def _resultado(venda, kwh, pct, energia=None):
+    """Operador e margem bruta de um total (nunca gravados). `energia` já vem
+    calculada (posto a posto, faixa a faixa); None = custo não informado."""
     venda = Decimal(str(venda or 0))
     kwh = Decimal(str(kwh or 0))
     operador = venda * Decimal(str(pct)) / Decimal("100")
-    energia = (kwh * Decimal(str(custo_kwh))) if custo_kwh is not None else None
+    energia = Decimal(str(energia)) if energia is not None else None
     mb = venda - operador - (energia or Decimal("0"))
     return {
         "venda": venda,
@@ -508,11 +611,17 @@ def _projecao_mes(cur, cod_empresa, ano, mes):
                COALESCE(SUM(energia_kwh) FILTER (WHERE data <= %(corte)s
                                                    AND data >= %(inicio)s), 0) AS kwh,
                COALESCE(SUM(valor_final) FILTER (WHERE data <= %(corte)s
-                                                   AND data >= %(inicio)s), 0) AS venda
+                                                   AND data >= %(inicio)s), 0) AS venda,
+               COUNT(*) FILTER (WHERE energia_kwh > 0 AND data <= %(corte)s
+                                  AND data >= %(inicio)s AND {SQL_PONTA}) AS sessoes_ponta,
+               COALESCE(SUM(energia_kwh) FILTER (WHERE data <= %(corte)s
+                                   AND data >= %(inicio)s AND {SQL_PONTA}), 0) AS kwh_ponta,
+               COALESCE(SUM(valor_final) FILTER (WHERE data <= %(corte)s
+                                   AND data >= %(inicio)s AND {SQL_PONTA}), 0) AS venda_ponta
         FROM eletropostos_sessoes
         WHERE cod_empresa = %(emp)s AND data <= %(fim)s
         GROUP BY cod_filial
-    """, {"emp": cod_empresa, "corte": corte, "inicio": inicio_mes, "fim": fim_mes})
+    """.replace("{SQL_PONTA}", SQL_PONTA), {"emp": cod_empresa, "corte": corte, "inicio": inicio_mes, "fim": fim_mes})
 
     postos = {}
     for r in cur.fetchall():
@@ -527,6 +636,9 @@ def _projecao_mes(cur, cod_empresa, ano, mes):
             "sessoes": int(r["sessoes"]),
             "kwh": Decimal(r["kwh"]),
             "venda": Decimal(r["venda"]),
+            "sessoes_ponta": int(r["sessoes_ponta"]),
+            "kwh_ponta": Decimal(r["kwh_ponta"]),
+            "venda_ponta": Decimal(r["venda_ponta"]),
             "dias_base": dias_base,
             "dias_mes": dias_mes,
             "fator": fator,
@@ -575,15 +687,19 @@ def eletropostos_sinteticas():
     try:
         meses = _meses_com_venda(cur, cod_empresa)
         parametros = _parametros(cur, cod_empresa)
+        custos_postos = _custos_postos(cur, cod_empresa)
         nomes = _nomes_filiais(cur, cod_empresa)
 
-        cur.execute("""
+        cur.execute(f"""
             SELECT EXTRACT(YEAR FROM data)::int AS ano,
                    EXTRACT(MONTH FROM data)::int AS mes,
                    cod_filial,
                    COUNT(*) FILTER (WHERE energia_kwh > 0) AS sessoes,
                    SUM(energia_kwh) AS kwh,
                    SUM(valor_final) AS venda,
+                   COUNT(*) FILTER (WHERE energia_kwh > 0 AND {SQL_PONTA}) AS sessoes_ponta,
+                   COALESCE(SUM(energia_kwh) FILTER (WHERE {SQL_PONTA}), 0) AS kwh_ponta,
+                   COALESCE(SUM(valor_final) FILTER (WHERE {SQL_PONTA}), 0) AS venda_ponta,
                    MAX(data) AS ultima
             FROM eletropostos_sessoes
             WHERE cod_empresa = %s
@@ -626,19 +742,22 @@ def eletropostos_sinteticas():
     # Valores mensais por posto: o mês projetado entra com a projeção.
     sessoes, kwh, venda, mb = {}, {}, {}, {}
     for chave in meses:
-        pct, custo = _parametro_do_mes(parametros, *chave)
+        pct, _ = _parametro_do_mes(parametros, *chave)
         for c in colunas:
             r = realizado.get((chave, c))
             if not r:
                 continue
+            custos = _custo_do_posto(parametros, custos_postos, *chave, c)
             if chave == mes_projetado and c in projecao["postos"]:
                 p = projecao["postos"][c]
                 v_kwh, v_venda = p["kwh"] * p["fator"], p["venda"] * p["fator"]
+                v_kwh_ponta = p["kwh_ponta"] * p["fator"]
                 v_sessoes = Decimal(p["sessoes"]) * p["fator"]
             else:
                 v_kwh, v_venda = Decimal(r["kwh"]), Decimal(r["venda"])
+                v_kwh_ponta = Decimal(r["kwh_ponta"])
                 v_sessoes = Decimal(r["sessoes"])
-            res = _resultado(v_venda, v_kwh, pct, custo)
+            res = _resultado(v_venda, v_kwh, pct, _energia(v_kwh, v_kwh_ponta, custos))
             sessoes[(chave, c)] = v_sessoes
             kwh[(chave, c)] = res["kwh"]
             venda[(chave, c)] = res["venda"]
@@ -653,37 +772,51 @@ def eletropostos_sinteticas():
     ]
 
     # Resumo do mês escolhido: realizado (até ontem, no mês projetado) e projeção.
-    pct, custo = _parametro_do_mes(parametros, ano, mes)
+    pct, _ = _parametro_do_mes(parametros, ano, mes)
     eh_projetado = (ano, mes) == mes_projetado
     # Um item por coluna das grades de cima (mesmos postos, mesma ordem), para
     # o resumo ficar alinhado com elas; posto sem venda no mês sai zerado.
     resumo = []
+    faixas = []   # ponta × fora da ponta, por posto, no realizado do resumo
+    custos_mes = []
     for c in colunas:
+        custos = _custo_do_posto(parametros, custos_postos, ano, mes, c)
+        custos_mes.append({"nome": nomes.get(c, c), "fora": custos[0], "ponta": custos[1]})
         r = realizado.get(((ano, mes), c))
         if not r:
-            real = _resultado(0, 0, pct, custo)
+            real = _resultado(0, 0, pct, None)
             real["sessoes"] = 0
             resumo.append({"cod_filial": c, "nome": nomes.get(c, c), "real": real, "proj": None})
+            faixas.append(_faixas(0, 0, 0, 0, 0, 0, pct, custos))
             continue
         if eh_projetado and c in projecao["postos"]:
             p = projecao["postos"][c]
-            real = _resultado(p["venda"], p["kwh"], pct, custo)
+            base = (p["sessoes"], p["kwh"], p["venda"], p["sessoes_ponta"], p["kwh_ponta"], p["venda_ponta"])
+            real = _resultado(p["venda"], p["kwh"], pct, _energia(p["kwh"], p["kwh_ponta"], custos))
             real["sessoes"] = p["sessoes"]
-            proj = _resultado(p["venda"] * p["fator"], p["kwh"] * p["fator"], pct, custo)
-            proj["sessoes"] = Decimal(p["sessoes"]) * p["fator"]
+            f = p["fator"]
+            proj = _resultado(p["venda"] * f, p["kwh"] * f, pct,
+                              _energia(p["kwh"] * f, p["kwh_ponta"] * f, custos))
+            proj["sessoes"] = Decimal(p["sessoes"]) * f
         else:
-            real = _resultado(r["venda"], r["kwh"], pct, custo)
+            base = (int(r["sessoes"]), r["kwh"], r["venda"], int(r["sessoes_ponta"]),
+                    r["kwh_ponta"], r["venda_ponta"])
+            real = _resultado(r["venda"], r["kwh"], pct, _energia(r["kwh"], r["kwh_ponta"], custos))
             real["sessoes"] = int(r["sessoes"])
             proj = None
         resumo.append({"cod_filial": c, "nome": nomes.get(c, c), "real": real, "proj": proj})
+        faixas.append(_faixas(*base, pct, custos))
 
     def _somar(chave):
         itens = [l[chave] for l in resumo if l[chave]]
         if not itens:
             return None
-        total = _resultado(sum(i["venda"] for i in itens), sum(i["kwh"] for i in itens), pct, custo)
-        total["sessoes"] = sum(i["sessoes"] for i in itens)
-        return total
+        return _somar_resultados(itens, pct)
+
+    total_faixas = {k: _somar_resultados([f[k] for f in faixas], pct) for k in ("ponta", "fora")}
+    for k in ("ponta", "fora"):
+        t = total_faixas[k]
+        t["custo_kwh"] = (t["energia"] / t["kwh"]) if t["energia"] is not None and t["kwh"] else None
 
     # Quadro PROJEÇÃO / RESULTADO FINAL, no desenho do das Vendas Sintéticas de
     # combustíveis. "Por dia" divide pelos dias de operação do mês: do 1º dia
@@ -724,7 +857,11 @@ def eletropostos_sinteticas():
         eh_projetado=eh_projetado,
         projecao=projecao if eh_projetado else None,
         pct_operador=pct,
-        custo_kwh=custo,
+        custos_mes=custos_mes,
+        colunas_faixas=[{"cod": c, "nome": nomes.get(c, str(c)), "f": f}
+                        for c, f in zip(colunas, faixas)],
+        total_faixas=total_faixas,
+        metricas_faixa=METRICAS_FAIXA,
         fmt=_fmt,
         metricas=METRICAS_RESUMO,
         metricas_proj=METRICAS_PROJECAO,
@@ -768,7 +905,9 @@ def eletropostos_api_detalhe():
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         nomes = _nomes_filiais(cur, cod_empresa)
-        pct, custo = _parametro_do_mes(_parametros(cur, cod_empresa), ano, mes)
+        parametros = _parametros(cur, cod_empresa)
+        custos_postos = _custos_postos(cur, cod_empresa)
+        pct, _ = _parametro_do_mes(parametros, ano, mes)
         alvo = f"{filial} · {nomes.get(filial, filial)}" if filial else "Todos os eletropostos"
         filtro = "AND cod_filial = %(filial)s" if filial else ""
         params = {"emp": cod_empresa, "ini": inicio, "fim": fim, "filial": filial}
@@ -797,6 +936,7 @@ def eletropostos_api_detalhe():
                     "venda": _num(s_["valor_final"]),
                     "preco_kwh": _num(s_["valor_final"] / s_["energia_kwh"]) if s_["energia_kwh"] else None,
                     "ociosidade": _num(s_["custo_ociosidade"]),
+                    "ponta": _eh_ponta(s_["inicio"]),
                 })
             d = params["dia"]
             return jsonify({
@@ -812,16 +952,29 @@ def eletropostos_api_detalhe():
             })
 
         cur.execute(f"""
-            SELECT data,
+            SELECT data, cod_filial,
                    COUNT(*) FILTER (WHERE energia_kwh > 0) AS sessoes,
                    COUNT(*) FILTER (WHERE energia_kwh = 0) AS sem_energia,
                    SUM(energia_kwh) AS kwh,
-                   SUM(valor_final) AS venda
+                   SUM(valor_final) AS venda,
+                   COALESCE(SUM(energia_kwh) FILTER (WHERE {SQL_PONTA}), 0) AS kwh_ponta
             FROM eletropostos_sessoes
             WHERE cod_empresa = %(emp)s AND data BETWEEN %(ini)s AND %(fim)s {filtro}
-            GROUP BY data ORDER BY data
+            GROUP BY data, cod_filial ORDER BY data
         """, params)
-        dias = cur.fetchall()
+        # Um dia soma vários postos, cada um com o seu custo de energia.
+        por_dia = {}
+        for r in cur.fetchall():
+            d = por_dia.setdefault(r["data"], {"data": r["data"], "sessoes": 0, "sem_energia": 0,
+                                               "kwh": Decimal(0), "venda": Decimal(0), "energia": None})
+            d["sessoes"] += int(r["sessoes"])
+            d["sem_energia"] += int(r["sem_energia"])
+            d["kwh"] += Decimal(r["kwh"] or 0)
+            d["venda"] += Decimal(r["venda"] or 0)
+            d["energia"] = _somar_energia(d["energia"], _energia(
+                r["kwh"], r["kwh_ponta"],
+                _custo_do_posto(parametros, custos_postos, ano, mes, r["cod_filial"])))
+        dias = [por_dia[k] for k in sorted(por_dia)]
 
         meses = _meses_com_venda(cur, cod_empresa)
         projecao = _projecao_mes(cur, cod_empresa, *meses[-1]) if meses else None
@@ -829,15 +982,15 @@ def eletropostos_api_detalhe():
         cur.close()
         conn.close()
 
-    def _linha(sessoes, sem_energia, kwh, venda):
-        r = _resultado(venda, kwh, pct, custo)
+    def _linha(sessoes, sem_energia, kwh, venda, energia):
+        r = _resultado(venda, kwh, pct, energia)
         return {"sessoes": sessoes, "sem_energia": sem_energia,
                 "kwh": _num(r["kwh"]), "venda": _num(r["venda"]), "preco_kwh": _num(r["preco_kwh"]),
                 "operador": _num(r["operador"]), "energia": _num(r["energia"]), "mb": _num(r["mb"])}
 
     linhas = []
     for r in dias:
-        l = _linha(int(r["sessoes"]), int(r["sem_energia"]), r["kwh"] or 0, r["venda"] or 0)
+        l = _linha(r["sessoes"], r["sem_energia"], r["kwh"], r["venda"], r["energia"])
         l.update(dia=r["data"].day, data=r["data"].strftime("%d/%m"),
                  semana=DIAS_SEMANA[r["data"].weekday()], fim_semana=r["data"].weekday() >= 5)
         linhas.append(l)
@@ -848,8 +1001,11 @@ def eletropostos_api_detalhe():
     for l in linhas:
         l["cor"] = cor_excel_51(l[metrica], mn, mx) if l[metrica] else ""
 
+    energia_total = None
+    for r in dias:
+        energia_total = _somar_energia(energia_total, r["energia"])
     total = _linha(sum(r["sessoes"] for r in dias), sum(r["sem_energia"] for r in dias),
-                   sum((r["kwh"] or 0) for r in dias), sum((r["venda"] or 0) for r in dias))
+                   sum(r["kwh"] for r in dias), sum(r["venda"] for r in dias), energia_total)
 
     media = None
     if linhas:
@@ -860,10 +1016,16 @@ def eletropostos_api_detalhe():
 
     proj = None
     if projecao and (ano, mes) == (projecao["fim_mes"].year, projecao["fim_mes"].month):
-        postos = [p for c, p in projecao["postos"].items() if not filial or c == filial]
+        postos = [(c, p) for c, p in projecao["postos"].items() if not filial or c == filial]
         if postos:
+            energia = None
+            for c, p in postos:
+                energia = _somar_energia(energia, _energia(
+                    p["kwh"] * p["fator"], p["kwh_ponta"] * p["fator"],
+                    _custo_do_posto(parametros, custos_postos, ano, mes, c)))
+            postos = [p for _, p in postos]
             r = _resultado(sum(p["venda"] * p["fator"] for p in postos),
-                           sum(p["kwh"] * p["fator"] for p in postos), pct, custo)
+                           sum(p["kwh"] * p["fator"] for p in postos), pct, energia)
             proj = {"sessoes": _num(sum(Decimal(p["sessoes"]) * p["fator"] for p in postos)),
                     "kwh": _num(r["kwh"]), "venda": _num(r["venda"]), "operador": _num(r["operador"]),
                     "energia": _num(r["energia"]), "mb": _num(r["mb"]),
@@ -899,6 +1061,7 @@ def eletropostos_diarias():
     try:
         meses = _meses_com_venda(cur, cod_empresa)
         parametros = _parametros(cur, cod_empresa)
+        custos_postos = _custos_postos(cur, cod_empresa)
         nomes = _nomes_filiais(cur, cod_empresa)
         postos = _postos(cur, cod_empresa)
 
@@ -918,7 +1081,8 @@ def eletropostos_diarias():
                    COUNT(*) FILTER (WHERE energia_kwh = 0) AS sem_energia,
                    SUM(energia_kwh) AS kwh,
                    SUM(valor_final) AS venda,
-                   SUM(custo_ociosidade) AS ociosidade
+                   SUM(custo_ociosidade) AS ociosidade,
+                   COALESCE(SUM(energia_kwh) FILTER (WHERE {SQL_PONTA}), 0) AS kwh_ponta
             FROM eletropostos_sessoes
             WHERE cod_empresa = %(emp)s AND data BETWEEN %(ini)s AND %(fim)s
               {filtro_filial}
@@ -945,14 +1109,25 @@ def eletropostos_diarias():
         cur.close()
         conn.close()
 
-    pct, custo = _parametro_do_mes(parametros, ano, mes)
+    pct, _ = _parametro_do_mes(parametros, ano, mes)
     anterior, seguinte = _mes_anterior(ano, mes), _mes_seguinte(ano, mes)
+    custos_mes = [
+        {"nome": nomes.get(int(p["cod_filial"]), p["cod_filial"]),
+         **dict(zip(("fora", "ponta"),
+                    _custo_do_posto(parametros, custos_postos, ano, mes, p["cod_filial"])))}
+        for p in postos if p["ativo"] and (not filial or p["cod_filial"] == filial)
+    ]
 
-    # Por dia (todos os postos filtrados somados)
-    por_dia = defaultdict(lambda: {"sessoes": 0, "sem_energia": 0, "kwh": 0, "venda": 0, "ociosidade": 0})
-    por_posto = defaultdict(lambda: {"sessoes": 0, "sem_energia": 0, "kwh": 0, "venda": 0, "ociosidade": 0})
+    # Por dia (todos os postos filtrados somados). A energia é somada posto a
+    # posto: cada um tem o seu custo.
+    vazio = lambda: {"sessoes": 0, "sem_energia": 0, "kwh": 0, "venda": 0, "ociosidade": 0, "energia": None}
+    por_dia = defaultdict(vazio)
+    por_posto = defaultdict(vazio)
     for r in diarios:
+        energia = _energia(r["kwh"], r["kwh_ponta"],
+                           _custo_do_posto(parametros, custos_postos, ano, mes, r["cod_filial"]))
         for alvo in (por_dia[r["data"]], por_posto[int(r["cod_filial"])]):
+            alvo["energia"] = _somar_energia(alvo["energia"], energia)
             alvo["sessoes"] += int(r["sessoes"])
             alvo["sem_energia"] += int(r["sem_energia"])
             alvo["kwh"] += Decimal(r["kwh"] or 0)
@@ -960,7 +1135,7 @@ def eletropostos_diarias():
             alvo["ociosidade"] += Decimal(r["ociosidade"] or 0)
 
     def _linha(soma):
-        res = _resultado(soma["venda"], soma["kwh"], pct, custo)
+        res = _resultado(soma["venda"], soma["kwh"], pct, soma["energia"])
         res.update(sessoes=soma["sessoes"], sem_energia=soma["sem_energia"],
                    ociosidade=soma["ociosidade"])
         return res
@@ -986,10 +1161,11 @@ def eletropostos_diarias():
     for x in dias:
         x["cor"] = cor_excel_51(x["res"]["venda"], mn, mx) if x["res"] and x["res"]["venda"] else ""
 
-    soma_total = {"sessoes": 0, "sem_energia": 0, "kwh": 0, "venda": 0, "ociosidade": 0}
+    soma_total = vazio()
     for soma in por_dia.values():
-        for k in soma_total:
+        for k in ("sessoes", "sem_energia", "kwh", "venda", "ociosidade"):
             soma_total[k] += soma[k]
+        soma_total["energia"] = _somar_energia(soma_total["energia"], soma["energia"])
 
     resumo_postos = [
         {"cod_filial": c, "nome": nomes.get(c, c), "res": _linha(s)}
@@ -1004,6 +1180,7 @@ def eletropostos_diarias():
             "metodo": METODOS_PAGAMENTO.get(s["metodo_pagamento"], s["metodo_pagamento"] or ""),
             "status_pag": STATUS_PAGAMENTO.get(s["status_pagamento"], s["status_pagamento"] or ""),
             "preco_kwh": (s["valor_final"] / s["energia_kwh"]) if s["energia_kwh"] else None,
+            "ponta": _eh_ponta(s["inicio"]),
         })
 
     return render_template(
@@ -1024,7 +1201,7 @@ def eletropostos_diarias():
             "ociosidade": sum(s["custo_ociosidade"] for s in sessoes),
         },
         pct_operador=pct,
-        custo_kwh=custo,
+        custos_mes=custos_mes,
         fmt=_fmt,
         url_voltar=url_for("vendas.menu_eletropostos"),
     )
@@ -1064,6 +1241,7 @@ def eletropostos_configurar():
         """, (cod_empresa,))
         filiais = cur.fetchall()
         parametros = list(reversed(_parametros(cur, cod_empresa)))
+        custos_postos = _custos_postos(cur, cod_empresa)
     finally:
         cur.close()
         conn.close()
@@ -1075,6 +1253,7 @@ def eletropostos_configurar():
         sessoes_por_filial=sessoes_por_filial,
         filiais=filiais,
         parametros=parametros,
+        custos_postos=custos_postos,
         meses=MESES,
         ano_atual=_hoje().year,
         mes_atual=_hoje().month,
@@ -1180,6 +1359,57 @@ def _salvar_configuracao(cur, cod_empresa, acao, form):
             VALUES (%s, %s, %s, %s, %s)
         """, (cod_empresa, vigencia, pct, custo, observacao))
         return "Vigência incluída."
+
+    if acao == "salvar_custo":
+        id_custo = form.get("id_eletroposto_custo", type=int)
+        cod_filial = form.get("cod_filial", type=int)
+        ano = form.get("ano", type=int)
+        mes = form.get("mes", type=int)
+        if not cod_filial:
+            raise ValueError("Escolha o posto.")
+        if not ano or not mes or not (1 <= mes <= 12) or not (2000 <= ano <= 2100):
+            raise ValueError("Informe o mês e o ano de início da vigência.")
+        fora = _numero(form.get("custo_kwh_energia"))
+        if fora is None or fora < 0:
+            raise ValueError("Informe o custo do kWh fora da ponta (ou o único, se a tarifa não separa).")
+        ponta_txt = (form.get("custo_kwh_ponta") or "").strip()
+        ponta = _numero(ponta_txt) if ponta_txt else None
+        if ponta is not None and ponta < 0:
+            raise ValueError("O custo da ponta não pode ser negativo.")
+        observacao = (form.get("observacao") or "").strip() or None
+        vigencia = date(ano, mes, 1)
+        cur.execute("""
+            SELECT 1 FROM eletropostos_custos_energia
+            WHERE cod_empresa = %s AND cod_filial = %s AND vigencia = %s
+              AND id_eletroposto_custo IS DISTINCT FROM %s
+        """, (cod_empresa, cod_filial, vigencia, id_custo))
+        if cur.fetchone():
+            raise ValueError(f"Esse posto já tem custo a partir de {mes:02d}/{ano}: edite o existente.")
+        if id_custo:
+            cur.execute("""
+                UPDATE eletropostos_custos_energia
+                   SET cod_filial = %s, vigencia = %s, custo_kwh_energia = %s,
+                       custo_kwh_ponta = %s, observacao = %s, atualizado_em = now()
+                 WHERE id_eletroposto_custo = %s AND cod_empresa = %s
+            """, (cod_filial, vigencia, fora, ponta, observacao, id_custo, cod_empresa))
+            if cur.rowcount == 0:
+                raise ValueError("Custo não encontrado.")
+            return "Custo do posto atualizado."
+        cur.execute("""
+            INSERT INTO eletropostos_custos_energia
+                (cod_empresa, cod_filial, vigencia, custo_kwh_energia, custo_kwh_ponta, observacao)
+            VALUES (%s, %s, %s, %s, %s, %s)
+        """, (cod_empresa, cod_filial, vigencia, fora, ponta, observacao))
+        return "Custo do posto incluído."
+
+    if acao == "excluir_custo":
+        cur.execute("""
+            DELETE FROM eletropostos_custos_energia
+            WHERE id_eletroposto_custo = %s AND cod_empresa = %s
+        """, (form.get("id_eletroposto_custo", type=int), cod_empresa))
+        if cur.rowcount == 0:
+            raise ValueError("Custo não encontrado.")
+        return "Custo do posto excluído."
 
     if acao == "excluir_parametro":
         cur.execute("""

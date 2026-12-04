@@ -139,12 +139,12 @@
          + JSON.stringify(eldMes) + ')\'>← Voltar ao mês</button></div>';
     }
     if (!d.linhas.length) return h + '<div class="eld-vazio">Sem recargas nesse dia.</div>';
-    h += '<table class="eld-grade"><tr><th>Início</th><th>Fim</th><th>Duração</th><th class="esq">Posto</th>'
+    h += '<table class="eld-grade"><tr><th>Início</th><th>Faixa</th><th>Fim</th><th>Duração</th><th class="esq">Posto</th>'
        + "<th>Conector</th><th>kWh</th><th>Pagamento</th><th>Situação</th><th>Pré-autorizado R$</th>"
        + "<th>Cliente pagou R$</th><th>R$/kWh</th><th>Ociosidade R$</th></tr>";
     for (const l of d.linhas) {
       h += "<tr" + (l.kwh ? "" : ' class="zerada"') + ">";
-      h += "<td>" + l.inicio + "</td><td>" + l.fim + "</td><td>" + eldEsc(l.duracao) + "</td>";
+      h += "<td>" + l.inicio + "</td><td>" + (l.ponta ? '<span style="background:#fde2e2;color:#b71c1c;font-weight:700;padding:1px 6px;border-radius:8px;font-size:11px">PONTA</span>' : "") + "</td><td>" + l.fim + "</td><td>" + eldEsc(l.duracao) + "</td>";
       h += '<td class="esq">' + eldEsc(l.posto) + "</td><td>" + eldEsc(l.conector) + "</td>";
       h += '<td class="n">' + eldNum(l.kwh, 1) + "</td><td>" + eldEsc(l.pagamento) + "</td><td>" + eldEsc(l.situacao) + "</td>";
       h += '<td class="n">' + (l.pre_autorizado ? eldNum(l.pre_autorizado, 2) : "") + "</td>";
@@ -152,7 +152,7 @@
       h += '<td class="n">' + (l.ociosidade ? eldNum(l.ociosidade, 2) : "") + "</td></tr>";
     }
     const comEnergia = d.linhas.filter(l => l.kwh).length, semEnergia = d.linhas.length - comEnergia;
-    h += '<tr class="total"><td colspan="5" class="esq">TOTAL — ' + comEnergia + " sessões"
+    h += '<tr class="total"><td colspan="6" class="esq">TOTAL — ' + comEnergia + " sessões"
        + (semEnergia ? " (+" + semEnergia + " sem energia)" : "") + "</td>"
        + '<td class="n">' + eldNum(d.total.kwh, 1) + '</td><td colspan="3"></td>'
        + '<td class="n">' + eldNum(d.total.venda, 2) + '</td><td class="n">'
