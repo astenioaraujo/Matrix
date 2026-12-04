@@ -29,10 +29,12 @@
     border-bottom: 1px solid #cfcfcf; text-align: right;
   }
   .resumo-linha.clicavel:hover { outline-offset: 0; }
-  .quadros-topo { display: flex; gap: 28px; align-items: flex-start; margin: 36px 0 6px; }
+  .quadros-topo { display: flex; gap: 84px; align-items: flex-start; margin: 36px 0 6px; }
   .quadros-topo .resumo-projecao { margin: 0; }
   /* 12 meses: o mesmo quadro, em tom apagado — é uma régua, não um número do mês */
-  .resumo-12m { border-color: #bdbdbd; }
+  /* Uma coluna só: as linhas são as mesmas do quadro ao lado */
+  .resumo-12m { border-color: #bdbdbd; width: 200px; }
+  .resumo-12m .resumo-topo, .resumo-12m .resumo-linha { grid-template-columns: 1fr; }
   .resumo-12m .resumo-topo div { background: #c8e6c9; color: #2e7d32; border-bottom-color: #bdbdbd; }
   .resumo-12m .resumo-linha .rotulo { color: #9e9e9e; }
   .resumo-12m .resumo-linha .valor { background: #f0f0f0; color: #9e9e9e; }
@@ -88,10 +90,9 @@
     {% endfor %}
   </div>
   <div class="resumo-projecao resumo-12m">
-    <div class="resumo-topo"><div>12 MESES</div><div>{{ quadro.periodo }} × 12</div></div>
+    <div class="resumo-topo"><div>12 MESES</div></div>
     {% for rotulo, valor, casas in quadro.anual %}
-    <div class="resumo-linha">
-      <div class="rotulo">{{ rotulo }}</div>
+    <div class="resumo-linha" title="{{ rotulo }} × 12">
       <div class="valor">{{ fmt(valor, casas) }}</div>
     </div>
     {% endfor %}
