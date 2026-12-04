@@ -37,11 +37,8 @@
     </div>
 
     {% if resultado.ignoradas %}
-    <div class="aviso aviso-amarelo">
-      <strong>Eletroposto sem cadastro — sessões ignoradas:</strong>
-      <ul>{% for nome, n in resultado.ignoradas.items() %}<li>“{{ nome }}”: {{ n }} sessão(ões)</li>{% endfor %}</ul>
-      Cadastre o texto em Configurações e importe o arquivo de novo.
-    </div>
+    <div class="nota">Ignorados (eletroposto fora do cadastro):
+      {% for nome, n in resultado.ignoradas.items() %}{{ nome }} — {{ n }} sessão(ões){% if not loop.last %}; {% endif %}{% endfor %}.</div>
     {% endif %}
 
     {% if resultado.erros %}

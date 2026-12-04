@@ -771,6 +771,21 @@ def eletropostos_sinteticas():
         {"titulo": "MB", "chave": "mb", "linhas": _grade(meses, colunas, mb, projetados), "casas": 2},
     ]
 
+    # Rodapé de cada quadro: TOTAL dos meses e MÉDIA por mês (o mês em
+    # andamento entra com a projeção, como está na grade). A média de cada
+    # posto divide pelos meses em que ele teve venda.
+    for g in grades:
+        n_meses = len(g["linhas"])
+        totais, medias = [], []
+        for i in range(len(colunas)):
+            vals = [l["valores"][i] for l in g["linhas"] if l["valores"][i] is not None]
+            totais.append(sum(vals) if vals else None)
+            medias.append(sum(vals) / len(vals) if vals else None)
+        geral = [l["total"] for l in g["linhas"] if l["total"] is not None]
+        g["rodape_total"] = {"valores": totais, "total": sum(geral) if geral else None}
+        g["rodape_media"] = {"valores": medias,
+                             "total": (sum(geral) / n_meses) if geral and n_meses else None}
+
     # Resumo do mês escolhido: realizado (até ontem, no mês projetado) e projeção.
     pct, _ = _parametro_do_mes(parametros, ano, mes)
     eh_projetado = (ano, mes) == mes_projetado
@@ -841,6 +856,10 @@ def eletropostos_sinteticas():
                 # do cliente, 03/12/2026) — para voltar, readicionar aqui.
             ],
         }
+        # Ao lado, o mesmo mês × 12: uma régua de quanto o eletroposto faria
+        # no ano no ritmo atual. Só leitura, nada gravado.
+        quadro["anual"] = [(rotulo, valor * 12 if valor is not None else None, casas)
+                           for rotulo, valor, casas, _ in quadro["linhas"]]
 
     return render_template(
         "eletropostos/sinteticas.html",
