@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 34px; font-weight: 800; margin-bottom: 10px; }
+  .empresa { font-size: 22px; margin-bottom: 14px; }
+  .explica { color: #555; max-width: 760px; margin-bottom: 18px; line-height: 1.45; }
+  table.grade { border-collapse: collapse; font-size: 14px; background: #fff; min-width: 560px; }
+  table.grade th, table.grade td { border: 1px solid #d0d0d0; padding: 7px 10px; white-space: nowrap; }
+  table.grade th { background: #e9e9e9; font-weight: 800; text-align: left; }
+  table.grade tr.aprovador td { background: #e8f5e9; font-weight: 700; }
+  .centro { text-align: center; }
+  .email { color: #777; font-weight: 400; }
+  .super { font-size: 12px; color: #6a1b9a; font-weight: 700; }
+  input[type="checkbox"] { width: 18px; height: 18px; cursor: pointer; }
+</style>
+
+<div class="pagina-titulo">Aprovadores de Despesas</div>
+<div class="empresa"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div style="padding:10px 14px;border-radius:8px;margin-bottom:15px;font-weight:600;max-width:760px;
+                {% if category == 'success' %}background:#e6f4ea;color:#1e6b34;{% else %}background:#fdeaea;color:#9f2f2f;{% endif %}">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
+
+<div class="explica">
+  Quem estiver marcado aqui vê, em <strong>Consultar Despesas</strong>, a caixinha de aprovação habilitada no
+  começo de cada lançamento. Marcar também libera o acesso à Consultar Despesas. Despesa aprovada não pode ser
+  alterada nem excluída no Lançar — para corrigir, quem aprovou tira a aprovação.
+</div>
+
+<table class="grade">
+  <thead>
+    <tr><th class="centro">Aprova</th><th>Usuário</th></tr>
+  </thead>
+  <tbody>
+    {% for u in usuarios %}
+    <tr class="{{ 'aprovador' if u.aprovador }}">
+      <td class="centro">
+        <form method="post" style="margin:0;">
+          <input type="hidden" name="id_usuario" value="{{ u.id_usuario }}">
+          <input type="hidden" name="aprovador" value="{{ '0' if u.aprovador else '1' }}">
+          <input type="checkbox" {% if u.aprovador %}checked{% endif %} onchange="this.form.submit()"
+                 title="{{ 'Tirar de aprovador' if u.aprovador else 'Tornar aprovador' }}">
+        </form>
+      </td>
+      <td>
+        {{ u.nome }} <span class="email">{{ u.email or '' }}</span>
+        {% if u.tipo_global == 'superusuario' %}<span class="super">· superusuário (aprova sempre)</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% endblock %}

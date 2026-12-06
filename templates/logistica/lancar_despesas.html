@@ -27,7 +27,7 @@
   .btn-novo:hover { filter: brightness(0.95); }
 
   /* Grade no padrão Excel do matricial. */
-  .grade-wrap { max-width: 1300px; overflow-x: auto; }
+  .grade-wrap { overflow-x: auto; }
   table.grade { border-collapse: collapse; width: 100%; font-size: 13px; background: #fff; }
   table.grade th, table.grade td { border: 1px solid #d0d0d0; padding: 5px 7px; white-space: nowrap; }
   table.grade th { background: #e9e9e9; font-weight: 800; text-align: left; position: sticky; top: 0; }
@@ -35,6 +35,7 @@
   table.grade tbody tr:hover td { background: #fff8dc; }
   table.grade td.num, table.grade th.num { text-align: right; }
   table.grade td.obs { white-space: normal; min-width: 160px; color: #444; }
+  table.grade td.valor { font-weight: 800; }
   table.grade tfoot td { background: #fff3c4; font-weight: 800; }
   .conta-num {
     display: inline-block; min-width: 20px; padding: 1px 5px; margin-right: 5px; border-radius: 5px;
@@ -43,7 +44,30 @@
   .anexo-link { text-decoration: none; margin-right: 4px; font-size: 15px; cursor: pointer; }
   .acoes button { border: 1px solid #bbb; background: #fff; border-radius: 6px; cursor: pointer; padding: 3px 7px; }
   .acoes .excluir { border-color: #b00020; color: #b00020; }
+  table.grade.dia td.aprov { text-align: center; color: #2e7d32; font-weight: 900; font-size: 15px; }
+  table.grade.dia tbody tr.aprovada td { background: #e3f4e5 !important; }
+  .selo-aprovada { color: #2e7d32; font-weight: 800; font-size: 12px; white-space: nowrap; }
+  .acoes .editar { border-color: #1565c0; color: #1565c0; font-weight: 700; }
   .sem-dados { padding: 16px; color: #666; font-weight: 700; }
+
+  /* Resumo do mês: os dias já lançados, acima da grade do dia. */
+  .secao-titulo { font-size: 19px; font-weight: 800; margin: 0 0 8px; color: #333; }
+  .secao-titulo .sub { font-size: 14px; font-weight: 600; color: #777; margin-left: 6px; }
+  .resumo-mes { margin-bottom: 34px; display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; }
+  table.grade.resumo tbody tr.conta-atual td { background: #fff3c4; font-weight: 800; }
+  table.grade.resumo tbody tr.conta-atual td:first-child { box-shadow: inset 4px 0 0 #a67c00; }
+  table.grade.resumo tr.esmaecida td { color: #aaa; }
+  .filtro-ativo {
+    display: inline-flex; align-items: center; gap: 8px; margin-left: 10px; padding: 3px 10px;
+    border-radius: 14px; background: #fff3c4; border: 1px solid #e0c060; font-size: 14px; font-weight: 700; color: #6b5000;
+  }
+  .filtro-ativo a { color: #b00020; text-decoration: none; font-weight: 900; }
+  table.grade.resumo { width: auto; min-width: 460px; }
+  table.grade.resumo td { cursor: pointer; }
+  table.grade.resumo td a { color: inherit; text-decoration: none; display: block; }
+  table.grade.resumo tbody tr.dia-atual td { background: #fff3c4; font-weight: 800; }
+  table.grade.resumo tbody tr.dia-atual td:first-child { box-shadow: inset 4px 0 0 #a67c00; }
+  .lancamentos-dia { border-top: 2px solid #e0d3a8; padding-top: 18px; }
 
   /* Formulário (janela) */
   .janela-fundo {
@@ -113,26 +137,112 @@
 {% endwith %}
 
 <form method="get" class="barra-data" id="formData">
-  <a class="btn-data-nav" href="{{ url_for('logistica.lancar_despesas', data=data_anterior.isoformat()) }}" title="Dia anterior">←</a>
+  <a class="btn-data-nav" href="{{ url_for('logistica.lancar_despesas', data=data_anterior.isoformat(), conta=conta_sel) }}" title="Dia anterior">←</a>
   <input type="date" name="data" id="data" value="{{ data_sel.isoformat() }}" onchange="this.form.submit()">
-  <a class="btn-data-nav" href="{{ url_for('logistica.lancar_despesas', data=data_proxima.isoformat()) }}" title="Próximo dia">→</a>
+  {% if conta_sel %}<input type="hidden" name="conta" value="{{ conta_sel }}">{% endif %}
+  <a class="btn-data-nav" href="{{ url_for('logistica.lancar_despesas', data=data_proxima.isoformat(), conta=conta_sel) }}" title="Próximo dia">→</a>
   <span class="dia-semana">{{ dia_semana }}</span>
-  <button type="button" class="btn-novo" onclick="abrirForm(null)">+ Lançar Despesa</button>
 </form>
 
+<div class="resumo-mes">
+<div>
+  <div class="secao-titulo">Resumo de {{ nome_mes }}<span class="sub">dias com lançamento — clique no dia para abri-lo</span></div>
+  <div class="grade-wrap">
+    <table class="grade resumo">
+      <thead>
+        <tr>
+          <th>Data</th>
+          <th>Dia da semana</th>
+          <th class="num">Lançamentos</th>
+          <th class="num">Total (R$)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in resumo_mes %}
+        {% set url_dia = url_for('logistica.lancar_despesas', data=r.data.isoformat()) %}
+        <tr class="{{ 'dia-atual' if r.data == data_sel }}" onclick="location.href='{{ url_dia }}'">
+          <td><a href="{{ url_dia }}">{{ r.data.strftime('%d/%m/%Y') }}</a></td>
+          <td>{{ r.dia_semana }}</td>
+          <td class="num">{{ r.quantidade }}</td>
+          <td class="num">{{ r.total|br }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="sem-dados">Nenhuma despesa lançada em {{ nome_mes }}.</td></tr>
+        {% endfor %}
+      </tbody>
+      {% if resumo_mes %}
+      <tfoot>
+        <tr>
+          <td colspan="2">TOTAL DO MÊS ({{ resumo_mes|length }} dia{{ 's' if resumo_mes|length != 1 }})</td>
+          <td class="num">{{ resumo_qtd }}</td>
+          <td class="num">{{ resumo_total|br }}</td>
+        </tr>
+      </tfoot>
+      {% endif %}
+    </table>
+  </div>
+</div>
+
+<div>
+  <div class="secao-titulo">Resumo por conta<span class="sub">{{ nome_mes }} — clique na conta para filtrar os lançamentos</span></div>
+  <div class="grade-wrap">
+    <table class="grade resumo">
+      <thead>
+        <tr>
+          <th>Conta</th>
+          <th class="num">Lançamentos</th>
+          <th class="num">Total (R$)</th>
+          <th class="num">%</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in resumo_contas %}
+        {# Clicar na conta já filtrada tira o filtro. #}
+        {% set url_conta = url_for('logistica.lancar_despesas', data=data_sel.isoformat(), conta=(None if c.numero == conta_sel else c.numero)) %}
+        <tr class="{{ 'conta-atual' if c.numero == conta_sel }}{{ ' esmaecida' if conta_sel and c.numero != conta_sel }}"
+            onclick="location.href='{{ url_conta }}'" title="{{ 'Tirar o filtro' if c.numero == conta_sel else 'Mostrar só esta conta' }}">
+          <td><a href="{{ url_conta }}"><span class="conta-num">{{ c.numero }}</span>{{ c.nome }}</a></td>
+          <td class="num">{{ c.quantidade }}</td>
+          <td class="num">{{ c.total|br }}</td>
+          <td class="num">{{ '%.1f'|format((c.total / resumo_total * 100) if resumo_total else 0)|replace('.', ',') }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="sem-dados">Nenhuma despesa lançada em {{ nome_mes }}.</td></tr>
+        {% endfor %}
+      </tbody>
+      {% if resumo_contas %}
+      <tfoot>
+        <tr>
+          <td>TOTAL DO MÊS</td>
+          <td class="num">{{ resumo_qtd }}</td>
+          <td class="num">{{ resumo_total|br }}</td>
+          <td class="num">100,0</td>
+        </tr>
+      </tfoot>
+      {% endif %}
+    </table>
+  </div>
+</div>
+</div>
+
+<div class="lancamentos-dia">
+<div style="margin-bottom: 14px;"><button type="button" class="btn-novo" onclick="abrirForm(null)">+ Lançar Despesa</button></div>
+<div class="secao-titulo">{% if conta_sel %}Lançamentos de {{ nome_mes }}<span class="filtro-ativo">Só a conta {{ conta_sel_nome }} <a href="{{ url_for('logistica.lancar_despesas', data=data_sel.isoformat()) }}" title="Tirar o filtro">✕</a></span>{% else %}Lançamentos de {{ data_sel.strftime('%d/%m/%Y') }} - {{ dia_semana }}{% endif %}</div>
 <div class="grade-wrap">
-  <table class="grade">
+  <table class="grade dia">
     <thead>
       <tr>
+        <th title="Aprovada">✔</th>
+        {% if conta_sel %}<th>Data</th>{% endif %}
         <th>Motorista</th>
-        <th>Cavalo</th>
-        <th>Carreta</th>
         <th>Conta</th>
         <th>Descritivo</th>
+        <th>Cavalo</th>
+        <th>Carreta</th>
         <th>Paga por</th>
+        <th class="num">Valor (R$)</th>
         <th>Local</th>
         <th>Observação</th>
-        <th class="num">Valor (R$)</th>
         <th>Anexos</th>
         <th>Lançado por</th>
         <th></th>
@@ -140,16 +250,18 @@
     </thead>
     <tbody>
       {% for d in despesas %}
-      <tr>
+      <tr class="{{ 'aprovada' if d.aprovada }}">
+        <td class="aprov" title="{% if d.aprovada %}Aprovada por {{ d.nome_aprovou or '' }} em {{ d.aprovada_em_br.strftime('%d/%m/%Y %H:%M') if d.aprovada_em_br else '' }}{% else %}Não aprovada{% endif %}">{{ '✔' if d.aprovada }}</td>
+        {% if conta_sel %}<td><a href="{{ url_for('logistica.lancar_despesas', data=d.data_despesa.isoformat()) }}" title="Abrir o dia">{{ d.data_despesa.strftime('%d/%m/%Y') }}</a></td>{% endif %}
         <td>{{ d.motorista or '' }}</td>
-        <td>{{ d.cavalo or '' }}</td>
-        <td>{{ d.carreta or '' }}</td>
         <td><span class="conta-num">{{ d.conta_numero }}</span>{{ d.conta_nome }}</td>
         <td>{{ d.descritivo or '' }}</td>
+        <td>{{ d.cavalo or '' }}</td>
+        <td>{{ d.carreta or '' }}</td>
         <td>{{ rotulo_paga_por.get(d.paga_por, '') }}</td>
+        <td class="num valor">{{ d.valor|br }}</td>
         <td>{% if d.fornecedor_externo %}<span class="local-externo">Fornecedor externo</span>{% elif d.transportadora_propria %}<span class="local-transportadora">Transportadora própria</span>{% elif d.cod_filial %}{{ d.cod_filial }} - {{ d.nome_filial or '' }}{% endif %}</td>
         <td class="obs">{{ d.observacao or '' }}</td>
-        <td class="num">{{ d.valor|br }}</td>
         <td>
           {% for a in d.arquivos %}
             {% if a.tipo == 'pdf' %}
@@ -161,28 +273,34 @@
         </td>
         <td>{{ d.usuario or '' }}</td>
         <td class="acoes">
-          <button type="button" onclick="abrirForm({{ d.id_despesa }})" title="Editar">✎</button>
+          {% if d.aprovada %}
+          <span class="selo-aprovada" title="Despesa aprovada não se altera nem se exclui">Aprovada</span>
+          {% else %}
+          <button type="button" class="editar" onclick="abrirForm({{ d.id_despesa }})" title="Editar este lançamento">✎ Editar</button>
           <form method="post" action="{{ url_for('logistica.excluir_despesa', id_despesa=d.id_despesa) }}" style="display:inline;"
                 onsubmit="return confirmarEnvio(this, 'Excluir esta despesa e os anexos dela?')">
             <input type="hidden" name="data" value="{{ data_sel.isoformat() }}">
+            {% if conta_sel %}<input type="hidden" name="conta" value="{{ conta_sel }}">{% endif %}
             <button type="submit" class="excluir" title="Excluir">🗑</button>
           </form>
+          {% endif %}
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="12" class="sem-dados">Nenhuma despesa lançada neste dia.</td></tr>
+      <tr><td colspan="14" class="sem-dados">{% if conta_sel %}Nenhuma despesa desta conta em {{ nome_mes }}.{% else %}Nenhuma despesa lançada neste dia.{% endif %}</td></tr>
       {% endfor %}
     </tbody>
     {% if despesas %}
     <tfoot>
       <tr>
-        <td colspan="8">TOTAL DO DIA ({{ despesas|length }} lançamento{{ 's' if despesas|length != 1 }})</td>
+        <td colspan="{{ 8 if conta_sel else 7 }}">{{ 'TOTAL DA CONTA NO MÊS' if conta_sel else 'TOTAL DO DIA' }} ({{ despesas|length }} lançamento{{ 's' if despesas|length != 1 }})</td>
         <td class="num">{{ total|br }}</td>
-        <td colspan="3"></td>
+        <td colspan="5"></td>
       </tr>
     </tfoot>
     {% endif %}
   </table>
+</div>
 </div>
 
 <!-- Formulário da despesa -->
@@ -594,7 +712,7 @@
     xhr.onload = function () {
       let r = null;
       try { r = JSON.parse(xhr.responseText); } catch (e) { r = null; }
-      if (r && r.ok) { window.location = r.url; return; }
+      if (r && r.ok) { window.location = r.url{% if conta_sel %} + '&conta={{ conta_sel }}'{% endif %}; return; }
       destravar();
       mostrarErro(r && r.erro ? r.erro : "Não foi possível gravar (resposta inesperada do servidor).", r && r.campo);
     };

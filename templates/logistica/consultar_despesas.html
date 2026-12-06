@@ -22,6 +22,41 @@
   .btn-mes-nav:hover { background: #a5d6a7; }
   .btn-limpar { color: #555; font-weight: 700; margin-left: 6px; }
 
+  /* Período por datas, logo abaixo do mês/ano. */
+  .linha-periodo { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -8px 0 18px; }
+  .linha-periodo label { font-weight: 700; }
+  .linha-periodo input[type="date"] { padding: 7px 9px; border-radius: 8px; border: 1px solid #c7c7c7; font-size: 14px; }
+  .btn-filtrar {
+    padding: 8px 16px; border-radius: 9px; border: none; background: #1565c0; color: #fff; font-weight: 800; cursor: pointer;
+  }
+  .btn-limpar-periodo {
+    padding: 7px 14px; border-radius: 9px; border: 1px solid #999; background: #fff; color: #333;
+    font-weight: 700; text-decoration: none; font-size: 14px;
+  }
+  .periodo-aviso { font-size: 13px; font-weight: 700; color: #1565c0; }
+  /* Com o período por datas valendo, o mês/ano fica apagado. */
+  .mes-apagado { opacity: .35; }
+  .periodo-vale input[type="date"] { border-color: #1565c0; background: #eef5ff; font-weight: 700; }
+
+  /* Aprovação: caixinha no começo da linha; aprovada fica esverdeada. */
+  table.grade td.aprov { text-align: center; width: 34px; }
+  table.grade td.aprov input { width: 17px; height: 17px; cursor: pointer; vertical-align: middle; }
+  table.grade td.aprov input:disabled { cursor: default; }
+  table.grade td.aprov .ok { color: #2e7d32; font-weight: 900; font-size: 16px; }
+  table.grade tbody tr.linha.aprovada td { background: #e3f4e5 !important; }
+  table.grade tbody tr.linha.aprovada:hover td { background: #d3edd6 !important; }
+  .badge-aprov {
+    position: fixed; right: 20px; bottom: 20px; padding: 10px 16px; border-radius: 9px; font-weight: 800;
+    color: #fff; z-index: 1200; display: none; box-shadow: 0 4px 14px rgba(0,0,0,0.2);
+  }
+
+  /* Conta e motorista clicáveis: filtram os lançamentos. */
+  a.filtra { color: inherit; text-decoration: none; }
+  tr.clicavel { cursor: pointer; }
+  a.filtra:hover { text-decoration: underline; color: #6b5000; }
+  table.grade tbody tr.linha.atual td { background: #fff3c4 !important; font-weight: 800; }
+  table.grade tbody tr.linha.atual td:first-child { box-shadow: inset 4px 0 0 #a67c00; }
+
   .cartoes { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 20px; }
   .cartao-total {
     background: #a67c00; color: #fff; border-radius: 12px; padding: 12px 18px; min-width: 200px;
@@ -37,7 +72,9 @@
   table.grade th, table.grade td { border: 1px solid #d0d0d0; padding: 5px 7px; white-space: nowrap; }
   table.grade th { background: #e9e9e9; font-weight: 800; text-align: left; }
   table.grade td.num, table.grade th.num { text-align: right; }
-  table.grade td.obs { white-space: normal; min-width: 160px; color: #444; }
+  table.grade td.obs { color: #444; }
+  /* Observação estreita, numa linha só; o texto inteiro aparece no mouse (title). */
+  .obs-texto { width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
   table.grade tbody tr.linha:nth-child(even) td { background: #fafafa; }
   table.grade tbody tr.linha:hover td { background: #fff8dc; }
   table.grade tr.dia td {
@@ -47,7 +84,7 @@
   table.grade tr.subtotal td { background: #fff3c4; font-weight: 800; }
   table.grade tfoot td { background: #f7d774; font-weight: 800; font-size: 14px; }
   table.grade .espaco td { border: none; height: 10px; background: transparent !important; }
-  .grade-detalhe { width: 100%; max-width: 1300px; }
+  .grade-detalhe { width: 100%; }
   .conta-num {
     display: inline-block; min-width: 20px; padding: 1px 5px; margin-right: 5px; border-radius: 5px;
     background: #a67c00; color: #fff; font-weight: 800; text-align: center; font-size: 12px;
@@ -71,18 +108,21 @@
   {% endfor %}
 {% endwith %}
 
-<form method="get" class="filtro">
+<form method="get" id="formFiltro">
+<div class="filtro">
+  <span id="blocoMes" class="{{ 'mes-apagado' if periodo_ativo }}" style="display:inline-flex;align-items:center;gap:8px;">
   <a class="btn-mes-nav" href="{{ url_anterior }}" title="Anterior">←</a>
   <label for="mes">Mês:</label>
-  <select id="mes" name="mes" onchange="this.form.submit()">
+  <select id="mes" name="mes" onchange="voltarAoMes()">
     <option value="" {% if not mes %}selected{% endif %}>Todos</option>
     {% for nome in nomes_meses %}
       <option value="{{ loop.index }}" {% if mes == loop.index %}selected{% endif %}>{{ nome }}</option>
     {% endfor %}
   </select>
   <label for="ano">Ano:</label>
-  <input type="number" id="ano" name="ano" value="{{ ano }}" style="width:90px;" onchange="this.form.submit()">
+  <input type="number" id="ano" name="ano" value="{{ ano }}" style="width:90px;" onchange="voltarAoMes()">
   <a class="btn-mes-nav" href="{{ url_proximo }}" title="Próximo">→</a>
+  </span>
 
   <span class="separador"></span>
   <select name="id_motorista" onchange="this.form.submit()">
@@ -111,8 +151,22 @@
     <option value="">Todas as contas</option>
     {% for c in contas %}<option value="{{ c.id }}" {% if filtros.id_conta_despesa == c.id %}selected{% endif %}>{{ c.numero }} - {{ c.nome }}</option>{% endfor %}
   </select>
-  <a class="btn-limpar" href="{{ url_for('logistica.consultar_despesas', ano=ano, mes=mes or '') }}">Limpar filtros</a>
+  <a class="btn-limpar" href="{{ url_limpar_filtros }}">Limpar filtros</a>
   <noscript><button type="submit">Aplicar</button></noscript>
+</div>
+
+<div class="linha-periodo {{ 'periodo-vale' if periodo_ativo }}" id="linhaPeriodo">
+  <input type="hidden" name="periodo" id="periodo" value="{{ '1' if periodo_ativo }}">
+  <label for="de">Data inicial:</label>
+  <input type="date" id="de" name="de" value="{{ campo_de.isoformat() }}" oninput="usarPeriodo()">
+  <label for="ate">Data final:</label>
+  <input type="date" id="ate" name="ate" value="{{ campo_ate.isoformat() }}" oninput="usarPeriodo()">
+  <button type="button" class="btn-filtrar" onclick="filtrarPeriodo()">Filtrar</button>
+  {% if periodo_ativo %}
+    <a class="btn-limpar-periodo" href="{{ url_limpar_periodo }}" title="Tirar o período e voltar ao mês">Limpar</a>
+    <span class="periodo-aviso">Período de {{ campo_de.strftime('%d/%m/%Y') }} a {{ campo_ate.strftime('%d/%m/%Y') }}</span>
+  {% endif %}
+</div>
 </form>
 
 <div class="cartoes">
@@ -124,6 +178,14 @@
     <div class="rotulo">LANÇAMENTOS</div>
     <div class="valor">{{ qtd }}</div>
   </div>
+  <div class="cartao-total" style="background:#2e7d32;">
+    <div class="rotulo">APROVADAS</div>
+    <div class="valor"><span id="qtdAprovadas">{{ qtd_aprovadas }}</span> de {{ qtd }}</div>
+  </div>
+  <div class="cartao-total" style="background:#1b5e20;">
+    <div class="rotulo">VALOR APROVADO</div>
+    <div class="valor">R$ <span id="totalAprovado">{{ total_aprovado|br }}</span></div>
+  </div>
 </div>
 
 {% if resumo_contas %}
@@ -134,8 +196,8 @@
       <thead><tr><th>Conta</th><th class="num">Valor (R$)</th><th class="num">%</th><th></th></tr></thead>
       <tbody>
         {% for r in resumo_contas %}
-        <tr class="linha">
-          <td><span class="conta-num">{{ r.numero }}</span>{{ r.nome }}</td>
+        <tr class="linha clicavel{{ ' atual' if r.atual }}" onclick="location.href='{{ r.url }}'" title="{{ 'Tirar o filtro' if r.atual else 'Mostrar só esta conta' }}">
+          <td><a class="filtra" href="{{ r.url }}"><span class="conta-num">{{ r.numero }}</span>{{ r.nome }}</a></td>
           <td class="num">{{ r.valor|br }}</td>
           <td class="num">{{ "%.1f"|format(r.pct)|replace(".", ",") }}</td>
           <td style="width:120px;"><span class="barra" style="width: {{ (r.pct * 1.1)|round(0) }}px;"></span></td>
@@ -152,7 +214,10 @@
       <thead><tr><th>Motorista</th><th class="num">Valor (R$)</th></tr></thead>
       <tbody>
         {% for r in resumo_motoristas %}
-        <tr class="linha"><td>{{ r.nome }}</td><td class="num">{{ r.valor|br }}</td></tr>
+        <tr class="linha{{ ' clicavel' if r.url }}{{ ' atual' if r.atual }}"{% if r.url %} onclick="location.href='{{ r.url }}'"{% endif %} title="{{ 'Tirar o filtro' if r.atual else 'Mostrar só este motorista' if r.url }}">
+          <td>{% if r.url %}<a class="filtra" href="{{ r.url }}">{{ r.nome }}</a>{% else %}{{ r.nome }}{% endif %}</td>
+          <td class="num">{{ r.valor|br }}</td>
+        </tr>
         {% endfor %}
       </tbody>
       <tfoot><tr><td>TOTAL</td><td class="num">{{ total|br }}</td></tr></tfoot>
@@ -176,32 +241,40 @@
 {% endif %}
 
 <div class="bloco-titulo">Lançamentos</div>
-<div style="overflow-x:auto; max-width:1300px;">
+<div style="overflow-x:auto;">
   <table class="grade grade-detalhe">
     <thead>
       <tr>
-        <th>Motorista</th><th>Cavalo</th><th>Carreta</th><th>Conta</th><th>Descritivo</th>
+        <th title="Aprovada">✔</th><th>Motorista</th><th>Cavalo</th><th>Carreta</th><th>Conta</th><th>Descritivo</th>
         <th>Paga por</th><th>Local</th><th>Observação</th><th class="num">Valor (R$)</th><th>Anexos</th><th>Lançado por</th>
       </tr>
     </thead>
     <tbody>
       {% for dia in dias %}
         <tr class="dia">
-          <td colspan="11">
+          <td colspan="12">
             {{ dia.data.strftime('%d/%m/%Y') }} - {{ dia.dia_semana }}
             {% if pode_lancar %}<a href="{{ url_for('logistica.lancar_despesas', data=dia.data.isoformat()) }}">abrir no lançamento →</a>{% endif %}
           </td>
         </tr>
         {% for d in dia.linhas %}
-        <tr class="linha">
-          <td>{{ d.motorista or '' }}</td>
+        <tr class="linha{{ ' aprovada' if d.aprovada }}" data-valor="{{ d.valor }}">
+          <td class="aprov"
+              title="{% if d.aprovada %}Aprovada por {{ d.nome_aprovou or '' }} em {{ d.aprovada_em_br.strftime('%d/%m/%Y %H:%M') if d.aprovada_em_br else '' }}{% else %}Não aprovada{% endif %}">
+            {% if pode_aprovar %}
+              <input type="checkbox" {% if d.aprovada %}checked{% endif %} onchange="aprovar(this, {{ d.id_despesa }})">
+            {% elif d.aprovada %}
+              <span class="ok">✔</span>
+            {% endif %}
+          </td>
+          <td>{% if d.url_motorista %}<a class="filtra" href="{{ d.url_motorista }}" title="Filtrar por este motorista">{{ d.motorista }}</a>{% endif %}</td>
           <td>{{ d.cavalo or '' }}</td>
           <td>{{ d.carreta or '' }}</td>
-          <td><span class="conta-num">{{ d.conta_numero }}</span>{{ d.conta_nome }}</td>
+          <td><a class="filtra" href="{{ d.url_conta }}" title="Filtrar por esta conta"><span class="conta-num">{{ d.conta_numero }}</span>{{ d.conta_nome }}</a></td>
           <td>{{ d.descritivo or '' }}</td>
           <td>{{ rotulo_paga_por.get(d.paga_por, '') }}</td>
           <td>{% if d.fornecedor_externo %}<span style="color:#6a1b9a;font-weight:700;">Fornecedor externo</span>{% elif d.transportadora_propria %}<span style="color:#0e7490;font-weight:700;">Transportadora própria</span>{% elif d.cod_filial %}{{ d.cod_filial }} - {{ d.nome_filial or '' }}{% endif %}</td>
-          <td class="obs">{{ d.observacao or '' }}</td>
+          <td class="obs"><div class="obs-texto" title="{{ d.observacao or '' }}">{{ d.observacao or '' }}</div></td>
           <td class="num">{{ d.valor|br }}</td>
           <td>
             {% for a in d.arquivos %}
@@ -216,22 +289,24 @@
         </tr>
         {% endfor %}
         <tr class="subtotal">
-          <td colspan="8">Total do dia</td>
+          <td colspan="9">Total do dia</td>
           <td class="num">{{ dia.total|br }}</td>
           <td colspan="2"></td>
         </tr>
-        <tr class="espaco"><td colspan="11"></td></tr>
+        <tr class="espaco"><td colspan="12"></td></tr>
       {% else %}
-        <tr><td colspan="11" class="sem-dados">Nenhuma despesa para os filtros escolhidos.</td></tr>
+        <tr><td colspan="12" class="sem-dados">Nenhuma despesa para os filtros escolhidos.</td></tr>
       {% endfor %}
     </tbody>
     {% if dias %}
     <tfoot>
-      <tr><td colspan="8">TOTAL GERAL</td><td class="num">{{ total|br }}</td><td colspan="2"></td></tr>
+      <tr><td colspan="9">TOTAL GERAL</td><td class="num">{{ total|br }}</td><td colspan="2"></td></tr>
     </tfoot>
     {% endif %}
   </table>
 </div>
+
+<div class="badge-aprov" id="badgeAprov"></div>
 
 <div class="foto-fundo" id="fotoFundo" onclick="fecharFoto()">
   <img id="fotoImg" src="" alt="">
@@ -239,6 +314,66 @@
 </div>
 
 <script>
+  // Mexer numa data passa a valer o período; o mês/ano fica apagado.
+  function usarPeriodo() {
+    document.getElementById("periodo").value = "1";
+    document.getElementById("blocoMes").classList.add("mes-apagado");
+    document.getElementById("linhaPeriodo").classList.add("periodo-vale");
+  }
+  function filtrarPeriodo() {
+    usarPeriodo();
+    document.getElementById("formFiltro").submit();
+  }
+  // Escolher mês ou ano tira o período por datas.
+  function voltarAoMes() {
+    document.getElementById("periodo").value = "";
+    document.getElementById("formFiltro").submit();
+  }
+  // Aprovação: grava na hora; a linha muda de cor e os cartões acompanham.
+  function moedaBR(n) {
+    return n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function avisoAprov(texto, ok) {
+    const b = document.getElementById("badgeAprov");
+    b.textContent = texto;
+    b.style.background = ok ? "#2e7d32" : "#b00020";
+    b.style.display = "block";
+    clearTimeout(b._t);
+    b._t = setTimeout(() => { b.style.display = "none"; }, 2500);
+  }
+  function recalcularAprovadas() {
+    let qtd = 0, total = 0;
+    document.querySelectorAll("tr.linha.aprovada[data-valor]").forEach(tr => {
+      qtd += 1; total += parseFloat(tr.dataset.valor) || 0;
+    });
+    document.getElementById("qtdAprovadas").textContent = qtd;
+    document.getElementById("totalAprovado").textContent = moedaBR(total);
+  }
+  async function aprovar(caixa, id) {
+    const tr = caixa.closest("tr");
+    const td = caixa.closest("td");
+    const marcar = caixa.checked;
+    caixa.disabled = true;
+    try {
+      const resp = await fetch("{{ url_for('logistica.aprovar_despesa', id_despesa=0) }}".replace("/0/", "/" + id + "/"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ aprovada: marcar }),
+      });
+      const r = await resp.json().catch(() => null);
+      if (!resp.ok || !r || !r.ok) throw new Error((r && r.erro) || "Não foi possível gravar.");
+      tr.classList.toggle("aprovada", r.aprovada);
+      td.title = r.aprovada ? ("Aprovada por " + r.nome + " em " + r.quando) : "Não aprovada";
+      recalcularAprovadas();
+      avisoAprov(r.aprovada ? "✔ Despesa aprovada" : "Aprovação retirada", true);
+    } catch (e) {
+      caixa.checked = !marcar;
+      avisoAprov(e.message, false);
+    } finally {
+      caixa.disabled = false;
+    }
+  }
+
   function verFoto(url) {
     document.getElementById("fotoImg").src = url;
     document.getElementById("fotoLink").href = url;

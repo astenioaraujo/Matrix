@@ -823,7 +823,8 @@ SQL_DESPESAS = """
            m.nome AS motorista, cv.placa AS cavalo, cr.placa AS carreta,
            c.numero AS conta_numero, c.nome AS conta_nome, ds.nome AS descritivo,
            u.nome AS usuario,
-           d.cod_filial, d.fornecedor_externo, d.transportadora_propria, f.nome_filial, d.paga_por
+           d.cod_filial, d.fornecedor_externo, d.transportadora_propria, f.nome_filial, d.paga_por,
+           d.aprovada, d.aprovada_em, d.nome_aprovou
     FROM logistica_despesas d
     JOIN logistica_contas_despesas c ON c.id_conta_despesa = d.id_conta_despesa
     LEFT JOIN logistica_despesas_descritivos ds ON ds.id_descritivo = d.id_descritivo
@@ -873,7 +874,8 @@ def _anexar_arquivos(cur, despesas):
 
 
 def _pode_despesas_algum():
-    return any(_pode(o) for o in ("MENU_DESPESAS", "LANCAR_DESPESAS", "CONSULTAR_DESPESAS", "CONTAS_DESPESAS"))
+    return any(_pode(o) for o in ("MENU_DESPESAS", "LANCAR_DESPESAS", "CONSULTAR_DESPESAS", "CONTAS_DESPESAS",
+                                  "APROVADORES_DESPESAS"))
 
 
 @logistica_bp.route("/despesas")
@@ -889,7 +891,8 @@ def menu_despesas():
     return render_template(
         "logistica/menu_despesas.html",
         nome_empresa=session.get("nome_empresa", ""),
-        pode={o: _pode(o) for o in ("LANCAR_DESPESAS", "CONSULTAR_DESPESAS", "CONTAS_DESPESAS")},
+        pode={o: _pode(o) for o in ("LANCAR_DESPESAS", "CONSULTAR_DESPESAS", "CONTAS_DESPESAS",
+                                     "APROVADORES_DESPESAS")},
         url_voltar=url_for("logistica.menu_logistica"),
     )
 
@@ -1024,6 +1027,8 @@ def _data_param(texto, padrao):
 def lancar_despesas():
     cod_empresa = _empresa()
     data_sel = _data_param(request.args.get("data"), _hoje_br())
+    # Filtro por conta (o número, 1 a 15), vindo do quadro "Resumo por conta".
+    conta_sel = _inteiro(request.args.get("conta"))
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
@@ -1032,18 +1037,64 @@ def lancar_despesas():
         contas = _contas_e_descritivos(cur, cod_empresa)
         motoristas, cavalos, carretas = _veiculos_e_motoristas(cur, cod_empresa)
         filiais = _filiais_empresa(cur, cod_empresa)
-        cur.execute(
-            SQL_DESPESAS + """
-            WHERE d.cod_empresa = %s AND d.data_despesa = %s
-            ORDER BY d.id_despesa
-            """,
-            (cod_empresa, data_sel),
-        )
+        inicio_mes = data_sel.replace(day=1)
+        proximo_mes = (inicio_mes + timedelta(days=32)).replace(day=1)
+        if conta_sel:
+            # Filtro por conta = o MÊS inteiro da conta, para fechar com o
+            # "Resumo por conta" (que é do mês). Recortar só o dia em tela
+            # mostrava 8 de 19 lançamentos.
+            cur.execute(
+                SQL_DESPESAS + """
+                WHERE d.cod_empresa = %s AND d.data_despesa >= %s AND d.data_despesa < %s
+                  AND c.numero = %s
+                ORDER BY d.data_despesa, d.id_despesa
+                """,
+                (cod_empresa, inicio_mes, proximo_mes, conta_sel),
+            )
+        else:
+            cur.execute(
+                SQL_DESPESAS + """
+                WHERE d.cod_empresa = %s AND d.data_despesa = %s
+                ORDER BY d.id_despesa
+                """,
+                (cod_empresa, data_sel),
+            )
         despesas = _anexar_arquivos(cur, cur.fetchall() or [])
+        # Resumo do mês da data escolhida: um dia por linha, só os que têm
+        # lançamento — é o que mostra de relance os dias já lançados.
+        cur.execute(
+            """
+            SELECT data_despesa AS data, count(*) AS quantidade, sum(valor) AS total
+            FROM logistica_despesas
+            WHERE cod_empresa = %s AND data_despesa >= %s AND data_despesa < %s
+            GROUP BY data_despesa
+            ORDER BY data_despesa
+            """,
+            (cod_empresa, inicio_mes, proximo_mes),
+        )
+        resumo_mes = cur.fetchall() or []
+        cur.execute(
+            """
+            SELECT c.numero, c.nome, count(*) AS quantidade, sum(d.valor) AS total
+            FROM logistica_despesas d
+            JOIN logistica_contas_despesas c ON c.id_conta_despesa = d.id_conta_despesa
+            WHERE d.cod_empresa = %s AND d.data_despesa >= %s AND d.data_despesa < %s
+            GROUP BY c.numero, c.nome
+            ORDER BY c.numero
+            """,
+            (cod_empresa, inicio_mes, proximo_mes),
+        )
+        resumo_contas = cur.fetchall() or []
     finally:
         cur.close()
         conn.close()
 
+    for r in resumo_mes:
+        r["dia_semana"] = DIAS_SEMANA[r["data"].weekday()]
+    for d in despesas:
+        d["aprovada_em_br"] = _utc_para_br(d["aprovada_em"])
+    resumo_qtd = sum(r["quantidade"] for r in resumo_mes)
+    resumo_total = sum((r["total"] for r in resumo_mes), Decimal("0"))
     total = sum((d["valor"] for d in despesas), Decimal("0"))
     # O que a janela de edição precisa, em tipos que o JSON leva sem susto
     # (date viraria "Tue, 01 Dec…" e Decimal viraria texto).
@@ -1086,6 +1137,14 @@ def lancar_despesas():
         carretas=carretas,
         despesas=despesas,
         total=total,
+        resumo_mes=resumo_mes,
+        resumo_qtd=resumo_qtd,
+        resumo_total=resumo_total,
+        resumo_contas=resumo_contas,
+        conta_sel=conta_sel,
+        conta_sel_nome=next((f"{c['numero']} - {c['nome']}" for c in contas if c["numero"] == conta_sel),
+                            str(conta_sel) if conta_sel else ""),
+        nome_mes=f"{NOMES_MESES[data_sel.month - 1]}/{data_sel.year}",
         url_voltar=url_for("logistica.menu_despesas"),
     )
 
@@ -1248,11 +1307,16 @@ def salvar_despesa():
 
         if id_despesa:
             cur.execute(
-                "SELECT 1 FROM logistica_despesas WHERE id_despesa = %s AND cod_empresa = %s FOR UPDATE",
+                "SELECT aprovada FROM logistica_despesas WHERE id_despesa = %s AND cod_empresa = %s FOR UPDATE",
                 (id_despesa, cod_empresa),
             )
-            if not cur.fetchone():
+            atual = cur.fetchone()
+            if not atual:
                 return falhar("Despesa não encontrada (pode ter sido excluída).", status=404)
+            if atual["aprovada"]:
+                # O que foi aprovado fica como estava na aprovação.
+                return falhar("Esta despesa já foi aprovada e não pode ser alterada. "
+                              "Peça a quem aprovou para tirar a aprovação.", status=403)
 
         # Anexo é obrigatório quando a conta E o descritivo estão marcados em
         # Contas de Despesa. Na edição contam os que ficam mais os que chegam.
@@ -1377,6 +1441,16 @@ def excluir_despesa(id_despesa):
     arquivos = []
     try:
         cur.execute(
+            "SELECT aprovada, data_despesa FROM logistica_despesas WHERE id_despesa = %s AND cod_empresa = %s FOR UPDATE",
+            (id_despesa, cod_empresa),
+        )
+        atual = cur.fetchone()
+        if atual and atual["aprovada"]:
+            conn.rollback()
+            flash("Esta despesa já foi aprovada e não pode ser excluída. Peça a quem aprovou para tirar a aprovação.", "error")
+            return redirect(url_for("logistica.lancar_despesas", data=atual["data_despesa"].isoformat(),
+                                    conta=_inteiro(request.form.get("conta"))))
+        cur.execute(
             "SELECT arquivo FROM logistica_despesas_arquivos WHERE id_despesa = %s AND cod_empresa = %s",
             (id_despesa, cod_empresa),
         )
@@ -1401,7 +1475,8 @@ def excluir_despesa(id_despesa):
         flash("Despesa excluída.", "success")
     else:
         flash("Despesa não encontrada.", "error")
-    return redirect(url_for("logistica.lancar_despesas", data=data_volta or request.form.get("data")))
+    return redirect(url_for("logistica.lancar_despesas", data=data_volta or request.form.get("data"),
+                            conta=_inteiro(request.form.get("conta"))))
 
 
 # ----------------------------- consultar -----------------------------
@@ -1430,6 +1505,19 @@ def consultar_despesas():
         if not mes or not 1 <= mes <= 12:
             mes = None
 
+        # Período por datas (de/ate), escolhido nos campos de data. Só vale com
+        # periodo=1: os campos vêm sempre preenchidos com o mês, e sem a marca
+        # qualquer troca de filtro viraria período sem o usuário pedir.
+        # Fica até o botão Limpar (ou até mexer no mês/ano/setas).
+        de = ate = None
+        if request.args.get("periodo") == "1":
+            de = _data_param(request.args.get("de"), None)
+            ate = _data_param(request.args.get("ate"), None)
+            if de and ate and de > ate:
+                de, ate = ate, de
+            if not (de and ate):
+                de = ate = None
+
         filtros = {
             "id_motorista": _inteiro(request.args.get("id_motorista")),
             "id_cavalo": _inteiro(request.args.get("id_cavalo")),
@@ -1440,8 +1528,12 @@ def consultar_despesas():
         # Local: "" todos, "E" fornecedor externo, "T" transportadora própria, número = posto.
         local = (request.args.get("local") or "").strip().upper()
 
-        condicoes = ["d.cod_empresa = %s", "EXTRACT(YEAR FROM d.data_despesa) = %s"]
-        params = [cod_empresa, ano]
+        if de:
+            condicoes = ["d.cod_empresa = %s", "d.data_despesa BETWEEN %s AND %s"]
+            params = [cod_empresa, de, ate]
+        else:
+            condicoes = ["d.cod_empresa = %s", "EXTRACT(YEAR FROM d.data_despesa) = %s"]
+            params = [cod_empresa, ano]
         if local == "E":
             condicoes.append("d.fornecedor_externo")
         elif local == "T":
@@ -1457,7 +1549,7 @@ def consultar_despesas():
             params.append(paga_por)
         else:
             paga_por = ""
-        if mes:
+        if mes and not de:
             condicoes.append("EXTRACT(MONTH FROM d.data_despesa) = %s")
             params.append(mes)
         for campo, valor in filtros.items():
@@ -1490,24 +1582,72 @@ def consultar_despesas():
 
     total = sum((d["valor"] for d in despesas), Decimal("0"))
 
+    # Tudo o que está na URL agora — os cliques em conta/motorista somam o seu
+    # filtro a isso, sem perder o período nem os demais filtros.
+    atuais = {"ano": ano, "mes": mes or ""}
+    if de:
+        atuais.update(periodo="1", de=de.isoformat(), ate=ate.isoformat())
+    for k, v in filtros.items():
+        if v:
+            atuais[k] = v
+    local_arg = (request.args.get("local") or "").strip().upper()
+    if local_arg:
+        atuais["local"] = local_arg
+    if (request.args.get("paga_por") or "").strip().upper() in ROTULO_PAGA_POR:
+        atuais["paga_por"] = request.args.get("paga_por").strip().upper()
+
+    def url_com(**mudancas):
+        """URL da consulta com os filtros atuais trocados por `mudancas`
+        (valor None tira o filtro)."""
+        args = dict(atuais)
+        for k, v in mudancas.items():
+            if v is None:
+                args.pop(k, None)
+            else:
+                args[k] = v
+        return url_for("logistica.consultar_despesas", **args)
+
+    def url_alternar(campo, valor):
+        # Clicar no que já está filtrado tira o filtro.
+        return url_com(**{campo: None if filtros[campo] == valor else valor})
+
     resumo_contas = {}
     for d in despesas:
-        chave = (d["conta_numero"], d["conta_nome"])
+        chave = (d["conta_numero"], d["conta_nome"], d["id_conta_despesa"])
         resumo_contas[chave] = resumo_contas.get(chave, Decimal("0")) + d["valor"]
     resumo_contas = [
-        {"numero": n, "nome": nome, "valor": v,
-         "pct": float(v / total * 100) if total else 0}
-        for (n, nome), v in sorted(resumo_contas.items())
+        {"numero": n, "nome": nome, "id": id_conta, "valor": v,
+         "pct": float(v / total * 100) if total else 0,
+         "url": url_alternar("id_conta_despesa", id_conta),
+         "atual": filtros["id_conta_despesa"] == id_conta}
+        for (n, nome, id_conta), v in sorted(resumo_contas.items())
     ]
 
     resumo_motoristas = {}
     for d in despesas:
-        nome = d["motorista"] or "(sem motorista)"
-        resumo_motoristas[nome] = resumo_motoristas.get(nome, Decimal("0")) + d["valor"]
+        chave = (d["motorista"] or "(sem motorista)", d["id_motorista"])
+        resumo_motoristas[chave] = resumo_motoristas.get(chave, Decimal("0")) + d["valor"]
     resumo_motoristas = sorted(
-        ({"nome": n, "valor": v} for n, v in resumo_motoristas.items()),
+        ({"nome": n, "id": id_m, "valor": v,
+          "url": url_alternar("id_motorista", id_m) if id_m else None,
+          "atual": bool(id_m) and filtros["id_motorista"] == id_m}
+         for (n, id_m), v in resumo_motoristas.items()),
         key=lambda r: -r["valor"],
     )
+    # Os mesmos cliques nas células da grade de lançamentos.
+    for d in despesas:
+        d["aprovada_em_br"] = _utc_para_br(d["aprovada_em"])
+        d["url_conta"] = url_alternar("id_conta_despesa", d["id_conta_despesa"])
+        d["url_motorista"] = url_alternar("id_motorista", d["id_motorista"]) if d["id_motorista"] else None
+
+    # Datas sugeridas nos campos: o mês escolhido (ou o ano, com mês "Todos").
+    if de:
+        campo_de, campo_ate = de, ate
+    elif mes:
+        campo_de = date(ano, mes, 1)
+        campo_ate = (campo_de + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    else:
+        campo_de, campo_ate = date(ano, 1, 1), date(ano, 12, 31)
 
     # Setas: mês ← → (a virada do ano acompanha); sem mês, só o ano anda.
     if mes:
@@ -1536,6 +1676,13 @@ def consultar_despesas():
         nomes_meses=NOMES_MESES,
         url_anterior=url_for("logistica.consultar_despesas", ano=anterior[0], mes=anterior[1] or "", **extras),
         url_proximo=url_for("logistica.consultar_despesas", ano=proximo[0], mes=proximo[1] or "", **extras),
+        periodo_ativo=bool(de),
+        campo_de=campo_de,
+        campo_ate=campo_ate,
+        # Limpar o período: volta ao mês/ano, mantendo os outros filtros.
+        url_limpar_periodo=url_com(periodo=None, de=None, ate=None),
+        url_limpar_filtros=url_for("logistica.consultar_despesas", **{
+            k: v for k, v in atuais.items() if k in ("ano", "mes", "periodo", "de", "ate")}),
         filtros=filtros,
         local=local,
         filiais=filiais,
@@ -1553,5 +1700,121 @@ def consultar_despesas():
         resumo_contas=resumo_contas,
         resumo_motoristas=resumo_motoristas,
         pode_lancar=_pode("LANCAR_DESPESAS"),
+        pode_aprovar=_pode("APROVAR_DESPESAS"),
+        qtd_aprovadas=sum(1 for d in despesas if d["aprovada"]),
+        total_aprovado=sum((d["valor"] for d in despesas if d["aprovada"]), Decimal("0")),
+        url_voltar=url_for("logistica.menu_despesas"),
+    )
+
+
+# ----------------------------- aprovação -----------------------------
+
+@logistica_bp.route("/despesas/<int:id_despesa>/aprovar", methods=["POST"])
+@permissao_obrigatoria("LOGISTICA", "APROVAR_DESPESAS", redirecionar_para="logistica.menu_despesas")
+def aprovar_despesa(id_despesa):
+    """Marca ou desmarca a aprovação (checkbox da Consultar). JSON."""
+    cod_empresa = _empresa()
+    aprovar = (request.get_json(silent=True) or {}).get("aprovada") is True
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute(
+            """
+            UPDATE logistica_despesas
+               SET aprovada = %s,
+                   aprovada_em = CASE WHEN %s THEN now() ELSE NULL END,
+                   id_usuario_aprovou = CASE WHEN %s THEN %s ELSE NULL END,
+                   nome_aprovou = CASE WHEN %s THEN %s ELSE NULL END,
+                   atualizado_em = now()
+             WHERE id_despesa = %s AND cod_empresa = %s
+            RETURNING aprovada, aprovada_em, nome_aprovou
+            """,
+            (aprovar, aprovar, aprovar, session["id_usuario"], aprovar,
+             session.get("nome_usuario") or "", id_despesa, cod_empresa),
+        )
+        linha = cur.fetchone()
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+    if not linha:
+        return {"ok": False, "erro": "Despesa não encontrada (pode ter sido excluída)."}, 404
+    return {
+        "ok": True,
+        "aprovada": linha["aprovada"],
+        # now() do banco é UTC; a tela mostra a hora daqui.
+        "quando": _utc_para_br(linha["aprovada_em"]).strftime("%d/%m/%Y %H:%M") if linha["aprovada_em"] else "",
+        "nome": linha["nome_aprovou"] or "",
+    }
+
+
+def _utc_para_br(momento):
+    if not momento:
+        return momento
+    return momento.replace(tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo("America/Recife")).replace(tzinfo=None)
+
+
+@logistica_bp.route("/despesas/aprovadores", methods=["GET", "POST"])
+@permissao_obrigatoria("LOGISTICA", "APROVADORES_DESPESAS", redirecionar_para="logistica.menu_despesas")
+def aprovadores_despesas():
+    """Quem pode aprovar despesas: liga/desliga LOGISTICA/APROVAR_DESPESAS
+    por usuário da empresa. Marcar também dá o acesso à Consultar Despesas
+    (é nela que se aprova)."""
+    cod_empresa = _empresa()
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        if request.method == "POST":
+            id_usuario = _inteiro(request.form.get("id_usuario"))
+            marcar = request.form.get("aprovador") == "1"
+            cur.execute(
+                """
+                SELECT u.nome FROM usuarios u
+                JOIN usuarios_empresas ue ON ue.id_usuario = u.id_usuario AND ue.cod_empresa = %s
+                WHERE u.id_usuario = %s
+                """,
+                (cod_empresa, id_usuario),
+            )
+            usuario = cur.fetchone()
+            if not usuario:
+                flash("Usuário não encontrado nesta empresa.", "error")
+            else:
+                opcoes = (["MENU", "MENU_DESPESAS", "CONSULTAR_DESPESAS", "APROVAR_DESPESAS"]
+                          if marcar else ["APROVAR_DESPESAS"])
+                for opcao in opcoes:
+                    cur.execute(
+                        """
+                        INSERT INTO usuarios_permissoes (id_usuario, cod_empresa, sistema, opcao, ativo)
+                        VALUES (%s, %s, 'LOGISTICA', %s, %s)
+                        ON CONFLICT (id_usuario, cod_empresa, sistema, opcao) DO UPDATE SET ativo = EXCLUDED.ativo
+                        """,
+                        (id_usuario, cod_empresa, opcao, marcar),
+                    )
+                conn.commit()
+                flash(f"{usuario['nome']} {'agora aprova' if marcar else 'não aprova mais'} despesas.", "success")
+            return redirect(url_for("logistica.aprovadores_despesas"))
+
+        cur.execute(
+            """
+            SELECT u.id_usuario, u.nome, u.email, u.tipo_global,
+                   EXISTS (SELECT 1 FROM usuarios_permissoes p
+                           WHERE p.id_usuario = u.id_usuario AND p.cod_empresa = %s
+                             AND p.sistema = 'LOGISTICA' AND p.opcao = 'APROVAR_DESPESAS' AND p.ativo) AS aprovador
+            FROM usuarios u
+            JOIN usuarios_empresas ue ON ue.id_usuario = u.id_usuario AND ue.cod_empresa = %s
+            WHERE u.ativo AND COALESCE(ue.ativo, true)
+            ORDER BY aprovador DESC, u.nome
+            """,
+            (cod_empresa, cod_empresa),
+        )
+        usuarios = cur.fetchall() or []
+    finally:
+        cur.close()
+        conn.close()
+
+    return render_template(
+        "logistica/aprovadores_despesas.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        usuarios=usuarios,
         url_voltar=url_for("logistica.menu_despesas"),
     )

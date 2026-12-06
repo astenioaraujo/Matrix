@@ -49,6 +49,9 @@
     {% if pode.CONTAS_DESPESAS %}
     <a class="btn-contas" href="{{ url_for('logistica.contas_despesas') }}">Contas de Despesa</a>
     {% endif %}
+    {% if pode.APROVADORES_DESPESAS %}
+    <a class="btn-contas" style="background:#2e7d32;" href="{{ url_for('logistica.aprovadores_despesas') }}">Aprovadores</a>
+    {% endif %}
   </div>
 </div>
 
