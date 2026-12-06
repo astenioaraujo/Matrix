@@ -103,6 +103,9 @@
   {% if pode_compra %}
     <a href="{{ url_for('rh.fardamentos_compra') }}" class="btn-config">Sugestão de Compra</a>
   {% endif %}
+  {% if pode_configurar %}
+    <a href="{{ url_for('rh.fardamentos_configuracoes') }}" class="btn-config">Configurações</a>
+  {% endif %}
 
 </div>
 

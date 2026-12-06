@@ -54,9 +54,10 @@ SQL_CAMPOS_PONTA = f"""
           CASE WHEN u.id_unidade_administrativa IS NOT NULL THEN u.ordem - 100000
                ELSE f.cod_filial END AS ordem_ponta"""
 
-# Quem vê as unidades administrativas: o RH (quem compra ou envia) — o
-# chefe de pista continua vendo só o seu posto.
-PERMISSOES_VER_UNIDADES = ("COMPRA_FARDAMENTOS", "ENVIAR_FARDAMENTOS")
+# Quem vê as unidades administrativas: só quem está autorizado naquela
+# unidade (fardamentos_unidades_autorizados, Fardamentos → Configurações) —
+# inclusive o superusuário. É um acesso a mais: os postos continuam vindo
+# de usuarios_filiais.
 
 # Cada linha passa por: pedido → comprado → enviado (só se envia o comprado).
 SITUACOES = {
@@ -130,19 +131,20 @@ def _filiais(cur):
     """Pontas que o usuário enxerga, unidades administrativas primeiro:
     [{chave, cod_filial, id_unidade_administrativa, nome_filial, rotulo, unidade}]."""
     pontas = []
-    if any(_pode(o) for o in PERMISSOES_VER_UNIDADES):
-        cur.execute("""
-            SELECT id_unidade_administrativa, nome
-              FROM unidades_administrativas
-             WHERE cod_empresa = %s AND ativo
-             ORDER BY ordem, nome
-        """, (_cod_empresa(),))
-        for u in cur.fetchall():
-            pontas.append({
-                "chave": f"U{u['id_unidade_administrativa']}", "cod_filial": None,
-                "id_unidade_administrativa": u["id_unidade_administrativa"],
-                "nome_filial": u["nome"], "rotulo": u["nome"], "unidade": True,
-            })
+    cur.execute("""
+        SELECT u.id_unidade_administrativa, u.nome
+          FROM unidades_administrativas u
+          JOIN fardamentos_unidades_autorizados a
+            ON a.id_unidade_administrativa = u.id_unidade_administrativa AND a.id_usuario = %s
+         WHERE u.cod_empresa = %s AND u.ativo
+         ORDER BY u.ordem, u.nome
+    """, (session["id_usuario"], _cod_empresa()))
+    for u in cur.fetchall():
+        pontas.append({
+            "chave": f"U{u['id_unidade_administrativa']}", "cod_filial": None,
+            "id_unidade_administrativa": u["id_unidade_administrativa"],
+            "nome_filial": u["nome"], "rotulo": u["nome"], "unidade": True,
+        })
     for f in _filiais_do_usuario(cur, session["id_usuario"], _cod_empresa()):
         pontas.append({
             "chave": f"F{f['cod_filial']}", "cod_filial": f["cod_filial"],
@@ -200,6 +202,7 @@ def fardamentos_menu():
         "pode_consultar": _pode("CONSULTAR_FARDAMENTOS"),
         "pode_enviar": _pode("ENVIAR_FARDAMENTOS"),
         "pode_compra": _pode("COMPRA_FARDAMENTOS"),
+        "pode_configurar": _pode("CONFIGURAR_FARDAMENTOS"),
     }
     if not any(pode.values()) and not _pode("MENU_FARDAMENTOS"):
         flash("Você não tem permissão para acessar esta opção.", "error")
@@ -859,5 +862,86 @@ def fardamentos_compra():
         chaves=chaves, postos=postos, total_postos=total_postos,
         pecas=[(q, nome) for q, _, nome, _ in PECAS],
         generos=GENEROS,
+        url_voltar=url_for("rh.fardamentos_menu"), texto_voltar="← Voltar",
+    )
+
+
+# ------------------------------------------------------------------
+# Configurações: quem pode pedir para as unidades administrativas
+# ------------------------------------------------------------------
+@rh_bp.route("/fardamentos/configuracoes", methods=["GET", "POST"])
+@permissao_obrigatoria("RH", "CONFIGURAR_FARDAMENTOS", redirecionar_para="rh.fardamentos_menu")
+def fardamentos_configuracoes():
+    """Grade usuários da empresa × unidades administrativas. O POST manda o
+    estado de todas as caixinhas e a lista da empresa é reescrita."""
+    cod_empresa = _cod_empresa()
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("""
+            SELECT id_unidade_administrativa, nome
+              FROM unidades_administrativas
+             WHERE cod_empresa = %s AND ativo
+             ORDER BY ordem, nome
+        """, (cod_empresa,))
+        unidades = cur.fetchall()
+
+        # superusuário entra mesmo sem vínculo em usuarios_empresas: sem isso
+        # ele não aparece na grade e o Salvar apagaria a autorização dele
+        cur.execute("""
+            SELECT u.id_usuario, u.nome, u.email
+              FROM usuarios u
+             WHERE u.ativo
+               AND (u.tipo_global = 'superusuario'
+                    OR EXISTS (SELECT 1 FROM usuarios_empresas ue
+                                WHERE ue.id_usuario = u.id_usuario AND ue.cod_empresa = %s
+                                  AND COALESCE(ue.ativo, true)))
+             ORDER BY u.nome
+        """, (cod_empresa,))
+        usuarios = cur.fetchall()
+
+        if request.method == "POST":
+            ids_unidades = {u["id_unidade_administrativa"] for u in unidades}
+            ids_usuarios = {u["id_usuario"] for u in usuarios}
+            marcados = set()
+            for valor in request.form.getlist("aut"):
+                try:
+                    id_usuario, id_unidade = (int(x) for x in valor.split("-"))
+                except ValueError:
+                    continue
+                if id_usuario in ids_usuarios and id_unidade in ids_unidades:
+                    marcados.add((id_usuario, id_unidade))
+            cur.execute("DELETE FROM fardamentos_unidades_autorizados WHERE cod_empresa = %s",
+                        (cod_empresa,))
+            for id_usuario, id_unidade in sorted(marcados):
+                cur.execute("""
+                    INSERT INTO fardamentos_unidades_autorizados
+                           (cod_empresa, id_unidade_administrativa, id_usuario)
+                    VALUES (%s, %s, %s)
+                """, (cod_empresa, id_unidade, id_usuario))
+            conn.commit()
+            flash("Autorizações gravadas.", "success")
+            return redirect(url_for("rh.fardamentos_configuracoes"))
+
+        cur.execute("""
+            SELECT id_usuario, id_unidade_administrativa
+              FROM fardamentos_unidades_autorizados
+             WHERE cod_empresa = %s
+        """, (cod_empresa,))
+        autorizados = {(r["id_usuario"], r["id_unidade_administrativa"]) for r in cur.fetchall()}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+    # autorizados primeiro
+    usuarios.sort(key=lambda u: (not any((u["id_usuario"], x["id_unidade_administrativa"]) in autorizados
+                                         for x in unidades), u["nome"] or ""))
+    return render_template(
+        "fardamentos/configuracoes.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        unidades=unidades, usuarios=usuarios, autorizados=autorizados,
         url_voltar=url_for("rh.fardamentos_menu"), texto_voltar="← Voltar",
     )

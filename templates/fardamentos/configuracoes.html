@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "components/nav.html" %}
+{% include "fardamentos/_estilo.html" %}
+
+<div class="pagina-titulo">Configurações de Fardamentos</div>
+<div class="empresa">{{ nome_empresa }}</div>
+
+<div class="secao" style="font-size:18px; font-weight:800; margin-bottom:6px;">Quem pode pedir para as unidades administrativas</div>
+<p style="color:#555; margin:0 0 14px; max-width:760px;">
+  Só quem estiver marcado vê a unidade no seletor de Fardamentos. É uma autorização a mais:
+  os postos continuam seguindo o acesso por filial de cada usuário.
+</p>
+
+{% if not unidades %}
+  <div class="painel vazio">Esta empresa não tem unidade administrativa cadastrada.</div>
+{% else %}
+  <form method="POST" class="painel">
+    <table class="grade">
+      <thead>
+        <tr>
+          <th>Usuário</th><th>E-mail</th>
+          {% for un in unidades %}<th>{{ un.nome }}</th>{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for u in usuarios %}
+          <tr>
+            <td>{{ u.nome }}</td>
+            <td style="color:#666;">{{ u.email or '' }}</td>
+            {% for un in unidades %}
+              <td class="centro">
+                <input type="checkbox" name="aut" value="{{ u.id_usuario }}-{{ un.id_unidade_administrativa }}"
+                       {{ 'checked' if (u.id_usuario, un.id_unidade_administrativa) in autorizados else '' }}>
+              </td>
+            {% endfor %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div style="margin-top:14px;"><button type="submit" class="btn btn-verde">Salvar</button></div>
+  </form>
+{% endif %}
+{% endblock %}
