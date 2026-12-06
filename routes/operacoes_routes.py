@@ -4,6 +4,7 @@ from flask import Blueprint, render_template, session, redirect, url_for, flash,
 from psycopg2.extras import RealDictCursor, execute_batch
 from datetime import datetime, date, time, timedelta
 from zoneinfo import ZoneInfo
+from calendar import monthrange
 
 from db import get_connection
 from services.estoques_service import linhas_estoque
@@ -5179,6 +5180,9 @@ def consultar_estoques():
 
     mostrar_indicadores_compra = data_base == hoje_br()
 
+    areas = []
+    area_sel = request.args.get("area", type=int)
+
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
 
@@ -5193,6 +5197,35 @@ def consultar_estoques():
             if not codigos_filiais:
                 flash("Você não possui filiais habilitadas.", "error")
                 return redirect(url_for("operacoes.menu_operacoes"))
+
+        # Só as áreas com algum posto que o usuário enxerga; área fora dessa
+        # lista na URL volta para todas.
+        cur.execute("""
+            SELECT a.id_area, a.nome_area,
+                   array_agg(f.cod_filial) AS filiais
+              FROM areas a
+              JOIN areas_filiais af
+                ON af.id_area = a.id_area
+               AND af.cod_empresa = a.cod_empresa
+              JOIN filiais f
+                ON f.cod_empresa = af.cod_empresa
+               AND f.cod_filial = af.cod_filial
+             WHERE a.cod_empresa = %s
+               AND a.ativo = TRUE
+               AND f.ativo = TRUE
+               AND (%s::integer[] IS NULL OR f.cod_filial = ANY(%s::integer[]))
+             GROUP BY a.id_area, a.nome_area
+             ORDER BY a.nome_area
+        """, (cod_empresa, codigos_filiais, codigos_filiais))
+        areas = cur.fetchall()
+
+        filiais_da_area = next(
+            (a["filiais"] for a in areas if a["id_area"] == area_sel), None
+        )
+        if filiais_da_area is None:
+            area_sel = None
+        else:
+            codigos_filiais = filiais_da_area
 
         linhas = linhas_estoque(cur, cod_empresa, data_base, codigos_filiais)
 
@@ -5219,6 +5252,11 @@ def consultar_estoques():
                 perda_sobra
                 * preco_ultima_compra
             )
+
+            # sem medição do dia anterior (1ª medição do posto, recém
+            # implantado): não há base pra calcular perda/sobra, zera.
+            if not l.get("teve_medicao_anterior"):
+                perda_sobra_rs = 0.0
 
             l["perda_sobra_rs"] = perda_sobra_rs
 
@@ -5290,6 +5328,8 @@ def consultar_estoques():
 
     return render_template(
         "consultar_estoques.html",
+        areas=areas,
+        area_sel=area_sel,
         cod_empresa=cod_empresa,
         nome_empresa=nome_empresa,
         data_sel=data_sel,
@@ -5908,10 +5948,6 @@ def consultar_saldo_emprestimos():
 # CONSULTAR PERDAS E SOBRAS
 # --------------------------------
 
-# dia maximo de inicio do mes deslocado em Perdas e Sobras (fevereiro tem 28)
-MAX_DIA_INICIO_PERDAS = 10
-
-
 @operacoes_bp.route("/estoques/perdas-sobras")
 @permissao_obrigatoria(
     "OPERACOES",
@@ -5956,17 +5992,53 @@ def consultar_perdas_sobras():
     # Deslocamento: a medicao registrada num dia se refere ao dia anterior,
     # entao o mes "condizente" comeca no dia 2 (padrao) e termina no dia 1 do
     # mes seguinte. O dia de inicio e escolhido na tela (1 = mes cheio, sem
-    # deslocamento); mes mais curto que o dia escolhido nao existe, dai o teto.
+    # deslocamento); o teto é o próprio tamanho do mês selecionado (28 a 31).
+    max_dia_inicio = monthrange(ano, mes)[1]
     dia_inicio = 2
     _dia_arg = (request.args.get("dia_inicio") or "").strip()
     if _dia_arg.isdigit():
-        dia_inicio = min(max(int(_dia_arg), 1), MAX_DIA_INICIO_PERDAS)
+        dia_inicio = min(max(int(_dia_arg), 1), max_dia_inicio)
     else:
         # compatibilidade com o checkbox antigo (desloc=0/1)
         _desloc_vals = request.args.getlist("desloc")
         if _desloc_vals and _desloc_vals[-1].strip() == "0":
             dia_inicio = 1
     desloc = dia_inicio > 1
+
+    # Filtro por saldo (foco só nas perdas/sobras significativas): tipo
+    # (todos/positivos/negativos) + limites digitados como o usuário pensa
+    # neles — limite_positivo=100 mostra saldo > 100, limite_negativo=-100
+    # mostra saldo < -100 (mais negativo que -100, já que o número é negativo).
+    filtro_tipo = (request.args.get("filtro_tipo") or "todos").strip().lower()
+    if filtro_tipo not in ("todos", "positivos", "negativos"):
+        filtro_tipo = "todos"
+
+    def _parse_limite(nome_arg):
+        bruto = (request.args.get(nome_arg) or "").strip().replace(",", ".")
+        if not bruto:
+            return None
+        try:
+            return float(bruto)
+        except ValueError:
+            return None
+
+    limite_positivo = _parse_limite("limite_positivo")
+    limite_negativo = _parse_limite("limite_negativo")
+
+    def _linha_passa_filtro(saldo):
+        if filtro_tipo == "positivos":
+            limite = limite_positivo if limite_positivo is not None else 0
+            return saldo > limite
+        if filtro_tipo == "negativos":
+            limite = limite_negativo if limite_negativo is not None else 0
+            return saldo < limite
+        # todos: sem limite nenhum preenchido, mostra tudo; com algum limite,
+        # mostra só o que passa de um dos dois (esconde o "ruído" no meio)
+        if limite_positivo is None and limite_negativo is None:
+            return True
+        ok_positivo = limite_positivo is not None and saldo > limite_positivo
+        ok_negativo = limite_negativo is not None and saldo < limite_negativo
+        return ok_positivo or ok_negativo
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -6141,6 +6213,9 @@ def consultar_perdas_sobras():
                     EXTRACT(DAY FROM d.data_base)::int AS dia,
                     CASE
                         WHEN d.data_base >= '2026-05-01' AND d.data_base <= '2026-06-01' THEN 0
+                        -- sem medição do dia anterior (1ª medição do posto, recém
+                        -- implantado): não há base pra calcular perda/sobra, zera.
+                        WHEN ma.quantidade_medida IS NULL THEN 0
                         ELSE COALESCE(mat.quantidade_medida, 0)
                              - (
                                  COALESCE(ma.quantidade_medida, 0)
@@ -6266,6 +6341,9 @@ def consultar_perdas_sobras():
                         EXTRACT(MONTH FROM d.data_base)::int AS mes_col,
                         CASE
                             WHEN d.data_base >= '2026-05-01' AND d.data_base <= '2026-06-01' THEN 0
+                            -- sem medição do dia anterior (1ª medição do posto, recém
+                            -- implantado): não há base pra calcular perda/sobra, zera.
+                            WHEN ma.quantidade_medida IS NULL THEN 0
                             ELSE COALESCE(mat.quantidade_medida, 0)
                                  - (
                                      COALESCE(ma.quantidade_medida, 0)
@@ -6386,12 +6464,43 @@ def consultar_perdas_sobras():
         cur.close()
         conn.close()
 
+    # aplica o filtro de saldo e recalcula os totais só com as linhas visíveis
+    if filtro_tipo != "todos" or limite_positivo is not None or limite_negativo is not None:
+        linhas = [l for l in linhas if _linha_passa_filtro(l["saldo"])]
+
+        chave_periodo = "dias" if vis == "mes" else "meses"
+        todas_chaves = range(1, 32) if vis == "mes" else range(1, 13)
+
+        totais_filiais = {}
+        total_geral = {chave_periodo: {k: 0 for k in todas_chaves}, "saldo": 0}
+
+        for l in linhas:
+            cf = l["cod_filial"]
+            if cf not in totais_filiais:
+                totais_filiais[cf] = {chave_periodo: {k: 0 for k in todas_chaves}, "saldo": 0}
+            for k in todas_chaves:
+                v = l[chave_periodo][k]
+                totais_filiais[cf][chave_periodo][k] += v
+                total_geral[chave_periodo][k] += v
+            totais_filiais[cf]["saldo"] += l["saldo"]
+            total_geral["saldo"] += l["saldo"]
+
+    # total das perdas (saldo negativo) e das sobras (saldo positivo) entre
+    # as linhas visíveis na tela — pra bater o olho sem somar na mão.
+    total_negativos = sum(l["saldo"] for l in linhas if l["saldo"] < 0)
+    total_positivos = sum(l["saldo"] for l in linhas if l["saldo"] > 0)
+
     anos_disponiveis = sorted(set(range(hoje.year - 3, hoje.year + 1)) | {ano})
 
     def _url_navegacao(mes_dest, ano_dest):
         partes = [f"vis={vis}", f"sel_mes={mes_dest}", f"sel_ano={ano_dest}"]
         partes.append(f"dia_inicio={dia_inicio}")
         partes.append("flt=1")
+        partes.append(f"filtro_tipo={filtro_tipo}")
+        if limite_positivo is not None:
+            partes.append(f"limite_positivo={limite_positivo}")
+        if limite_negativo is not None:
+            partes.append(f"limite_negativo={limite_negativo}")
         for fcod in sorted(filiais_selecionadas):
             partes.append(f"sel_filial={fcod}")
         return url_for("operacoes.consultar_perdas_sobras") + "?" + "&".join(partes)
@@ -6418,7 +6527,7 @@ def consultar_perdas_sobras():
         vis=vis,
         desloc=desloc,
         dia_inicio=dia_inicio,
-        dias_inicio_opcoes=list(range(1, MAX_DIA_INICIO_PERDAS + 1)),
+        dias_inicio_opcoes=list(range(1, max_dia_inicio + 1)),
         ano=ano,
         mes=mes,
         mes_num=mes,
@@ -6436,6 +6545,11 @@ def consultar_perdas_sobras():
         linhas=linhas,
         totais_filiais=totais_filiais,
         total_geral=total_geral,
+        filtro_tipo=filtro_tipo,
+        limite_positivo=limite_positivo,
+        limite_negativo=limite_negativo,
+        total_negativos=total_negativos,
+        total_positivos=total_positivos,
         url_voltar=url_for("operacoes.menu_operacoes"),
         texto_voltar="← Voltar",
     )

@@ -176,12 +176,71 @@
     background: #e8f5e9;
     font-weight: 900;
   }
+
+  .cartoes-totais {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+    width: fit-content;
+  }
+
+  .cartao-total {
+    width: 150px;
+    border-radius: 12px;
+    padding: 10px 14px;
+    font-weight: 700;
+  }
+
+  .cartao-total .rotulo {
+    font-size: 12px;
+    opacity: 0.8;
+    margin-bottom: 4px;
+  }
+
+  .cartao-total .valor {
+    font-size: 18px;
+    font-weight: 900;
+  }
+
+  .cartao-total.cartao-negativo {
+    background: #ffebee;
+    color: #c62828;
+  }
+
+  .cartao-total.cartao-positivo {
+    background: #e8f5e9;
+    color: #2e7d32;
+  }
+
+  .cartao-total.cartao-saldo {
+    background: #e3f2fd;
+    color: #1565c0;
+  }
+
+  .limite-campo {
+    width: 110px;
+  }
 </style>
 
 <div class="pagina-titulo">Consulta de Perdas e Sobras</div>
 
 <div class="empresa">
   <strong>Empresa:</strong> {{ cod_empresa }} - {{ nome_empresa }}
+</div>
+
+<div class="cartoes-totais">
+  <div class="cartao-total cartao-negativo">
+    <div class="rotulo">Total das Perdas (negativo)</div>
+    <div class="valor">{{ total_negativos | br }}</div>
+  </div>
+  <div class="cartao-total cartao-positivo">
+    <div class="rotulo">Total das Sobras (positivo)</div>
+    <div class="valor">{{ total_positivos | br }}</div>
+  </div>
+  <div class="cartao-total cartao-saldo">
+    <div class="rotulo">Saldo</div>
+    <div class="valor">{{ (total_negativos + total_positivos) | br }}</div>
+  </div>
 </div>
 
 <div class="painel">
@@ -277,6 +336,27 @@
         </select>
       </div>
       {% endif %}
+
+      <div>
+        <label for="filtro_tipo">Mostrar</label>
+        <select id="filtro_tipo" name="filtro_tipo">
+          <option value="todos" {% if filtro_tipo == "todos" %}selected{% endif %}>Todos</option>
+          <option value="positivos" {% if filtro_tipo == "positivos" %}selected{% endif %}>Só positivos (sobras)</option>
+          <option value="negativos" {% if filtro_tipo == "negativos" %}selected{% endif %}>Só negativos (perdas)</option>
+        </select>
+      </div>
+
+      <div>
+        <label for="limite_positivo">Limite positivo (ex: 100)</label>
+        <input class="limite-campo" type="number" step="any" id="limite_positivo" name="limite_positivo"
+               value="{{ limite_positivo if limite_positivo is not none else '' }}" placeholder="maior que">
+      </div>
+
+      <div>
+        <label for="limite_negativo">Limite negativo (ex: -100)</label>
+        <input class="limite-campo" type="number" step="any" id="limite_negativo" name="limite_negativo"
+               value="{{ limite_negativo if limite_negativo is not none else '' }}" placeholder="menor que">
+      </div>
 
       <button type="submit" class="btn">Filtrar</button>
 

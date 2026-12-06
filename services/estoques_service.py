@@ -275,6 +275,7 @@ def linhas_estoque(cur, cod_empresa, data_base, codigos_filiais=None):
             b.capacidade_tanque,
 
             COALESCE(ma.medicao_anterior, 0) AS medicao_anterior,
+            (ma.medicao_anterior IS NOT NULL) AS teve_medicao_anterior,
             COALESCE(v.vendas, 0) AS vendas,
             COALESCE(mv.media_vendas_dia, 0) AS media_vendas_dia,
             COALESCE(cd.compras, 0) AS compras,
@@ -295,15 +296,20 @@ def linhas_estoque(cur, cod_empresa, data_base, codigos_filiais=None):
 
             COALESCE(mat.medicao_atual, 0)
             * COALESCE(NULLIF(uc.preco_ultima_compra, 0), ud.preco_descarregado, pd.preco_tabela, uce.preco_empresa, 0) AS estoque_atual_rs,
-            (
-                COALESCE(mat.medicao_atual, 0)
-                - (
-                    COALESCE(ma.medicao_anterior, 0)
-                    + COALESCE(ds.descarregos, 0)
-                    - COALESCE(v.vendas, 0)
+            CASE
+                -- sem medição do dia anterior (1ª medição do posto, recém
+                -- implantado): não há base pra calcular perda/sobra, zera.
+                WHEN ma.medicao_anterior IS NULL THEN 0
+                ELSE (
+                    COALESCE(mat.medicao_atual, 0)
+                    - (
+                        COALESCE(ma.medicao_anterior, 0)
+                        + COALESCE(ds.descarregos, 0)
+                        - COALESCE(v.vendas, 0)
+                    )
                 )
-            )
-            * COALESCE(NULLIF(uc.preco_ultima_compra, 0), ud.preco_descarregado, pd.preco_tabela, uce.preco_empresa, 0) AS perda_sobra_rs,
+                * COALESCE(NULLIF(uc.preco_ultima_compra, 0), ud.preco_descarregado, pd.preco_tabela, uce.preco_empresa, 0)
+            END AS perda_sobra_rs,
 
             COALESCE(cd.compras_rs, 0) AS compras_rs,
 
