@@ -6005,6 +6005,29 @@ def consultar_perdas_sobras():
             dia_inicio = 1
     desloc = dia_inicio > 1
 
+    # Período por datas (só na visão mês): as datas nascem preenchidas com o
+    # mês escolhido (já com o "a partir do dia") e, quando o usuário mexe
+    # nelas, `periodo=1` faz valerem por cima do mês — dá para emendar meses
+    # (ex.: 03/11 a 31/12). Sem `periodo=1` as datas da URL são ignoradas,
+    # senão qualquer troca de filtro viraria período sem pedir.
+    MAX_DIAS_PERIODO = 400
+    periodo_ativo = False
+    periodo_de = periodo_ate = None
+    if vis == "mes" and (request.args.get("periodo") or "").strip() == "1":
+        try:
+            periodo_de = datetime.strptime((request.args.get("de") or "").strip(), "%Y-%m-%d").date()
+            periodo_ate = datetime.strptime((request.args.get("ate") or "").strip(), "%Y-%m-%d").date()
+        except ValueError:
+            periodo_de = periodo_ate = None
+            flash("Período inválido: informe a data inicial e a final.", "error")
+        if periodo_de and periodo_ate:
+            if periodo_de > periodo_ate:
+                periodo_de, periodo_ate = periodo_ate, periodo_de
+            if (periodo_ate - periodo_de).days + 1 > MAX_DIAS_PERIODO:
+                flash(f"Período limitado a {MAX_DIAS_PERIODO} dias.", "error")
+                periodo_ate = periodo_de + timedelta(days=MAX_DIAS_PERIODO - 1)
+            periodo_ativo = True
+
     # Filtro por saldo (foco só nas perdas/sobras significativas): tipo
     # (todos/positivos/negativos) + limites digitados como o usuário pensa
     # neles — limite_positivo=100 mostra saldo > 100, limite_negativo=-100
@@ -6181,6 +6204,9 @@ def consultar_perdas_sobras():
 
             data_ini = prim_mes + timedelta(days=dia_inicio - 1)
             data_fim = prox_mes + timedelta(days=dia_inicio - 1)
+            if periodo_ativo:
+                data_ini = periodo_de
+                data_fim = periodo_ate + timedelta(days=1)
 
             if data_ini <= limite_dia < data_fim:
                 data_fim_consulta = limite_dia + timedelta(days=1)
@@ -6189,10 +6215,12 @@ def consultar_perdas_sobras():
 
             # ordem das colunas em ordem de data (com deslocamento, o dia 1 do
             # mes seguinte vem por ultimo)
+            # A coluna é a DATA, não o dia do mês: o período pode cruzar
+            # meses e o dia 5 de novembro não pode somar com o 5 de dezembro.
             ordem_colunas = []
             d_cursor = data_ini
             while d_cursor < data_fim_consulta:
-                ordem_colunas.append(d_cursor.day)
+                ordem_colunas.append(d_cursor)
                 d_cursor += timedelta(days=1)
 
             ultimo_dia = (data_fim_consulta - timedelta(days=1)).day
@@ -6210,7 +6238,7 @@ def consultar_perdas_sobras():
                     b.nome_filial,
                     b.cod_produto,
                     b.produto,
-                    EXTRACT(DAY FROM d.data_base)::int AS dia,
+                    d.data_base AS dia,
                     CASE
                         WHEN d.data_base >= '2026-05-01' AND d.data_base <= '2026-06-01' THEN 0
                         -- sem medição do dia anterior (1ª medição do posto, recém
@@ -6277,11 +6305,11 @@ def consultar_perdas_sobras():
                         "nome_filial": r["nome_filial"],
                         "cod_produto": r["cod_produto"],
                         "produto": r["produto"],
-                        "dias": {d: 0 for d in range(1, 32)},
+                        "dias": {d: 0 for d in ordem_colunas},
                         "saldo": 0,
                     }
                 valor = float(r["perda_sobra"] or 0)
-                dia = int(r["dia"])
+                dia = r["dia"]
                 linhas_dict[chave]["dias"][dia] = valor
                 linhas_dict[chave]["saldo"] += valor
                 if r["tem_medicao"]:
@@ -6290,13 +6318,13 @@ def consultar_perdas_sobras():
             linhas = list(linhas_dict.values())
 
             totais_filiais = {}
-            total_geral = {"dias": {d: 0 for d in range(1, 32)}, "saldo": 0}
+            total_geral = {"dias": {d: 0 for d in ordem_colunas}, "saldo": 0}
 
             for l in linhas:
                 cf = l["cod_filial"]
                 if cf not in totais_filiais:
-                    totais_filiais[cf] = {"dias": {d: 0 for d in range(1, 32)}, "saldo": 0}
-                for d in range(1, 32):
+                    totais_filiais[cf] = {"dias": {d: 0 for d in ordem_colunas}, "saldo": 0}
+                for d in ordem_colunas:
                     v = l["dias"][d]
                     totais_filiais[cf]["dias"][d] += v
                     total_geral["dias"][d] += v
@@ -6469,7 +6497,7 @@ def consultar_perdas_sobras():
         linhas = [l for l in linhas if _linha_passa_filtro(l["saldo"])]
 
         chave_periodo = "dias" if vis == "mes" else "meses"
-        todas_chaves = range(1, 32) if vis == "mes" else range(1, 13)
+        todas_chaves = colunas
 
         totais_filiais = {}
         total_geral = {chave_periodo: {k: 0 for k in todas_chaves}, "saldo": 0}
@@ -6520,6 +6548,21 @@ def consultar_perdas_sobras():
     url_ano_anterior = _url_navegacao(mes, ano - 1)
     url_ano_seguinte = _url_navegacao(mes, ano + 1)
 
+    # Datas sugeridas nos campos: o período em uso, ou o mês com o dia de início.
+    if periodo_ativo:
+        campo_de, campo_ate = periodo_de, periodo_ate
+    else:
+        _prim = date(ano, mes, 1)
+        _prox = date(ano + 1, 1, 1) if mes == 12 else date(ano, mes + 1, 1)
+        campo_de = _prim + timedelta(days=dia_inicio - 1)
+        campo_ate = _prox + timedelta(days=dia_inicio - 2)
+    url_limpar_periodo = _url_navegacao(mes, ano)
+    # cabeçalho com dd/mm quando as colunas cruzam meses fora do padrão
+    colunas_com_mes = bool(
+        vis == "mes" and periodo_ativo and colunas
+        and (colunas[0].month, colunas[0].year) != (colunas[-1].month, colunas[-1].year)
+    )
+
     return render_template(
         "consultar_perdas_sobras.html",
         cod_empresa=cod_empresa,
@@ -6528,6 +6571,11 @@ def consultar_perdas_sobras():
         desloc=desloc,
         dia_inicio=dia_inicio,
         dias_inicio_opcoes=list(range(1, max_dia_inicio + 1)),
+        periodo_ativo=periodo_ativo,
+        campo_de=campo_de.isoformat(),
+        campo_ate=campo_ate.isoformat(),
+        url_limpar_periodo=url_limpar_periodo,
+        colunas_com_mes=colunas_com_mes,
         ano=ano,
         mes=mes,
         mes_num=mes,

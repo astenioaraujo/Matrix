@@ -220,6 +220,22 @@
   .limite-campo {
     width: 110px;
   }
+
+  .bloco-mes-ano { display: flex; flex-direction: column; gap: 10px; }
+  .linha-mes-ano { display: flex; gap: 14px; align-items: end; }
+  .linha-periodo { display: flex; gap: 8px; align-items: end; }
+  .linha-periodo input[type=date] { width: 150px; }
+  .linha-mes-ano.apagado { opacity: .35; }
+  .btn-limpar {
+    padding: 9px 12px; border-radius: 8px; border: 1px solid #bbb;
+    background: #f1f1f1; color: #333; font-weight: 700; text-decoration: none;
+    font-size: 13px; display: inline-block;
+  }
+  .selo-periodo {
+    background: #fff3cd; color: #7a5b00; border: 1px solid #e6c766;
+    border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 700;
+    align-self: center;
+  }
 </style>
 
 <div class="pagina-titulo">Consulta de Perdas e Sobras</div>
@@ -248,11 +264,13 @@
     <div class="linha-filtro">
 
       {% if vis == "mes" %}
+      <div class="bloco-mes-ano">
+      <div class="linha-mes-ano{% if periodo_ativo %} apagado{% endif %}" id="linha-mes-ano">
       <div>
         <label for="sel_mes">Mês</label>
         <div class="campo-com-setas">
           <a class="seta-nav" href="{{ url_mes_anterior }}" title="Mês anterior">←</a>
-          <select id="sel_mes" name="sel_mes">
+          <select id="sel_mes" name="sel_mes" onchange="sairPeriodo()">
             {% for i in range(1, 13) %}
               <option value="{{ i }}" {% if i == mes_num %}selected{% endif %}>{{ nomes_meses_completos[i-1] }}</option>
             {% endfor %}
@@ -263,13 +281,32 @@
       <div>
         <label for="sel_ano">Ano</label>
         <div class="campo-com-setas">
-          <select id="sel_ano" name="sel_ano">
+          <select id="sel_ano" name="sel_ano" onchange="sairPeriodo()">
             {% for a in anos_disponiveis %}
               <option value="{{ a }}" {% if a == ano_num %}selected{% endif %}>{{ a }}</option>
             {% endfor %}
           </select>
           <a class="seta-nav" href="{{ url_mes_seguinte }}" title="Próximo mês">→</a>
         </div>
+      </div>
+      </div>
+
+      <div class="linha-periodo">
+        <input type="hidden" name="periodo" id="input-periodo" value="{{ '1' if periodo_ativo else '0' }}">
+        <div>
+          <label for="periodo_de">Data inicial</label>
+          <input type="date" id="periodo_de" name="de" value="{{ campo_de }}" onchange="ativarPeriodo()">
+        </div>
+        <div>
+          <label for="periodo_ate">Data final</label>
+          <input type="date" id="periodo_ate" name="ate" value="{{ campo_ate }}" onchange="ativarPeriodo()">
+        </div>
+        <button type="submit" class="btn" onclick="ativarPeriodo()">Filtrar</button>
+        {% if periodo_ativo %}
+          <a class="btn-limpar" href="{{ url_limpar_periodo }}" title="Volta ao mês escolhido">Limpar</a>
+          <span class="selo-periodo">Período por datas</span>
+        {% endif %}
+      </div>
       </div>
       {% else %}
 
@@ -327,7 +364,7 @@
       {% if vis == "mes" %}
       <div>
         <label for="dia_inicio">A partir do dia</label>
-        <select id="dia_inicio" name="dia_inicio" onchange="this.form.submit()">
+        <select id="dia_inicio" name="dia_inicio" onchange="sairPeriodo(); this.form.submit()">
           {% for d in dias_inicio_opcoes %}
             <option value="{{ d }}" {% if d == dia_inicio %}selected{% endif %}>
               {% if d == 1 %}1 (mês cheio){% else %}{{ d }}{% endif %}
@@ -381,7 +418,7 @@
 
         {% if vis == "mes" %}
           {% for d in colunas %}
-            <th class="col-dia">{{ d }}</th>
+            <th class="col-dia" title="{{ d.strftime('%d/%m/%Y') }}">{% if colunas_com_mes %}{{ d.strftime('%d/%m') }}{% else %}{{ d.day }}{% endif %}</th>
           {% endfor %}
         {% else %}
           {% for m in colunas %}
@@ -528,6 +565,23 @@
 </div>
 
 <script>
+// Mexer numa das datas passa a valer o período (por cima do mês/ano)
+function ativarPeriodo() {
+  var p = document.getElementById("input-periodo");
+  if (!p) return;
+  p.value = "1";
+  var l = document.getElementById("linha-mes-ano");
+  if (l) l.classList.add("apagado");
+}
+
+// Mexer no mês/ano/dia de início volta ao mês: as datas deixam de valer
+function sairPeriodo() {
+  var p = document.getElementById("input-periodo");
+  if (p) p.value = "0";
+  var l = document.getElementById("linha-mes-ano");
+  if (l) l.classList.remove("apagado");
+}
+
 function trocarVis(v) {
   document.getElementById("input-vis").value = v;
   document.querySelector("form").submit();
