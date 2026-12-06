@@ -56,6 +56,11 @@
     border-radius: 6px;
   }
 
+  .linha-filtro select {
+    height: 38px; padding: 0 8px; min-width: 180px;
+    border: 1px solid #cfcfcf; border-radius: 6px; font-size: 14px;
+  }
+
   .data-nav { display: flex; align-items: center; gap: 6px; }
   .data-nav input { flex: 1; }
 
@@ -146,6 +151,18 @@
           <button type="button" class="btn-data-nav" onclick="mudarData(1)">→</button>
         </div>
       </div>
+
+      {% if areas | length > 1 %}
+      <div>
+        <label for="area">Área</label>
+        <select id="area" name="area" onchange="this.form.submit()">
+          <option value="">Todas as áreas</option>
+          {% for a in areas %}
+          <option value="{{ a.id_area }}" {% if a.id_area == area_sel %}selected{% endif %}>{{ a.nome_area }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endif %}
 
       <button type="submit" class="btn">Filtrar</button>
 
@@ -454,7 +471,10 @@
 
     const visLabel = simp ? "simplificada" : est ? "estoques" : "total";
     const data = document.getElementById("data").value || "sem-data";
-    XLSX.writeFile(wb, `estoques_${visLabel}_${data}.xlsx`);
+    const selArea = document.getElementById("area");
+    const areaLabel = selArea && selArea.value
+      ? "_" + selArea.selectedOptions[0].text.replace(/[^\p{L}\p{N}]+/gu, "-") : "";
+    XLSX.writeFile(wb, `estoques_${visLabel}${areaLabel}_${data}.xlsx`);
   }
 </script>
 
