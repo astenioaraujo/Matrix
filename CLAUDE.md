@@ -716,6 +716,12 @@ A consulta grande saiu da rota para `services/estoques_service.py` (`linhas_esto
 
 **Zero não é preço em nenhum passo.** Campo em branco em Informar Preço de Compra grava 0, e até 31/10/2026 o passo da tabela aceitava esse zero e parava a cadeia ali: a Goiana saía com Gasolina e Etanol zerados em R$.
 
+**Perda/sobra zerada na 1ª medição de posto novo** (06/12/2026): posto recém-implantado não tem medição do dia anterior, e `COALESCE(ma.medicao_anterior, 0)` tratava isso como "medição anterior = 0", gerando uma perda/sobra gigante e falsa no primeiro dia. Agora `perda_sobra_rs`/`perda_sobra` só é calculada quando existe mesmo uma medição anterior (`ma.medicao_anterior IS NOT NULL`); sem ela, zera. Corrigido nos três lugares que calculam perda/sobra: `linhas_estoque` (`services/estoques_service.py`, usado por Consulta de Estoques e pela importação em Saldos), e as duas consultas próprias de Perdas e Sobras em `routes/operacoes_routes.py` (visão mês e visão ano — não reaproveitam `estoques_service.py`). Confirmado na rede Lucena (EMP010) com Ribeira, Paratibe e Boqueirão, postos novos de novembro/2026.
+
+**Filtro por saldo em Perdas e Sobras** (06/12/2026): na tela (`templates/consultar_perdas_sobras.html`), seletor "Mostrar" (Todos / Só positivos / Só negativos) + dois campos numéricos, limite positivo e limite negativo — "negativos" e limite -100 mostra só saldo **menor que** -100 (perda maior que 100 em módulo); "positivos" e limite 100 mostra só saldo **maior que** 100; com "todos" os dois limites valem em OU. Filial e totais (`Total das Perdas`, `Total das Sobras`, `Saldo` = soma das duas) recalculam só com as linhas que passam no filtro; os parâmetros (`filtro_tipo`, `limite_positivo`, `limite_negativo`) ficam na URL, então a navegação por mês/ano os mantém. Os três cartões de total ficam lado a lado, largura fixa (~150px cada), não esticam a tela.
+
+**Seletor "A partir do dia"** não é mais limitado a 10: o máximo vem de `monthrange(ano, mes)[1]` (import de `calendar`), então cobre o mês inteiro (até 28/29/30/31 conforme o mês escolhido).
+
 ## Aferições de Bicos (26/10/2026)
 
 Botão **Aferições** no menu de Operações, atrás de `INFORMAR_AFERICOES` (500) /
