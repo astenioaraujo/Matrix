@@ -9,19 +9,26 @@
 
 <form method="GET" class="filtros">
   <div class="nav-ano">
-    <a class="btn-mes-nav" title="Ano anterior" href="{{ url_for('rh.fardamentos_solicitar', filial=cod_filial, ano=ano - 1) }}">←</a>
+    <a class="btn-mes-nav" title="Ano anterior" href="{{ url_for('rh.fardamentos_solicitar', filial=ponta, ano=ano - 1) }}">←</a>
     <span>{{ ano }}</span>
-    <a class="btn-mes-nav" title="Ano seguinte" href="{{ url_for('rh.fardamentos_solicitar', filial=cod_filial, ano=ano + 1) }}">→</a>
+    <a class="btn-mes-nav" title="Ano seguinte" href="{{ url_for('rh.fardamentos_solicitar', filial=ponta, ano=ano + 1) }}">→</a>
   </div>
   <input type="hidden" name="ano" value="{{ ano }}">
   <label>Posto
     <select name="filial" onchange="this.form.submit()" {{ 'disabled' if filiais|length == 1 else '' }}>
-      {% for f in filiais %}
-        <option value="{{ f.cod_filial }}" {{ 'selected' if f.cod_filial == cod_filial else '' }}>{{ f.cod_filial }} - {{ f.nome_filial }}</option>
+      {% set unidades = filiais|selectattr('unidade')|list %}
+      {% if unidades %}<optgroup label="Unidades administrativas">{% endif %}
+      {% for f in unidades %}
+        <option value="{{ f.chave }}" {{ 'selected' if f.chave == ponta else '' }}>{{ f.rotulo }}</option>
       {% endfor %}
+      {% if unidades %}</optgroup><optgroup label="Postos">{% endif %}
+      {% for f in filiais|rejectattr('unidade') %}
+        <option value="{{ f.chave }}" {{ 'selected' if f.chave == ponta else '' }}>{{ f.rotulo }}</option>
+      {% endfor %}
+      {% if unidades %}</optgroup>{% endif %}
     </select>
   </label>
-  <a class="btn btn-verde" href="{{ url_for('rh.fardamentos_pedido', filial=cod_filial) }}">+ Novo Pedido</a>
+  <a class="btn btn-verde" href="{{ url_for('rh.fardamentos_pedido', filial=ponta) }}">+ Novo Pedido</a>
 </form>
 
 {% if not pedidos %}

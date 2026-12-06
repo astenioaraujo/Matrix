@@ -24,7 +24,7 @@
         {% for i in itens %}
           <tr>
             <td>{{ i.data_pedido.strftime('%d/%m/%Y') }}</td>
-            <td>{{ i.cod_filial }} - {{ i.nome_filial }}</td>
+            <td>{{ i.rotulo_ponta }}</td>
             <td>{{ i.nome_funcionario }}</td>
             <td class="centro genero-{{ i.genero }}">{{ generos[i.genero] }}</td>
             <td class="centro">{{ (i.qtd_camisas ~ ' × ' ~ i.tamanho_camisa) if i.qtd_camisas else '' }}</td>

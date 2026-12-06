@@ -75,7 +75,7 @@
     <tbody>
       {% for p in postos %}
         <tr>
-          <td>{{ p.cod_filial }} - {{ p.nome_filial }}</td>
+          <td>{{ p.rotulo_ponta }}</td>
           <td class="num">{{ p.funcionarios }}</td>
           {% for c in chaves %}
             <td class="num {{ 'zero' if not p.valores[c] else '' }}">{{ p.valores[c] }}</td>

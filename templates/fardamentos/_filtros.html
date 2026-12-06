@@ -10,9 +10,16 @@
     <label>Posto
       <select name="filial">
         <option value="">(Todos)</option>
-        {% for f in filiais %}
-          <option value="{{ f.cod_filial }}" {{ 'selected' if f.cod_filial == cod_filial else '' }}>{{ f.cod_filial }} - {{ f.nome_filial }}</option>
+        {% set unidades = filiais|selectattr('unidade')|list %}
+        {% if unidades %}<optgroup label="Unidades administrativas">{% endif %}
+        {% for f in unidades %}
+          <option value="{{ f.chave }}" {{ 'selected' if f.chave == ponta else '' }}>{{ f.rotulo }}</option>
         {% endfor %}
+        {% if unidades %}</optgroup><optgroup label="Postos">{% endif %}
+        {% for f in filiais|rejectattr('unidade') %}
+          <option value="{{ f.chave }}" {{ 'selected' if f.chave == ponta else '' }}>{{ f.rotulo }}</option>
+        {% endfor %}
+        {% if unidades %}</optgroup>{% endif %}
       </select>
     </label>
   {% endif %}

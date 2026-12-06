@@ -25,7 +25,7 @@ DIAS_RETROATIVOS_PEDIDO = 7
 # A ordem das listas é a ordem das linhas na Sugestão de Compra. Tamanho
 # fora da lista é recusado: texto livre partiria a soma ("G" x "g " x "G.").
 TAMANHOS_CAMISA = ["PP", "P", "M", "G", "GG", "XG", "XGG"]
-TAMANHOS_CALCA = ["PP", "P", "M", "G", "GG", "XG", "XGG"] + [str(n) for n in range(34, 58, 2)]
+TAMANHOS_CALCA = ["PP", "P", "M", "G", "GG", "XG", "XGG"]  # sem numeração (decisão do cliente, 06/12/2026)
 TAMANHOS_BOTA = [str(n) for n in range(33, 47)]
 
 GENEROS = {"M": "Masculino", "F": "Feminino"}
@@ -36,6 +36,27 @@ PECAS = [
     ("qtd_calcas", "tamanho_calca", "Calças", TAMANHOS_CALCA),
     ("qtd_botas", "tamanho_bota", "Botas", TAMANHOS_BOTA),
 ]
+
+# A ponta do pedido é um posto (filiais) OU uma unidade administrativa
+# (ADMINISTRATIVO, MOTORISTAS — unidades_administrativas, fora de `filiais`
+# para nenhum controle de posto as enxergar). Na tela e na URL a ponta é a
+# chave 'F<cod_filial>' ou 'U<id_unidade_administrativa>'.
+SQL_CHAVE_PONTA = ("CASE WHEN p.id_unidade_administrativa IS NOT NULL "
+                   "THEN 'U' || p.id_unidade_administrativa ELSE 'F' || p.cod_filial END")
+SQL_JOIN_PONTA = """
+          LEFT JOIN filiais f ON f.cod_empresa = p.cod_empresa AND f.cod_filial = p.cod_filial
+          LEFT JOIN unidades_administrativas u
+                 ON u.id_unidade_administrativa = p.id_unidade_administrativa"""
+SQL_CAMPOS_PONTA = f"""
+          {SQL_CHAVE_PONTA} AS chave_ponta,
+          CASE WHEN u.id_unidade_administrativa IS NOT NULL THEN u.nome
+               ELSE f.cod_filial || ' - ' || f.nome_filial END AS rotulo_ponta,
+          CASE WHEN u.id_unidade_administrativa IS NOT NULL THEN u.ordem - 100000
+               ELSE f.cod_filial END AS ordem_ponta"""
+
+# Quem vê as unidades administrativas: o RH (quem compra ou envia) — o
+# chefe de pista continua vendo só o seu posto.
+PERMISSOES_VER_UNIDADES = ("COMPRA_FARDAMENTOS", "ENVIAR_FARDAMENTOS")
 
 # Cada linha passa por: pedido → comprado → enviado (só se envia o comprado).
 SITUACOES = {
@@ -106,8 +127,29 @@ def _pode(opcao):
 
 
 def _filiais(cur):
-    """Postos que o usuário enxerga: [{cod_filial, nome_filial}]."""
-    return _filiais_do_usuario(cur, session["id_usuario"], _cod_empresa())
+    """Pontas que o usuário enxerga, unidades administrativas primeiro:
+    [{chave, cod_filial, id_unidade_administrativa, nome_filial, rotulo, unidade}]."""
+    pontas = []
+    if any(_pode(o) for o in PERMISSOES_VER_UNIDADES):
+        cur.execute("""
+            SELECT id_unidade_administrativa, nome
+              FROM unidades_administrativas
+             WHERE cod_empresa = %s AND ativo
+             ORDER BY ordem, nome
+        """, (_cod_empresa(),))
+        for u in cur.fetchall():
+            pontas.append({
+                "chave": f"U{u['id_unidade_administrativa']}", "cod_filial": None,
+                "id_unidade_administrativa": u["id_unidade_administrativa"],
+                "nome_filial": u["nome"], "rotulo": u["nome"], "unidade": True,
+            })
+    for f in _filiais_do_usuario(cur, session["id_usuario"], _cod_empresa()):
+        pontas.append({
+            "chave": f"F{f['cod_filial']}", "cod_filial": f["cod_filial"],
+            "id_unidade_administrativa": None, "nome_filial": f["nome_filial"],
+            "rotulo": f"{f['cod_filial']} - {f['nome_filial']}", "unidade": False,
+        })
+    return pontas
 
 
 def _parse_data(texto, padrao=None):
@@ -133,13 +175,12 @@ def _periodo_padrao():
 
 
 def _filtro_filial(filiais, valor):
-    """Filial escolhida no filtro, só se o usuário a enxerga; None = todas as dele."""
-    codigos = {f["cod_filial"] for f in filiais}
-    try:
-        cod = int(valor)
-    except (TypeError, ValueError):
-        return None
-    return cod if cod in codigos else None
+    """Ponta escolhida no filtro ('F4', 'U1'), só se o usuário a enxerga;
+    None = todas as dele. Número puro (link antigo) é posto."""
+    valor = (valor or "").strip().upper()
+    if valor.isdigit():
+        valor = "F" + valor
+    return next((f for f in filiais if f["chave"] == valor), None)
 
 
 def _descricao_peca(qtd, tamanho):
@@ -194,9 +235,9 @@ def fardamentos_solicitar():
             flash("Seu usuário não está ligado a nenhum posto.", "error")
             return redirect(url_for("rh.fardamentos_menu"))
 
-        cod_filial = _filtro_filial(filiais, request.args.get("filial")) or filiais[0]["cod_filial"]
+        ponta = _filtro_filial(filiais, request.args.get("filial")) or filiais[0]
 
-        cur.execute("""
+        cur.execute(f"""
             SELECT p.id_pedido, p.data_pedido, p.nome_solicitante, p.criado_em,
                    COUNT(i.id_item)                         AS funcionarios,
                    COALESCE(SUM(i.qtd_calcas), 0)           AS calcas,
@@ -206,11 +247,11 @@ def fardamentos_solicitar():
                    COUNT(i.id_item) FILTER (WHERE i.enviado)  AS enviados
               FROM fardamentos_pedidos p
               LEFT JOIN fardamentos_pedidos_itens i ON i.id_pedido = p.id_pedido
-             WHERE p.cod_empresa = %s AND p.cod_filial = %s
+             WHERE p.cod_empresa = %s AND {SQL_CHAVE_PONTA} = %s
                AND EXTRACT(YEAR FROM p.data_pedido) = %s
              GROUP BY p.id_pedido
              ORDER BY p.data_pedido DESC, p.id_pedido DESC
-        """, (cod_empresa, cod_filial, ano))
+        """, (cod_empresa, ponta["chave"], ano))
         pedidos = cur.fetchall()
 
         ids = [p["id_pedido"] for p in pedidos]
@@ -231,7 +272,7 @@ def fardamentos_solicitar():
         "fardamentos/solicitar.html",
         nome_empresa=session.get("nome_empresa", ""),
         filiais=filiais,
-        cod_filial=cod_filial,
+        ponta=ponta["chave"],
         ano=ano,
         pedidos=pedidos,
         itens_por_pedido=itens_por_pedido,
@@ -245,6 +286,8 @@ def fardamentos_solicitar():
 # Pedido: novo / editar / excluir
 # ------------------------------------------------------------------
 def _funcionarios_do_posto(cur, cod_empresa, cod_filial):
+    if cod_filial is None:  # unidade administrativa não tem cadastro de funcionários
+        return []
     cur.execute("""
         SELECT id, nome
           FROM funcionarios
@@ -309,40 +352,41 @@ def _linhas_do_form(form):
     return linhas, erros
 
 
-def _tela_pedido(cur, cod_filial, nome_filial, pedido, linhas, data_pedido, erros=None):
+def _tela_pedido(cur, ponta, pedido, linhas, data_pedido, erros=None):
     hoje = _hoje_br()
     return render_template(
         "fardamentos/pedido.html",
         nome_empresa=session.get("nome_empresa", ""),
-        cod_filial=cod_filial,
-        nome_filial=nome_filial,
+        ponta=ponta["chave"],
+        rotulo_ponta=ponta["rotulo"],
         pedido=pedido,
         linhas=linhas,
         data_pedido=data_pedido,
         data_min=hoje - timedelta(days=DIAS_RETROATIVOS_PEDIDO),
         data_max=hoje,
-        funcionarios=_funcionarios_do_posto(cur, _cod_empresa(), cod_filial),
+        funcionarios=_funcionarios_do_posto(cur, _cod_empresa(), ponta["cod_filial"]),
         erros=erros or [],
         generos=GENEROS,
         tamanhos_camisa=TAMANHOS_CAMISA,
         tamanhos_calca=TAMANHOS_CALCA,
         tamanhos_bota=TAMANHOS_BOTA,
-        url_voltar=url_for("rh.fardamentos_solicitar", filial=cod_filial,
+        url_voltar=url_for("rh.fardamentos_solicitar", filial=ponta["chave"],
                            ano=(data_pedido or hoje).year),
         texto_voltar="← Voltar",
     )
 
 
 def _carregar_pedido(cur, id_pedido, filiais):
-    cur.execute("""
-        SELECT p.*, f.nome_filial
+    cur.execute(f"""
+        SELECT p.*, {SQL_CHAVE_PONTA} AS chave_ponta
           FROM fardamentos_pedidos p
-          JOIN filiais f ON f.cod_empresa = p.cod_empresa AND f.cod_filial = p.cod_filial
          WHERE p.id_pedido = %s AND p.cod_empresa = %s
     """, (id_pedido, _cod_empresa()))
     pedido = cur.fetchone()
-    if not pedido or pedido["cod_filial"] not in {f["cod_filial"] for f in filiais}:
+    ponta = _filtro_filial(filiais, pedido["chave_ponta"]) if pedido else None
+    if not ponta:
         return None
+    pedido["ponta"] = ponta
     cur.execute("""
         SELECT * FROM fardamentos_pedidos_itens
          WHERE id_pedido = %s ORDER BY ordem, id_item
@@ -371,16 +415,15 @@ def fardamentos_pedido(id_pedido=None):
                 return redirect(url_for("rh.fardamentos_solicitar"))
             if pedido["algum_comprado"]:
                 flash("Este pedido já tem fardamento comprado e não pode mais ser alterado.", "error")
-                return redirect(url_for("rh.fardamentos_solicitar", filial=pedido["cod_filial"],
+                return redirect(url_for("rh.fardamentos_solicitar", filial=pedido["chave_ponta"],
                                         ano=pedido["data_pedido"].year))
-            cod_filial = pedido["cod_filial"]
-            nome_filial = pedido["nome_filial"]
+            ponta = pedido["ponta"]
         else:
-            cod_filial = _filtro_filial(filiais, request.values.get("filial"))
-            if cod_filial is None:
+            ponta = _filtro_filial(filiais, request.values.get("filial"))
+            if ponta is None:
                 flash("Escolha um posto seu para fazer o pedido.", "error")
                 return redirect(url_for("rh.fardamentos_solicitar"))
-            nome_filial = next(f["nome_filial"] for f in filiais if f["cod_filial"] == cod_filial)
+        cod_filial = ponta["cod_filial"]
 
         if request.method == "GET":
             if pedido:
@@ -388,7 +431,7 @@ def fardamentos_pedido(id_pedido=None):
                 data_pedido = pedido["data_pedido"]
             else:
                 linhas, data_pedido = [], _hoje_br()
-            return _tela_pedido(cur, cod_filial, nome_filial, pedido, linhas, data_pedido)
+            return _tela_pedido(cur, ponta, pedido, linhas, data_pedido)
 
         # ---------------- POST ----------------
         linhas, erros = _linhas_do_form(request.form)
@@ -405,8 +448,7 @@ def fardamentos_pedido(id_pedido=None):
                             f"{(hoje - timedelta(days=DIAS_RETROATIVOS_PEDIDO)):%d/%m/%Y}.")
 
         if erros:
-            return _tela_pedido(cur, cod_filial, nome_filial, pedido, linhas,
-                                data_pedido or hoje, erros)
+            return _tela_pedido(cur, ponta, pedido, linhas, data_pedido or hoje, erros)
 
         # funcionário do cadastro, casado pelo nome dentro do posto
         ids_func = {f["nome"].strip().upper(): f["id"]
@@ -422,7 +464,7 @@ def fardamentos_pedido(id_pedido=None):
             if cur.fetchone():
                 conn.rollback()
                 flash("Este pedido já tem fardamento comprado e não pode mais ser alterado.", "error")
-                return redirect(url_for("rh.fardamentos_solicitar", filial=cod_filial,
+                return redirect(url_for("rh.fardamentos_solicitar", filial=ponta["chave"],
                                         ano=data_pedido.year))
             id_final = pedido["id_pedido"]
             cur.execute("""
@@ -434,11 +476,12 @@ def fardamentos_pedido(id_pedido=None):
         else:
             cur.execute("""
                 INSERT INTO fardamentos_pedidos
-                       (cod_empresa, cod_filial, data_pedido, id_usuario_solicitante, nome_solicitante)
-                VALUES (%s, %s, %s, %s, %s)
+                       (cod_empresa, cod_filial, id_unidade_administrativa, data_pedido,
+                        id_usuario_solicitante, nome_solicitante)
+                VALUES (%s, %s, %s, %s, %s, %s)
                 RETURNING id_pedido
-            """, (cod_empresa, cod_filial, data_pedido, session["id_usuario"],
-                  session.get("nome_usuario")))
+            """, (cod_empresa, cod_filial, ponta["id_unidade_administrativa"], data_pedido,
+                  session["id_usuario"], session.get("nome_usuario")))
             id_final = cur.fetchone()["id_pedido"]
 
         for ordem, l in enumerate(linhas, start=1):
@@ -461,7 +504,7 @@ def fardamentos_pedido(id_pedido=None):
         conn.close()
 
     flash("Pedido de fardamento gravado.", "success")
-    return redirect(url_for("rh.fardamentos_solicitar", filial=cod_filial, ano=data_pedido.year))
+    return redirect(url_for("rh.fardamentos_solicitar", filial=ponta["chave"], ano=data_pedido.year))
 
 
 @rh_bp.route("/fardamentos/pedido/<int:id_pedido>/excluir", methods=["POST"])
@@ -474,7 +517,7 @@ def fardamentos_pedido_excluir(id_pedido):
         if not pedido:
             flash("Pedido não encontrado.", "error")
             return redirect(url_for("rh.fardamentos_solicitar"))
-        destino = url_for("rh.fardamentos_solicitar", filial=pedido["cod_filial"],
+        destino = url_for("rh.fardamentos_solicitar", filial=pedido["chave_ponta"],
                           ano=pedido["data_pedido"].year)
         cur.execute("SELECT id_pedido FROM fardamentos_pedidos WHERE id_pedido = %s FOR UPDATE",
                     (id_pedido,))
@@ -509,22 +552,22 @@ def _filtros_periodo():
     return data_ini, data_fim
 
 
-def _itens(cur, filiais, data_ini, data_fim, cod_filial=None, situacao="TODOS"):
-    codigos = [cod_filial] if cod_filial else [f["cod_filial"] for f in filiais]
-    if not codigos:
+def _itens(cur, filiais, data_ini, data_fim, ponta=None, situacao="TODOS"):
+    chaves = [ponta["chave"]] if ponta else [f["chave"] for f in filiais]
+    if not chaves:
         return []
     filtro_situacao = FILTRO_SITUACAO.get(situacao, "")
     cur.execute(f"""
-        SELECT i.*, p.data_pedido, p.cod_filial, p.nome_solicitante, f.nome_filial
+        SELECT i.*, p.data_pedido, p.nome_solicitante, {SQL_CAMPOS_PONTA}
           FROM fardamentos_pedidos_itens i
           JOIN fardamentos_pedidos p ON p.id_pedido = i.id_pedido
-          JOIN filiais f ON f.cod_empresa = p.cod_empresa AND f.cod_filial = p.cod_filial
+          {SQL_JOIN_PONTA}
          WHERE p.cod_empresa = %s
-           AND p.cod_filial = ANY(%s)
+           AND {SQL_CHAVE_PONTA} = ANY(%s)
            AND p.data_pedido BETWEEN %s AND %s
            {filtro_situacao}
-         ORDER BY p.data_pedido, f.cod_filial, p.id_pedido, i.ordem, i.id_item
-    """, (_cod_empresa(), codigos, data_ini, data_fim))
+         ORDER BY p.data_pedido, ordem_ponta, p.id_pedido, i.ordem, i.id_item
+    """, (_cod_empresa(), chaves, data_ini, data_fim))
     return cur.fetchall()
 
 
@@ -539,9 +582,9 @@ def _totais(itens):
 
 def _contexto_filtros(filiais):
     data_ini, data_fim = _filtros_periodo()
-    cod_filial = _filtro_filial(filiais, request.args.get("filial"))
+    ponta = _filtro_filial(filiais, request.args.get("filial"))
     situacao = request.args.get("situacao", "").upper()
-    return data_ini, data_fim, cod_filial, situacao
+    return data_ini, data_fim, ponta, situacao
 
 
 @rh_bp.route("/fardamentos/consultar")
@@ -551,10 +594,10 @@ def fardamentos_consultar():
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         filiais = _filiais(cur)
-        data_ini, data_fim, cod_filial, situacao = _contexto_filtros(filiais)
+        data_ini, data_fim, ponta, situacao = _contexto_filtros(filiais)
         if situacao not in SITUACOES:
             situacao = "TODOS"
-        itens = _itens(cur, filiais, data_ini, data_fim, cod_filial, situacao)
+        itens = _itens(cur, filiais, data_ini, data_fim, ponta, situacao)
     finally:
         cur.close()
         conn.close()
@@ -562,7 +605,7 @@ def fardamentos_consultar():
     return render_template(
         "fardamentos/consultar.html",
         nome_empresa=session.get("nome_empresa", ""),
-        filiais=filiais, cod_filial=cod_filial,
+        filiais=filiais, ponta=ponta["chave"] if ponta else "",
         data_ini=data_ini, data_fim=data_fim,
         situacao=situacao, situacoes=SITUACOES,
         itens=itens, totais=_totais(itens), generos=GENEROS,
@@ -583,10 +626,10 @@ def _tela_etapa(etapa):
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         filiais = _filiais(cur)
-        data_ini, data_fim, cod_filial, situacao = _contexto_filtros(filiais)
+        data_ini, data_fim, ponta, situacao = _contexto_filtros(filiais)
         if situacao not in SITUACOES:
             situacao = cfg["situacao_padrao"]
-        itens = _itens(cur, filiais, data_ini, data_fim, cod_filial, situacao)
+        itens = _itens(cur, filiais, data_ini, data_fim, ponta, situacao)
     finally:
         cur.close()
         conn.close()
@@ -604,7 +647,7 @@ def _tela_etapa(etapa):
         "fardamentos/etapa.html",
         etapa=etapa, cfg=cfg,
         nome_empresa=session.get("nome_empresa", ""),
-        filiais=filiais, cod_filial=cod_filial,
+        filiais=filiais, ponta=ponta["chave"] if ponta else "",
         data_ini=data_ini, data_fim=data_fim,
         situacao=situacao, situacoes=SITUACOES,
         itens=itens, totais=_totais(itens), generos=GENEROS,
@@ -628,12 +671,12 @@ def _ids_permitidos(cur, ids, filiais):
     """Dos ids recebidos, os que são da empresa e de um posto do usuário."""
     if not ids:
         return []
-    cur.execute("""
+    cur.execute(f"""
         SELECT i.id_item
           FROM fardamentos_pedidos_itens i
           JOIN fardamentos_pedidos p ON p.id_pedido = i.id_pedido
-         WHERE i.id_item = ANY(%s) AND p.cod_empresa = %s AND p.cod_filial = ANY(%s)
-    """, (ids, _cod_empresa(), [f["cod_filial"] for f in filiais]))
+         WHERE i.id_item = ANY(%s) AND p.cod_empresa = %s AND {SQL_CHAVE_PONTA} = ANY(%s)
+    """, (ids, _cod_empresa(), [f["chave"] for f in filiais]))
     return [r["id_item"] for r in cur.fetchall()]
 
 
@@ -772,14 +815,14 @@ def _grade_por_posto(itens):
     chaves = [(q, g) for q, _, _, _ in PECAS for g in ("M", "F")]
     postos = {}
     for i in itens:
-        p = postos.setdefault(i["cod_filial"], {
-            "cod_filial": i["cod_filial"], "nome_filial": i["nome_filial"],
+        p = postos.setdefault(i["chave_ponta"], {
+            "rotulo_ponta": i["rotulo_ponta"], "ordem_ponta": i["ordem_ponta"],
             "funcionarios": 0, "valores": {c: 0 for c in chaves},
         })
         p["funcionarios"] += 1
         for q, _, _, _ in PECAS:
             p["valores"][(q, i["genero"])] += i[q]
-    linhas = sorted(postos.values(), key=lambda p: p["cod_filial"])
+    linhas = sorted(postos.values(), key=lambda p: p["ordem_ponta"])
     for p in linhas:
         p["total"] = sum(p["valores"].values())
     total = {
@@ -797,10 +840,10 @@ def fardamentos_compra():
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         filiais = _filiais(cur)
-        data_ini, data_fim, cod_filial, situacao = _contexto_filtros(filiais)
+        data_ini, data_fim, ponta, situacao = _contexto_filtros(filiais)
         if situacao not in SITUACOES:
             situacao = "A_COMPRAR"
-        itens = _itens(cur, filiais, data_ini, data_fim, cod_filial, situacao)
+        itens = _itens(cur, filiais, data_ini, data_fim, ponta, situacao)
     finally:
         cur.close()
         conn.close()
@@ -809,7 +852,7 @@ def fardamentos_compra():
     return render_template(
         "fardamentos/compra.html",
         nome_empresa=session.get("nome_empresa", ""),
-        filiais=filiais, cod_filial=cod_filial,
+        filiais=filiais, ponta=ponta["chave"] if ponta else "",
         data_ini=data_ini, data_fim=data_fim,
         situacao=situacao, situacoes=SITUACOES,
         blocos=_grade_por_tamanho(itens),

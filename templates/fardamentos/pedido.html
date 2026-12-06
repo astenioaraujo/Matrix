@@ -22,15 +22,15 @@
 </style>
 
 <div class="pagina-titulo">{{ 'Editar' if pedido else 'Novo' }} Pedido de Fardamento</div>
-<div class="empresa">{{ nome_empresa }} · <strong>{{ cod_filial }} - {{ nome_filial }}</strong></div>
+<div class="empresa">{{ nome_empresa }} · <strong>{{ rotulo_ponta }}</strong></div>
 
 {% if erros %}
   <ul class="erros">{% for e in erros %}<li>{{ e }}</li>{% endfor %}</ul>
 {% endif %}
 
 <form method="POST" id="form-pedido"
-      action="{{ url_for('rh.fardamentos_pedido', id_pedido=pedido.id_pedido) if pedido else url_for('rh.fardamentos_pedido', filial=cod_filial) }}">
-  <input type="hidden" name="filial" value="{{ cod_filial }}">
+      action="{{ url_for('rh.fardamentos_pedido', id_pedido=pedido.id_pedido) if pedido else url_for('rh.fardamentos_pedido', filial=ponta) }}">
+  <input type="hidden" name="filial" value="{{ ponta }}">
 
   <div class="filtros">
     <label>Data do pedido
