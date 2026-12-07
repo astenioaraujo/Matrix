@@ -143,6 +143,17 @@
     border-radius: 12px;
     color: #666;
   }
+
+  .flash {
+    max-width: 1250px;
+    padding: 12px 16px;
+    border-radius: 10px;
+    margin-bottom: 16px;
+    font-weight: 700;
+  }
+
+  .flash-success { background: #e6f4ea; color: #18703b; border: 1px solid #b7dfc3; }
+  .flash-error   { background: #fdecec; color: #9b1c1c; border: 1px solid #f3c0c0; }
 </style>
 
 <div class="pagina-titulo">Consultar Funcionários</div>
@@ -151,6 +162,10 @@
   <strong>Empresa:</strong> {{ cod_empresa }} - {{ nome_empresa }}
 </div>
 
+{% for categoria, mensagem in get_flashed_messages(with_categories=true) %}
+  <div class="flash flash-{{ categoria }}">{{ mensagem }}</div>
+{% endfor %}
+
 <div class="painel">
   <form method="GET" action="{{ url_for('rh.consultar_funcionarios') }}">
     <div class="form-grid">
@@ -158,12 +173,16 @@
         <label>Filial</label>
         <select name="cod_filial">
           <option value="">Todas as filiais</option>
-          {% for filial in filiais %}
-            <option value="{{ filial.cod_filial }}"
-              {% if filial_sel|string == filial.cod_filial|string %}selected{% endif %}>
-              {{ filial.cod_filial }} - {{ filial.nome_filial }}
-            </option>
+          {% set ns_g = namespace(grupo='') %}
+          {% for l in lotacoes %}
+            {% if l.grupo != ns_g.grupo %}
+              {% if ns_g.grupo %}</optgroup>{% endif %}
+              <optgroup label="{{ l.grupo }}">
+              {% set ns_g.grupo = l.grupo %}
+            {% endif %}
+            <option value="{{ l.chave }}" {% if filial_sel == l.chave %}selected{% endif %}>{{ l.rotulo }}</option>
           {% endfor %}
+          {% if ns_g.grupo %}</optgroup>{% endif %}
         </select>
       </div>
 
@@ -219,7 +238,7 @@
         {% set ns = namespace(filial_atual='', filial_codigo_anterior=none) %}
       
         {% for f in funcionarios %}
-          {% set codigo_filial_atual = f.cod_filial if f.cod_filial is not none else 0 %}
+          {% set codigo_filial_atual = f.lotacao or '-' %}
           {% set chave_filial = (codigo_filial_atual|string) ~ ' - ' ~ (f.nome_filial or 'Sem filial informada') %}
       
           {% if ns.filial_atual != chave_filial %}
@@ -243,7 +262,7 @@
       
             <tr class="grupo-filial">
               <td colspan="8">
-                Filial: {{ f.cod_filial or '-' }} - {{ f.nome_filial or 'Sem filial informada' }}
+                Filial: {% if f.cod_filial is not none %}{{ f.cod_filial }} - {% endif %}{{ f.nome_filial or 'Sem filial informada' }}
               </td>
             </tr>
           {% endif %}

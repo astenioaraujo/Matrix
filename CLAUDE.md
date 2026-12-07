@@ -1224,6 +1224,16 @@ Acesso concedido na EMP010: `CONSULTAR_FUNCOES` + `RH/MENU` para todos os 31 usu
 
 Menu principal do RH: **Funcionários**, Avaliações, Escalas, **Fardamentos**, Configuração de RH. Funcionários virou submenu (`/rh/funcionarios/menu`, `templates/menu_rh_funcionarios.html`) com Cadastrar/Consultar Funcionários, Cadastrar Movimentações e Cadastrar/Consultar Funções — sem permissão nova: o botão aparece com **qualquer uma** das cinco (`CHAVES_MENU_FUNCIONARIOS`), e o Voltar dessas telas aponta para o submenu. Como todo usuário da EMP010 tem `CONSULTAR_FUNCOES`, todos veem o botão Funcionários.
 
+## Cadastro de Funcionários — lotação, cargo e admissão (06/12/2026)
+
+`routes/rh_routes.py`, seção "FUNCIONÁRIOS"; `migrations/funcionarios_unidades_administrativas.sql`.
+
+- **Lotação = posto ou unidade administrativa** (Administrativo, Motoristas — as mesmas `unidades_administrativas` de Fardamentos): coluna `funcionarios.id_unidade_administrativa`, com `ck_funcionarios_lotacao` (no máximo uma das duas; as duas nulas ainda valem para cadastro antigo sem lotação). Em `funcionarios_movimentacoes`, `id_unidade_origem` / `id_unidade_destino`, com o mesmo CHECK de cada lado. Na tela a lotação é a chave `F<cod_filial>` / `U<id>` (`_lotacoes_empresa`, `_ler_lotacao`), unidades primeiro; o RH enxerga a empresa inteira (inclusive todas as unidades — aqui não vale a autorização por unidade de Fardamentos). Controles que leem `funcionarios.cod_filial` (avaliações etc.) simplesmente não veem quem está numa unidade.
+- **Cadastrar** pede nome, e-mail, matrícula (opcional), **filial, cargo e data de admissão** (obrigatórios) e grava, na mesma transação, o movimento `ADMISSAO`. Recusa volta com o digitado.
+- **Editar**: nome, e-mail e matrícula sempre; filial, cargo e admissão **só no dia do cadastro** (`criado_em` em UTC convertido para Recife, `SQL_PRIMEIRO_DIA`), e só se ainda não houver outro movimento além da admissão — o movimento `ADMISSAO` é corrigido junto. Depois disso, a tela mostra os três como texto e o servidor recusa mudança (não só a tela).
+- **Movimentações**: Transferência aceita unidade como destino. **Admissão continua lá só para quem ainda não tem data de admissão** (os cadastros antigos — a EMP012 inteira, por exemplo); com data, é recusada no servidor e a opção fica desabilitada na tela. Consequência: hoje não há readmissão de demitido.
+- As três telas (cadastro, movimentações, consulta) não renderizavam flash — todo erro e todo "salvo" era calado até 06/12/2026.
+
 ## Fardamentos (01/12/2026)
 
 `routes/rh_fardamentos_routes.py` (rotas no blueprint de RH, importado no fim de `rh_routes.py`), templates em `templates/fardamentos/`, `migrations/criar_fardamentos_rh.sql`. Permissões (`RH`): `MENU_FARDAMENTOS` 1100, `SOLICITAR_FARDAMENTOS` 1101, `CONSULTAR_FARDAMENTOS` 1102, `ENVIAR_FARDAMENTOS` 1103, `COMPRA_FARDAMENTOS` 1104 (Sugestão de Compra **e** Marcar Comprados), `CONFIGURAR_FARDAMENTOS` 1105; o menu abre com qualquer uma. **Concedidas na EMP010** (na própria migration, re-executável): os chefes de pista `medicoesNN` ganharam `RH/MENU` + Menu + Solicitar + Consultar (presos à sua filial em `usuarios_filiais` — o medicoes25 enxerga 25 e 27, como em Medições); a Heloísa e a Suênia (`migrations/conceder_fardamentos_suenia.sql`), as cinco.

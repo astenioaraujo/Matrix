@@ -887,6 +887,114 @@ def configuracoes_rh():
 # ------------------------------------------
 # FUNCIONÁRIOS
 # ------------------------------------------
+# Lotação = posto (filiais) OU unidade administrativa (Administrativo,
+# Motoristas — `unidades_administrativas`, fora de `filiais` de propósito).
+# Na tela e no formulário ela é a chave "F<cod_filial>" / "U<id>".
+#
+# O cadastro já nasce com lotação, cargo e data de admissão, e grava o
+# movimento ADMISSAO na mesma transação. Nome, e-mail e matrícula se editam
+# sempre; lotação, cargo e admissão só no DIA DO CADASTRO (fuso de Recife) —
+# depois, só por movimentação.
+# ------------------------------------------
+SQL_LOTACAO_FUNCIONARIO = """
+    CASE WHEN f.id_unidade_administrativa IS NOT NULL
+         THEN 'U' || f.id_unidade_administrativa
+         WHEN f.cod_filial IS NOT NULL THEN 'F' || f.cod_filial
+         ELSE '' END
+"""
+
+# criado_em é gravado pelo now() do banco, em UTC.
+SQL_PRIMEIRO_DIA = """
+    ((f.criado_em AT TIME ZONE 'UTC' AT TIME ZONE 'America/Recife')::date
+      = (now() AT TIME ZONE 'America/Recife')::date)
+"""
+
+SQL_FUNCIONARIOS_BASE = f"""
+    SELECT
+        f.id,
+        f.matricula,
+        f.nome,
+        f.email,
+        f.cod_filial,
+        f.id_unidade_administrativa,
+        {SQL_LOTACAO_FUNCIONARIO} AS lotacao,
+        COALESCE(u.nome, fi.nome_filial) AS nome_filial,
+        f.id_cargo,
+        c.descricao AS cargo,
+        f.data_admissao,
+        f.data_demissao,
+        f.ativo,
+        {SQL_PRIMEIRO_DIA} AS primeiro_dia
+    FROM funcionarios f
+    LEFT JOIN filiais fi
+      ON fi.cod_empresa = f.cod_empresa
+     AND fi.cod_filial = f.cod_filial
+    LEFT JOIN unidades_administrativas u
+      ON u.id_unidade_administrativa = f.id_unidade_administrativa
+    LEFT JOIN cargos c
+      ON c.id = f.id_cargo
+     AND c.cod_empresa = f.cod_empresa
+"""
+
+
+def _lotacoes_empresa(cur, cod_empresa):
+    """Unidades administrativas primeiro (como em Fardamentos), depois os postos.
+    O RH enxerga a empresa inteira: não recorta por usuarios_filiais."""
+    cur.execute("""
+        SELECT 'U' || id_unidade_administrativa AS chave, nome AS rotulo,
+               'Unidades administrativas' AS grupo
+          FROM unidades_administrativas
+         WHERE cod_empresa = %s AND ativo
+         ORDER BY ordem, nome
+    """, (cod_empresa,))
+    unidades = [dict(r) for r in cur.fetchall()]
+    cur.execute("""
+        SELECT 'F' || cod_filial AS chave,
+               cod_filial || ' - ' || nome_filial AS rotulo,
+               'Postos' AS grupo
+          FROM filiais
+         WHERE cod_empresa = %s AND ativo = TRUE
+         ORDER BY cod_filial
+    """, (cod_empresa,))
+    return unidades + [dict(r) for r in cur.fetchall()]
+
+
+def _ler_lotacao(chave, lotacoes):
+    """'F4' -> (4, None); 'U1' -> (None, 1). Chave fora da lista -> None."""
+    chave = (chave or "").strip().upper()
+    if chave not in {l["chave"] for l in lotacoes}:
+        return None
+    numero = int(chave[1:])
+    return (numero, None) if chave[0] == "F" else (None, numero)
+
+
+def _cargo_valido(cur, cod_empresa, id_cargo):
+    if not (id_cargo or "").strip().isdigit():
+        return None
+    cur.execute("SELECT id FROM cargos WHERE id = %s AND cod_empresa = %s AND ativo = TRUE",
+                (int(id_cargo), cod_empresa))
+    linha = cur.fetchone()
+    return linha["id"] if linha else None
+
+
+def _data_iso(texto):
+    from datetime import date
+    try:
+        return date.fromisoformat((texto or "").strip())
+    except ValueError:
+        return None
+
+
+def _cargos_empresa(cur, cod_empresa):
+    cur.execute("""
+        SELECT id, codigo, descricao
+          FROM cargos
+         WHERE cod_empresa = %s AND ativo = TRUE
+         ORDER BY descricao
+    """, (cod_empresa,))
+    return cur.fetchall() or []
+
+
 @rh_bp.route("/funcionarios", methods=["GET", "POST"])
 @permissao_obrigatoria(
     "RH",
@@ -895,6 +1003,7 @@ def configuracoes_rh():
 )
 def funcionarios():
     from psycopg2.extras import RealDictCursor
+    from psycopg2 import errors
 
     if "id_usuario" not in session:
         return redirect(url_for("auth.index"))
@@ -907,69 +1016,75 @@ def funcionarios():
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
+    digitado = {}
 
     try:
+        lotacoes = _lotacoes_empresa(cur, cod_empresa)
+        cargos = _cargos_empresa(cur, cod_empresa)
+
         if request.method == "POST":
+            digitado = request.form.to_dict()
             matricula = (request.form.get("matricula") or "").strip()
             nome = (request.form.get("nome") or "").strip()
             email = (request.form.get("email") or "").strip()
+            lotacao = _ler_lotacao(request.form.get("lotacao"), lotacoes)
+            id_cargo = _cargo_valido(cur, cod_empresa, request.form.get("id_cargo"))
+            data_admissao = _data_iso(request.form.get("data_admissao"))
 
+            erro = None
             if not nome:
-                flash("Informe o nome do funcionário.", "error")
-                return redirect(url_for("rh.funcionarios"))
+                erro = "Informe o nome do funcionário."
+            elif not lotacao:
+                erro = "Escolha a filial (posto ou unidade administrativa)."
+            elif not id_cargo:
+                erro = "Escolha o cargo."
+            elif not data_admissao:
+                erro = "Informe a data de admissão."
 
-            cur.execute("""
-                INSERT INTO funcionarios (
-                    cod_empresa,
-                    matricula,
-                    nome,
-                    email,
-                    ativo
-                )
-                VALUES (%s, NULLIF(%s, ''), %s, NULLIF(%s, ''), TRUE)
-            """, (
-                cod_empresa,
-                matricula,
-                nome,
-                email,
-            ))
+            if not erro:
+                cod_filial, id_unidade = lotacao
+                try:
+                    cur.execute("""
+                        INSERT INTO funcionarios (
+                            cod_empresa, matricula, nome, email,
+                            cod_filial, id_unidade_administrativa,
+                            id_cargo, data_admissao, ativo
+                        )
+                        VALUES (%s, NULLIF(%s, ''), %s, NULLIF(%s, ''), %s, %s, %s, %s, TRUE)
+                        RETURNING id
+                    """, (cod_empresa, matricula, nome, email,
+                          cod_filial, id_unidade, id_cargo, data_admissao))
+                    id_funcionario = cur.fetchone()["id"]
 
-            conn.commit()
-            flash("Funcionário cadastrado com sucesso.", "success")
-            return redirect(url_for("rh.funcionarios"))
+                    cur.execute("""
+                        INSERT INTO funcionarios_movimentacoes (
+                            cod_empresa, id_funcionario, tipo_movimento, data_movimento,
+                            cod_filial_destino, id_unidade_destino, id_cargo_novo, observacao
+                        )
+                        VALUES (%s, %s, 'ADMISSAO', %s, %s, %s, %s, 'Cadastro do funcionário')
+                    """, (cod_empresa, id_funcionario, data_admissao,
+                          cod_filial, id_unidade, id_cargo))
+                    conn.commit()
+                    flash("Funcionário cadastrado com sucesso.", "success")
+                    return redirect(url_for("rh.funcionarios"))
+                except errors.UniqueViolation:
+                    conn.rollback()
+                    erro = f"A matrícula {matricula} já é de outro funcionário."
 
-        cur.execute("""
-            SELECT
-                f.id,
-                f.matricula,
-                f.nome,
-                f.email,
-                f.cod_filial,
-                fi.nome_filial,
-                f.id_cargo,
-                c.descricao AS cargo,
-                f.data_admissao,
-                f.data_demissao,
-                f.ativo
-            FROM funcionarios f
-            LEFT JOIN filiais fi
-              ON fi.cod_empresa = f.cod_empresa
-             AND fi.cod_filial = f.cod_filial
-            LEFT JOIN cargos c
-              ON c.id = f.id_cargo
-             AND c.cod_empresa = f.cod_empresa
+            flash(erro, "error")
+
+        cur.execute(SQL_FUNCIONARIOS_BASE + """
             WHERE f.cod_empresa = %s
-            ORDER BY
-                f.ativo DESC,
-                f.nome
+            ORDER BY f.ativo DESC, f.nome
         """, (cod_empresa,))
-
         funcionarios_lista = cur.fetchall() or []
 
     except Exception as e:
         conn.rollback()
         flash(f"Erro ao processar funcionários: {e}", "error")
         funcionarios_lista = []
+        lotacoes = []
+        cargos = []
 
     finally:
         cur.close()
@@ -980,6 +1095,9 @@ def funcionarios():
         cod_empresa=cod_empresa,
         nome_empresa=nome_empresa,
         funcionarios=funcionarios_lista,
+        lotacoes=lotacoes,
+        cargos=cargos,
+        digitado=digitado,
         url_voltar=url_for("rh.funcionarios_menu"),
         texto_voltar="← Voltar",
     )
@@ -987,9 +1105,9 @@ def funcionarios():
 
 # ------------------------------------------
 # EDITAR FUNCIONÁRIO
-# Somente dados cadastrais.
-# Filial, cargo, admissão, demissão e ativo
-# são controlados pela tela de movimentações.
+# Nome, e-mail e matrícula: sempre.
+# Lotação, cargo e admissão: só no dia do cadastro (a trava é aqui, não só
+# na tela). Depois, só por movimentação. Demissão e ativo: só movimentação.
 # ------------------------------------------
 @rh_bp.route("/funcionarios/<int:id_funcionario>/editar", methods=["POST"])
 @permissao_obrigatoria(
@@ -998,6 +1116,9 @@ def funcionarios():
     redirecionar_para="rh.menu_rh",
 )
 def editar_funcionario(id_funcionario):
+    from psycopg2.extras import RealDictCursor
+    from psycopg2 import errors
+
     if "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
 
@@ -1012,9 +1133,18 @@ def editar_funcionario(id_funcionario):
         return redirect(url_for("rh.funcionarios"))
 
     conn = get_connection()
-    cur = conn.cursor()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
 
     try:
+        cur.execute(SQL_FUNCIONARIOS_BASE + """
+            WHERE f.id = %s AND f.cod_empresa = %s
+            FOR UPDATE OF f
+        """, (id_funcionario, cod_empresa))
+        atual = cur.fetchone()
+        if not atual:
+            flash("Funcionário não encontrado.", "error")
+            return redirect(url_for("rh.funcionarios"))
+
         cur.execute("""
             UPDATE funcionarios
                SET matricula = NULLIF(%s, ''),
@@ -1023,16 +1153,74 @@ def editar_funcionario(id_funcionario):
                    atualizado_em = NOW()
              WHERE id = %s
                AND cod_empresa = %s
-        """, (
-            matricula,
-            nome,
-            email,
-            id_funcionario,
-            cod_empresa,
-        ))
+        """, (matricula, nome, email, id_funcionario, cod_empresa))
+
+        # Campos do primeiro dia: só chegam no formulário quando a tela os
+        # mostra; se chegarem fora do dia e diferentes, recusa.
+        veio_lotacao = "lotacao" in request.form
+        veio_cargo = "id_cargo" in request.form
+        veio_admissao = "data_admissao" in request.form
+
+        if veio_lotacao or veio_cargo or veio_admissao:
+            lotacoes = _lotacoes_empresa(cur, cod_empresa)
+            nova_lotacao = request.form.get("lotacao", atual["lotacao"]).strip().upper()
+            novo_cargo = (request.form.get("id_cargo") or str(atual["id_cargo"] or "")).strip()
+            nova_admissao = (request.form.get("data_admissao")
+                             or (atual["data_admissao"].isoformat() if atual["data_admissao"] else ""))
+
+            mudou = (nova_lotacao != atual["lotacao"]
+                     or novo_cargo != str(atual["id_cargo"] or "")
+                     or nova_admissao != (atual["data_admissao"].isoformat() if atual["data_admissao"] else ""))
+
+            if mudou:
+                if not atual["primeiro_dia"]:
+                    conn.rollback()
+                    flash("Filial, cargo e admissão só mudam no dia do cadastro. "
+                          "Agora, use Cadastrar Movimentações.", "error")
+                    return redirect(url_for("rh.funcionarios"))
+
+                lotacao = _ler_lotacao(nova_lotacao, lotacoes)
+                id_cargo = _cargo_valido(cur, cod_empresa, novo_cargo)
+                data_admissao = _data_iso(nova_admissao)
+                if not lotacao or not id_cargo or not data_admissao:
+                    conn.rollback()
+                    flash("Informe filial, cargo e data de admissão válidos.", "error")
+                    return redirect(url_for("rh.funcionarios"))
+
+                cur.execute("""
+                    SELECT count(*) AS n FROM funcionarios_movimentacoes
+                     WHERE id_funcionario = %s AND tipo_movimento <> 'ADMISSAO'
+                """, (id_funcionario,))
+                if cur.fetchone()["n"]:
+                    conn.rollback()
+                    flash("Este funcionário já tem movimentação depois da admissão: "
+                          "corrija por Cadastrar Movimentações.", "error")
+                    return redirect(url_for("rh.funcionarios"))
+
+                cod_filial, id_unidade = lotacao
+                cur.execute("""
+                    UPDATE funcionarios
+                       SET cod_filial = %s, id_unidade_administrativa = %s,
+                           id_cargo = %s, data_admissao = %s, atualizado_em = NOW()
+                     WHERE id = %s AND cod_empresa = %s
+                """, (cod_filial, id_unidade, id_cargo, data_admissao,
+                      id_funcionario, cod_empresa))
+                # o movimento de admissão acompanha o cadastro
+                cur.execute("""
+                    UPDATE funcionarios_movimentacoes
+                       SET data_movimento = %s, cod_filial_destino = %s,
+                           id_unidade_destino = %s, id_cargo_novo = %s
+                     WHERE id_funcionario = %s AND cod_empresa = %s
+                       AND tipo_movimento = 'ADMISSAO'
+                """, (data_admissao, cod_filial, id_unidade, id_cargo,
+                      id_funcionario, cod_empresa))
 
         conn.commit()
         flash("Funcionário atualizado com sucesso.", "success")
+
+    except errors.UniqueViolation:
+        conn.rollback()
+        flash(f"A matrícula {matricula} já é de outro funcionário.", "error")
 
     except Exception as e:
         conn.rollback()
@@ -1047,7 +1235,17 @@ def editar_funcionario(id_funcionario):
 
 # ------------------------------------------
 # MOVIMENTAÇÕES DE FUNCIONÁRIOS
+# A admissão nasce no cadastro. Aqui ela só vale para quem ainda não tem
+# data de admissão (cadastros antigos) — quem já tem fica recusado.
 # ------------------------------------------
+TIPOS_MOVIMENTO = {
+    "ADMISSAO": "Admissão",
+    "TRANSFERENCIA": "Transferência",
+    "ALTERACAO_CARGO": "Alteração de cargo",
+    "DEMISSAO": "Demissão",
+}
+
+
 @rh_bp.route("/funcionarios/movimentacoes", methods=["GET", "POST"])
 @permissao_obrigatoria(
     "RH",
@@ -1070,271 +1268,116 @@ def movimentacoes_funcionarios():
     cur = conn.cursor(cursor_factory=RealDictCursor)
 
     try:
+        lotacoes = _lotacoes_empresa(cur, cod_empresa)
+        cargos = _cargos_empresa(cur, cod_empresa)
+
         if request.method == "POST":
             id_funcionario = request.form.get("id_funcionario")
             tipo_movimento = (request.form.get("tipo_movimento") or "").strip().upper()
-            data_movimento = request.form.get("data_movimento")
-            cod_filial_destino = request.form.get("cod_filial_destino") or None
-            id_cargo_novo = request.form.get("id_cargo_novo") or None
+            data_movimento = _data_iso(request.form.get("data_movimento"))
+            chave_destino = (request.form.get("lotacao_destino") or "").strip()
+            destino = _ler_lotacao(chave_destino, lotacoes) if chave_destino else None
+            id_cargo_novo = (_cargo_valido(cur, cod_empresa, request.form.get("id_cargo_novo"))
+                             if request.form.get("id_cargo_novo") else None)
             observacao = (request.form.get("observacao") or "").strip()
 
-            if not id_funcionario or not tipo_movimento or not data_movimento:
-                flash("Informe funcionário, tipo de movimento e data.", "error")
+            def recusar(msg):
+                conn.rollback()
+                flash(msg, "error")
                 return redirect(url_for("rh.movimentacoes_funcionarios"))
+
+            if not (id_funcionario or "").isdigit() or tipo_movimento not in TIPOS_MOVIMENTO \
+                    or not data_movimento:
+                return recusar("Informe funcionário, tipo de movimento e data.")
+            if chave_destino and not destino:
+                return recusar("Filial de destino inválida.")
+            if request.form.get("id_cargo_novo") and not id_cargo_novo:
+                return recusar("Cargo inválido.")
 
             cur.execute("""
-                SELECT
-                    id,
-                    cod_filial,
-                    id_cargo,
-                    data_admissao,
-                    data_demissao,
-                    ativo
-                FROM funcionarios
-                WHERE id = %s
-                  AND cod_empresa = %s
-            """, (id_funcionario, cod_empresa))
-
+                SELECT id, cod_filial, id_unidade_administrativa, id_cargo,
+                       data_admissao, data_demissao, ativo
+                  FROM funcionarios
+                 WHERE id = %s AND cod_empresa = %s
+                 FOR UPDATE
+            """, (int(id_funcionario), cod_empresa))
             funcionario = cur.fetchone()
-
             if not funcionario:
-                flash("Funcionário não encontrado.", "error")
-                return redirect(url_for("rh.movimentacoes_funcionarios"))
+                return recusar("Funcionário não encontrado.")
 
-            cod_filial_origem = funcionario["cod_filial"]
+            origem_filial = funcionario["cod_filial"]
+            origem_unidade = funcionario["id_unidade_administrativa"]
             id_cargo_anterior = funcionario["id_cargo"]
 
+            # (filial destino, unidade destino, cargo novo)
             if tipo_movimento == "ADMISSAO":
-                if not cod_filial_destino or not id_cargo_novo:
-                    flash("Na admissão, informe filial e cargo.", "error")
-                    return redirect(url_for("rh.movimentacoes_funcionarios"))
-
-                cur.execute("""
-                    INSERT INTO funcionarios_movimentacoes (
-                        cod_empresa,
-                        id_funcionario,
-                        tipo_movimento,
-                        data_movimento,
-                        cod_filial_origem,
-                        cod_filial_destino,
-                        id_cargo_anterior,
-                        id_cargo_novo,
-                        observacao
-                    )
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                """, (
-                    cod_empresa,
-                    id_funcionario,
-                    tipo_movimento,
-                    data_movimento,
-                    cod_filial_origem,
-                    cod_filial_destino,
-                    id_cargo_anterior,
-                    id_cargo_novo,
-                    observacao,
-                ))
-
-                cur.execute("""
-                    UPDATE funcionarios
-                       SET cod_filial = %s,
-                           id_cargo = %s,
-                           data_admissao = %s,
-                           data_demissao = NULL,
-                           ativo = TRUE,
-                           atualizado_em = NOW()
-                     WHERE id = %s
-                       AND cod_empresa = %s
-                """, (
-                    cod_filial_destino,
-                    id_cargo_novo,
-                    data_movimento,
-                    id_funcionario,
-                    cod_empresa,
-                ))
-
+                if funcionario["data_admissao"]:
+                    return recusar(
+                        "Este funcionário já tem data de admissão "
+                        f"({funcionario['data_admissao'].strftime('%d/%m/%Y')}). "
+                        "A admissão é feita no cadastro.")
+                if not destino or not id_cargo_novo:
+                    return recusar("Na admissão, informe filial e cargo.")
+                dest_filial, dest_unidade = destino
+                cargo_final = id_cargo_novo
             elif tipo_movimento == "TRANSFERENCIA":
-                if not cod_filial_destino:
-                    flash("Na transferência, informe a filial de destino.", "error")
-                    return redirect(url_for("rh.movimentacoes_funcionarios"))
-
+                if not destino:
+                    return recusar("Na transferência, informe a filial de destino.")
+                dest_filial, dest_unidade = destino
                 cargo_final = id_cargo_novo or id_cargo_anterior
-
-                cur.execute("""
-                    INSERT INTO funcionarios_movimentacoes (
-                        cod_empresa,
-                        id_funcionario,
-                        tipo_movimento,
-                        data_movimento,
-                        cod_filial_origem,
-                        cod_filial_destino,
-                        id_cargo_anterior,
-                        id_cargo_novo,
-                        observacao
-                    )
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                """, (
-                    cod_empresa,
-                    id_funcionario,
-                    tipo_movimento,
-                    data_movimento,
-                    cod_filial_origem,
-                    cod_filial_destino,
-                    id_cargo_anterior,
-                    cargo_final,
-                    observacao,
-                ))
-
-                cur.execute("""
-                    UPDATE funcionarios
-                       SET cod_filial = %s,
-                           id_cargo = %s,
-                           ativo = TRUE,
-                           atualizado_em = NOW()
-                     WHERE id = %s
-                       AND cod_empresa = %s
-                """, (
-                    cod_filial_destino,
-                    cargo_final,
-                    id_funcionario,
-                    cod_empresa,
-                ))
-
             elif tipo_movimento == "ALTERACAO_CARGO":
                 if not id_cargo_novo:
-                    flash("Na alteração de cargo, informe o novo cargo.", "error")
-                    return redirect(url_for("rh.movimentacoes_funcionarios"))
+                    return recusar("Na alteração de cargo, informe o novo cargo.")
+                dest_filial, dest_unidade = origem_filial, origem_unidade
+                cargo_final = id_cargo_novo
+            else:  # DEMISSAO
+                dest_filial, dest_unidade, cargo_final = None, None, None
 
-                cur.execute("""
-                    INSERT INTO funcionarios_movimentacoes (
-                        cod_empresa,
-                        id_funcionario,
-                        tipo_movimento,
-                        data_movimento,
-                        cod_filial_origem,
-                        cod_filial_destino,
-                        id_cargo_anterior,
-                        id_cargo_novo,
-                        observacao
-                    )
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                """, (
-                    cod_empresa,
-                    id_funcionario,
-                    tipo_movimento,
-                    data_movimento,
-                    cod_filial_origem,
-                    cod_filial_origem,
-                    id_cargo_anterior,
-                    id_cargo_novo,
-                    observacao,
-                ))
+            cur.execute("""
+                INSERT INTO funcionarios_movimentacoes (
+                    cod_empresa, id_funcionario, tipo_movimento, data_movimento,
+                    cod_filial_origem, id_unidade_origem,
+                    cod_filial_destino, id_unidade_destino,
+                    id_cargo_anterior, id_cargo_novo, observacao
+                )
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            """, (
+                cod_empresa, funcionario["id"], tipo_movimento, data_movimento,
+                origem_filial, origem_unidade, dest_filial, dest_unidade,
+                id_cargo_anterior, cargo_final, observacao,
+            ))
 
+            if tipo_movimento == "ADMISSAO":
                 cur.execute("""
                     UPDATE funcionarios
-                       SET id_cargo = %s,
-                           atualizado_em = NOW()
+                       SET cod_filial = %s, id_unidade_administrativa = %s,
+                           id_cargo = %s, data_admissao = %s, data_demissao = NULL,
+                           ativo = TRUE, atualizado_em = NOW()
                      WHERE id = %s
-                       AND cod_empresa = %s
-                """, (
-                    id_cargo_novo,
-                    id_funcionario,
-                    cod_empresa,
-                ))
-
-            elif tipo_movimento == "DEMISSAO":
-                cur.execute("""
-                    INSERT INTO funcionarios_movimentacoes (
-                        cod_empresa,
-                        id_funcionario,
-                        tipo_movimento,
-                        data_movimento,
-                        cod_filial_origem,
-                        cod_filial_destino,
-                        id_cargo_anterior,
-                        id_cargo_novo,
-                        observacao
-                    )
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                """, (
-                    cod_empresa,
-                    id_funcionario,
-                    tipo_movimento,
-                    data_movimento,
-                    cod_filial_origem,
-                    None,
-                    id_cargo_anterior,
-                    None,
-                    observacao,
-                ))
-
+                """, (dest_filial, dest_unidade, cargo_final, data_movimento, funcionario["id"]))
+            elif tipo_movimento in ("TRANSFERENCIA", "ALTERACAO_CARGO"):
                 cur.execute("""
                     UPDATE funcionarios
-                       SET data_demissao = %s,
-                           ativo = FALSE,
-                           atualizado_em = NOW()
+                       SET cod_filial = %s, id_unidade_administrativa = %s,
+                           id_cargo = %s, atualizado_em = NOW()
                      WHERE id = %s
-                       AND cod_empresa = %s
-                """, (
-                    data_movimento,
-                    id_funcionario,
-                    cod_empresa,
-                ))
-
+                """, (dest_filial, dest_unidade, cargo_final, funcionario["id"]))
             else:
-                flash("Tipo de movimento inválido.", "error")
-                return redirect(url_for("rh.movimentacoes_funcionarios"))
+                cur.execute("""
+                    UPDATE funcionarios
+                       SET data_demissao = %s, ativo = FALSE, atualizado_em = NOW()
+                     WHERE id = %s
+                """, (data_movimento, funcionario["id"]))
 
             conn.commit()
             flash("Movimentação registrada com sucesso.", "success")
             return redirect(url_for("rh.movimentacoes_funcionarios"))
 
-        cur.execute("""
-            SELECT
-                f.id,
-                f.matricula,
-                f.nome,
-                f.email,
-                f.cod_filial,
-                fi.nome_filial,
-                f.id_cargo,
-                c.descricao AS cargo,
-                f.data_admissao,
-                f.data_demissao,
-                f.ativo
-            FROM funcionarios f
-            LEFT JOIN filiais fi
-              ON fi.cod_empresa = f.cod_empresa
-             AND fi.cod_filial = f.cod_filial
-            LEFT JOIN cargos c
-              ON c.id = f.id_cargo
-             AND c.cod_empresa = f.cod_empresa
+        cur.execute(SQL_FUNCIONARIOS_BASE + """
             WHERE f.cod_empresa = %s
             ORDER BY f.nome
         """, (cod_empresa,))
         funcionarios_lista = cur.fetchall() or []
-
-        cur.execute("""
-            SELECT
-                cod_filial,
-                nome_filial
-            FROM filiais
-            WHERE cod_empresa = %s
-              AND ativo = TRUE
-            ORDER BY nome_filial
-        """, (cod_empresa,))
-        filiais = cur.fetchall() or []
-
-        cur.execute("""
-            SELECT
-                id,
-                codigo,
-                descricao
-            FROM cargos
-            WHERE cod_empresa = %s
-              AND ativo = TRUE
-            ORDER BY descricao
-        """, (cod_empresa,))
-        cargos = cur.fetchall() or []
 
         cur.execute("""
             SELECT
@@ -1343,8 +1386,8 @@ def movimentacoes_funcionarios():
                 m.data_movimento,
                 m.observacao,
                 f.nome AS funcionario,
-                fo.nome_filial AS filial_origem,
-                fd.nome_filial AS filial_destino,
+                COALESCE(uo.nome, fo.nome_filial) AS filial_origem,
+                COALESCE(ud.nome, fd.nome_filial) AS filial_destino,
                 ca.descricao AS cargo_anterior,
                 cn.descricao AS cargo_novo
             FROM funcionarios_movimentacoes m
@@ -1357,6 +1400,10 @@ def movimentacoes_funcionarios():
             LEFT JOIN filiais fd
               ON fd.cod_empresa = m.cod_empresa
              AND fd.cod_filial = m.cod_filial_destino
+            LEFT JOIN unidades_administrativas uo
+              ON uo.id_unidade_administrativa = m.id_unidade_origem
+            LEFT JOIN unidades_administrativas ud
+              ON ud.id_unidade_administrativa = m.id_unidade_destino
             LEFT JOIN cargos ca
               ON ca.id = m.id_cargo_anterior
              AND ca.cod_empresa = m.cod_empresa
@@ -1375,7 +1422,7 @@ def movimentacoes_funcionarios():
         conn.rollback()
         flash(f"Erro ao processar movimentações: {e}", "error")
         funcionarios_lista = []
-        filiais = []
+        lotacoes = []
         cargos = []
         movimentacoes = []
 
@@ -1388,7 +1435,7 @@ def movimentacoes_funcionarios():
         cod_empresa=cod_empresa,
         nome_empresa=nome_empresa,
         funcionarios=funcionarios_lista,
-        filiais=filiais,
+        lotacoes=lotacoes,
         cargos=cargos,
         movimentacoes=movimentacoes,
         url_voltar=url_for("rh.funcionarios_menu"),
@@ -1416,7 +1463,9 @@ def consultar_funcionarios():
     cod_empresa = str(session["cod_empresa"]).strip()
     nome_empresa = session.get("nome_empresa", "")
 
-    filial_sel = (request.args.get("cod_filial") or "").strip()
+    filial_sel = (request.args.get("cod_filial") or "").strip().upper()
+    if filial_sel.isdigit():  # link antigo, só o número do posto
+        filial_sel = "F" + filial_sel
     cargo_sel = (request.args.get("id_cargo") or "").strip()
     somente_ativos = (request.args.get("somente_ativos") or "S").strip().upper()
 
@@ -1424,34 +1473,17 @@ def consultar_funcionarios():
     cur = conn.cursor(cursor_factory=RealDictCursor)
 
     try:
-        cur.execute("""
-            SELECT
-                cod_filial,
-                nome_filial
-            FROM filiais
-            WHERE cod_empresa = %s
-              AND ativo = TRUE
-            ORDER BY cod_filial
-        """, (cod_empresa,))
-        filiais = cur.fetchall() or []
-
-        cur.execute("""
-            SELECT id, descricao
-            FROM cargos
-            WHERE cod_empresa = %s
-              AND ativo = TRUE
-            ORDER BY descricao
-        """, (cod_empresa,))
-        cargos = cur.fetchall() or []
+        lotacoes = _lotacoes_empresa(cur, cod_empresa)
+        cargos = _cargos_empresa(cur, cod_empresa)
 
         filtros = ["f.cod_empresa = %s"]
         params = [cod_empresa]
 
-        if filial_sel:
-            filtros.append("f.cod_filial = %s")
-            params.append(int(filial_sel))
+        if filial_sel and _ler_lotacao(filial_sel, lotacoes):
+            filtros.append(f"({SQL_LOTACAO_FUNCIONARIO}) = %s")
+            params.append(filial_sel)
 
-        if cargo_sel:
+        if cargo_sel.isdigit():
             filtros.append("f.id_cargo = %s")
             params.append(int(cargo_sel))
 
@@ -1460,29 +1492,13 @@ def consultar_funcionarios():
 
         where_sql = " AND ".join(filtros)
 
-        cur.execute(f"""
-            SELECT
-                f.id,
-                f.matricula,
-                f.nome,
-                f.email,
-                f.cod_filial,
-                COALESCE(fi.nome_filial, 'Sem filial informada') AS nome_filial,
-                f.id_cargo,
-                COALESCE(c.descricao, 'Sem cargo informado') AS cargo,
-                f.data_admissao,
-                f.data_demissao,
-                f.ativo
-            FROM funcionarios f
-            LEFT JOIN filiais fi
-              ON fi.cod_empresa = f.cod_empresa
-             AND fi.cod_filial = f.cod_filial
-            LEFT JOIN cargos c
-              ON c.id = f.id_cargo
-             AND c.cod_empresa = f.cod_empresa
+        # unidades administrativas primeiro, depois os postos, sem lotação no fim
+        cur.execute(SQL_FUNCIONARIOS_BASE + f"""
             WHERE {where_sql}
             ORDER BY
-                COALESCE(f.cod_filial, 999999),
+                CASE WHEN f.id_unidade_administrativa IS NOT NULL THEN 0
+                     WHEN f.cod_filial IS NOT NULL THEN 1 ELSE 2 END,
+                COALESCE(u.ordem, f.cod_filial),
                 COALESCE(f.id_cargo, 999999),
                 f.nome
         """, params)
@@ -1492,25 +1508,24 @@ def consultar_funcionarios():
         totais_filial = {}
 
         for f in funcionarios:
-            cod_filial = f["cod_filial"] if f["cod_filial"] is not None else 0
-            nome_filial = f["nome_filial"] or "Sem filial informada"
+            chave = f["lotacao"] or "-"
             cargo = f["cargo"] or "Sem cargo informado"
 
-            if cod_filial not in totais_filial:
-                totais_filial[cod_filial] = {
-                    "nome_filial": nome_filial,
+            if chave not in totais_filial:
+                totais_filial[chave] = {
+                    "nome_filial": f["nome_filial"] or "Sem filial informada",
                     "total": 0,
                     "cargos": {}
                 }
 
-            totais_filial[cod_filial]["total"] += 1
-            totais_filial[cod_filial]["cargos"][cargo] = (
-                totais_filial[cod_filial]["cargos"].get(cargo, 0) + 1
+            totais_filial[chave]["total"] += 1
+            totais_filial[chave]["cargos"][cargo] = (
+                totais_filial[chave]["cargos"].get(cargo, 0) + 1
             )
 
     except Exception as e:
         flash(f"Erro ao consultar funcionários: {e}", "error")
-        filiais = []
+        lotacoes = []
         cargos = []
         funcionarios = []
         totais_filial = {}
@@ -1523,7 +1538,7 @@ def consultar_funcionarios():
         "consultar_funcionarios.html",
         cod_empresa=cod_empresa,
         nome_empresa=nome_empresa,
-        filiais=filiais,
+        lotacoes=lotacoes,
         cargos=cargos,
         funcionarios=funcionarios,
         totais_filial=totais_filial,
