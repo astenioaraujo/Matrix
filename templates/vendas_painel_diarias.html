@@ -346,6 +346,39 @@
     color: #d61f1f;
   }
 
+  .resumo-topo div.empresa-resumo {
+    white-space: nowrap;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+
+  .resumo-topo div.periodo-resumo {
+    position: relative;
+    white-space: nowrap;
+  }
+
+  .resumo-topo .p-desatualizado {
+    color: #2c2c2c;
+  }
+
+  .resumo-topo .check-atualizado {
+    margin-left: 4px;
+    font-size: 13px;
+    color: #9a9a9a;
+  }
+
+  .atualizado-em {
+    width: 394px;
+    box-sizing: border-box;
+    padding-right: 8px;
+    max-width: 100%;
+    margin-top: 2px;
+    text-align: right;
+    font-size: 10px;
+    font-weight: 400;
+    color: #9a9a9a;
+  }
+
   .resumo-topo div.resultado-final {
     font-size: 16px;
     white-space: nowrap;
@@ -612,12 +645,12 @@
     <div class="resumo-projecao">
       <div class="resumo-topo clicavel"
            onclick="abrirDetalhe({escopo: 'periodo', ano: {{ meta.ano }}, mes: {{ meta.mes }}})">
-        {% if meta.projetado %}
-          <div>PROJEÇÃO</div>
-        {% else %}
-          <div class="resultado-final">RESULTADO FINAL</div>
-        {% endif %}
-        <div>{{ resumo_projecao.periodo }}</div>
+        {# Nome da empresa no lugar de PROJEÇÃO / RESULTADO FINAL: o print do
+           quadro circula entre as empresas. O "(proj.)" diz que é projetado. #}
+        <div class="empresa-resumo">{{ nome_curto | upper }}</div>
+        <div class="periodo-resumo">
+          {{ resumo_projecao.periodo }}{% if meta.projetado %} <span title="Projetado" class="{{ '' if atualizado_hoje else 'p-desatualizado' }}">(P)</span>{% endif %}{% if atualizado_hoje %}<span class="check-atualizado" title="Atualizado hoje">✔</span>{% endif %}
+        </div>
       </div>
 
       <div class="resumo-linha clicavel"
@@ -656,6 +689,9 @@
         <div class="valor">{{ formatar_numero_br(resumo_projecao.mb_dia) }}</div>
       </div>
     </div>
+    {% if atualizado_em %}
+      <div class="atualizado-em" title="Última importação de vendas">{{ atualizado_em }}</div>
+    {% endif %}
 
     {% if rankings %}
     <div class="rankings-mes">

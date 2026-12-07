@@ -4018,6 +4018,34 @@ def vendas_painel_diarias():
         comparativo = _comparativo_sintetico_diarias(
             cur, cod_empresa, regs_qtd, regs_val, regs_mb
         )
+
+        # Quando os dados foram atualizados pela última vez: a importação
+        # mais recente (ou a edição de uma venda extra). Gravado pelo NOW()
+        # do banco, em UTC — Recife é UTC-3 fixo.
+        cur.execute("""
+            SELECT MAX(GREATEST(criado_em, COALESCE(atualizado_em, criado_em)))
+                   AS ultima
+            FROM vendas_diarias
+            WHERE cod_empresa = %s
+        """, (cod_empresa,))
+        ultima = (cur.fetchone() or {}).get("ultima")
+
+        # Nome curto da empresa (Lucena, 30 Set CZ) para o topo do quadro.
+        cur.execute(
+            "SELECT nome_fantasia FROM empresas WHERE cod_empresa = %s",
+            (cod_empresa,),
+        )
+        linha_emp = cur.fetchone()
+        nome_curto = (linha_emp or {}).get("nome_fantasia") or nome_empresa
+        ultima_local = ultima - timedelta(hours=3) if ultima else None
+        atualizado_em = (
+            ultima_local.strftime("%d/%m/%y %H:%M") if ultima_local else None
+        )
+        # Atualizado hoje (dia de Recife): o (P) fica vermelho e ganha o ✔.
+        atualizado_hoje = bool(
+            ultima_local
+            and ultima_local.date() == (datetime.utcnow() - timedelta(hours=3)).date()
+        )
     finally:
         cur.close()
         conn.close()
@@ -4059,6 +4087,9 @@ def vendas_painel_diarias():
         variacoes_projecoes=variacoes_projecoes,
         comparativo=comparativo,
         meta=meta,
+        atualizado_em=atualizado_em,
+        atualizado_hoje=atualizado_hoje,
+        nome_curto=nome_curto,
         formatar_numero_br=formatar_numero_br,
         url_voltar=url_for("sistema.menu_vendas_combustiveis"),
         texto_voltar="← Voltar"
