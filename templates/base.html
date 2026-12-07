@@ -106,6 +106,10 @@
         color: #ffffff;
         }
 
+        /* O nome do usuário leva a Alterar minha senha */
+        .link-usuario { color: inherit; text-decoration: none; }
+        .link-usuario:hover strong { text-decoration: underline; }
+
         /* Atalho para a Agenda — mesmo espírito dos ícones de idioma do
            macOS: um símbolo discreto, sem texto, que salta direto para lá */
         .btn-atalho-agenda {
@@ -464,7 +468,7 @@
       {% if session.get("id_usuario") %}
         <div class="topo-usuario">
           <div class="topo-info">
-            👤 <strong>{{ session.get("nome_usuario") }}</strong>
+            <a href="{{ url_for('auth.minha_senha') }}" class="link-usuario" title="Alterar minha senha">👤 <strong>{{ session.get("nome_usuario") }}</strong></a>
           </div>
 
           {% if session.get("nome_empresa") %}

@@ -1,5 +1,5 @@
 from flask import Blueprint, render_template, request, redirect, url_for, session, flash
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 from psycopg2.extras import RealDictCursor
 from db import get_connection
 
@@ -239,6 +239,90 @@ def empresas_arquivadas():
 
     from services.empresas_service import empresas_arquivadas as listar
     return render_template("empresas_arquivadas.html", empresas=listar())
+
+
+TAMANHO_MINIMO_SENHA = 6
+
+
+@auth_bp.route("/minha_senha", methods=["GET", "POST"])
+def minha_senha():
+    """Qualquer usuário logado troca a própria senha.
+
+    A tela de Usuários só mostra quem tem vínculo com a empresa aberta
+    (`usuarios_empresas`), e o superusuário normalmente não tem — sem esta
+    tela a senha dele só mudava direto no banco. Pede a senha atual: a
+    sessão aberta num computador esquecido não basta para trocá-la.
+    """
+    if "id_usuario" not in session:
+        return redirect(url_for("auth.index"))
+
+    url_voltar = (url_for("sistema.selecionar_sistema") if session.get("cod_empresa")
+                  else url_for("auth.escolher_empresa"))
+
+    def tela():
+        return render_template("minha_senha.html", url_voltar=url_voltar)
+
+    if request.method == "GET":
+        return tela()
+
+    atual = request.form.get("senha_atual") or ""
+    nova = request.form.get("senha_nova") or ""
+    confirmacao = request.form.get("senha_confirmacao") or ""
+
+    if not atual or not nova or not confirmacao:
+        flash("Preencha os três campos.", "error")
+        return tela()
+    if nova != confirmacao:
+        flash("A confirmação não confere com a nova senha.", "error")
+        return tela()
+    if len(nova) < TAMANHO_MINIMO_SENHA:
+        flash(f"A nova senha precisa ter pelo menos {TAMANHO_MINIMO_SENHA} caracteres.", "error")
+        return tela()
+    if nova != nova.strip():
+        # O login compara a senha como foi digitada; espaço nas pontas é quase
+        # sempre engano e trancaria o usuário do lado de fora.
+        flash("A nova senha não pode começar nem terminar com espaço.", "error")
+        return tela()
+    if nova == atual:
+        flash("A nova senha é igual à atual.", "error")
+        return tela()
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("""
+            SELECT senha_hash, ativo
+            FROM usuarios
+            WHERE id_usuario = %s
+            FOR UPDATE
+        """, (session["id_usuario"],))
+        usuario = cur.fetchone()
+
+        if not usuario or not usuario["ativo"]:
+            conn.rollback()
+            session.clear()
+            return redirect(url_for("auth.index"))
+
+        if not check_password_hash(usuario["senha_hash"], atual):
+            conn.rollback()
+            flash("A senha atual não confere.", "error")
+            return tela()
+
+        cur.execute("""
+            UPDATE usuarios
+               SET senha_hash = %s
+             WHERE id_usuario = %s
+        """, (generate_password_hash(nova), session["id_usuario"]))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+    flash("Senha alterada. Use a nova senha no próximo login.", "success")
+    return tela()
 
 
 @auth_bp.route("/logout")

@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block content %}
+
+<style>
+  .box-senha {
+    width: 440px;
+    max-width: 100%;
+    margin: 40px auto;
+    background: #fff;
+    border: 1px solid #d9d9d9;
+    border-radius: 12px;
+    padding: 24px;
+    box-sizing: border-box;
+  }
+  .box-senha .topo {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+  .box-senha .titulo { font-size: 22px; font-weight: 700; }
+  .box-senha .ajuda { font-size: 13px; color: #666; margin-bottom: 18px; }
+  .box-senha a.voltar { color: #1565c0; text-decoration: none; font-size: 14px; }
+  .box-senha label { display: block; font-size: 13px; font-weight: 600; color: #444; margin: 12px 0 4px; }
+  .box-senha input[type=password] {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 9px 10px;
+    border: 1px solid #c8c8c8;
+    border-radius: 6px;
+    font-size: 15px;
+  }
+  .box-senha .acoes { margin-top: 20px; text-align: right; }
+  .flash-msg { padding: 10px 12px; border-radius: 6px; margin-bottom: 14px; font-size: 14px; }
+  .flash-success { background: #e8f5e9; color: #1b5e20; border: 1px solid #a5d6a7; }
+  .flash-error { background: #ffebee; color: #b71c1c; border: 1px solid #ef9a9a; }
+</style>
+
+<div class="box-senha">
+  <div class="topo">
+    <div class="titulo">🔑 Alterar minha senha</div>
+    <a class="voltar" href="{{ url_voltar }}">← Voltar</a>
+  </div>
+  <div class="ajuda">
+    {{ session.get("nome_usuario") }} · {{ session.get("email_usuario") }}<br>
+    A nova senha vale em todas as empresas, a partir do próximo login.
+  </div>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      {% for category, message in messages %}
+        <div class="flash-msg {% if category == 'success' %}flash-success{% else %}flash-error{% endif %}">{{ message }}</div>
+      {% endfor %}
+    {% endif %}
+  {% endwith %}
+
+  <form method="post" autocomplete="off">
+    <label for="senha_atual">Senha atual</label>
+    <input type="password" id="senha_atual" name="senha_atual" autocomplete="current-password" required autofocus>
+
+    <label for="senha_nova">Nova senha</label>
+    <input type="password" id="senha_nova" name="senha_nova" autocomplete="new-password" minlength="6" required>
+
+    <label for="senha_confirmacao">Confirme a nova senha</label>
+    <input type="password" id="senha_confirmacao" name="senha_confirmacao" autocomplete="new-password" minlength="6" required>
+
+    <div class="acoes">
+      <button type="submit" class="btn btn-blue">Salvar nova senha</button>
+    </div>
+  </form>
+</div>
+
+{% endblock %}
