@@ -23,6 +23,73 @@ def _tem_perm(id_usuario, cod_empresa, opcao):
     )
 
 
+def _titulares_disponiveis_fp(id_usuario_logado):
+    """Usuários que delegaram suas Finanças Pessoais para quem está logado."""
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("""
+            SELECT u.id_usuario, u.nome
+            FROM fp_delegacoes_acesso d
+            JOIN usuarios u ON u.id_usuario = d.id_usuario_titular
+            WHERE d.id_usuario_delegado = %s AND d.ativo = TRUE
+            ORDER BY u.nome
+        """, (id_usuario_logado,))
+        return cur.fetchall() or []
+    finally:
+        cur.close()
+        conn.close()
+
+
+def _resolver_usuario_dados_fp(id_usuario_logado):
+    """Resolve de quem são os dados de Finanças Pessoais a exibir: o próprio
+    usuário logado, ou (se houver delegação ativa) outro usuário escolhido via
+    ?como=<id>, que fica guardado na sessão até trocar de novo ou a delegação
+    ser revogada. Devolve (id_usuario_dados, nome_titular_ou_None)."""
+    como = request.args.get("como", type=int)
+    if como is not None:
+        if como == id_usuario_logado:
+            session.pop("fp_dados_de", None)
+        else:
+            conn = get_connection()
+            cur = conn.cursor(cursor_factory=RealDictCursor)
+            try:
+                cur.execute("""
+                    SELECT 1 FROM fp_delegacoes_acesso
+                    WHERE id_usuario_delegado = %s AND id_usuario_titular = %s AND ativo = TRUE
+                """, (id_usuario_logado, como))
+                ok = cur.fetchone() is not None
+            finally:
+                cur.close()
+                conn.close()
+            if ok:
+                session["fp_dados_de"] = como
+            else:
+                flash("Você não tem acesso às finanças pessoais desse usuário.", "error")
+                session.pop("fp_dados_de", None)
+
+    id_alvo = session.get("fp_dados_de")
+    if not id_alvo or id_alvo == id_usuario_logado:
+        return id_usuario_logado, None
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("""
+            SELECT u.nome FROM fp_delegacoes_acesso d
+            JOIN usuarios u ON u.id_usuario = d.id_usuario_titular
+            WHERE d.id_usuario_delegado = %s AND d.id_usuario_titular = %s AND d.ativo = TRUE
+        """, (id_usuario_logado, id_alvo))
+        row = cur.fetchone()
+    finally:
+        cur.close()
+        conn.close()
+    if not row:
+        session.pop("fp_dados_de", None)
+        return id_usuario_logado, None
+    return id_alvo, row["nome"]
+
+
 # -----------------------------------------------------------
 # MENU CANIVETE
 # -----------------------------------------------------------
@@ -62,21 +129,25 @@ def menu_financas_pessoais():
     if r:
         return r
 
-    id_usuario = session["id_usuario"]
+    id_usuario_logado = session["id_usuario"]
     cod_empresa = str(session["cod_empresa"]).strip()
 
-    if not _tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_MENU"):
+    if not _tem_perm(id_usuario_logado, cod_empresa, "FINANCAS_PESSOAIS_MENU"):
         flash("Você não tem permissão para acessar Finanças Pessoais.", "error")
         return redirect(url_for("canivete.menu_canivete"))
+
+    id_usuario, titular_fp = _resolver_usuario_dados_fp(id_usuario_logado)
 
     return render_template(
         "canivete/financas_pessoais/menu.html",
         nome_usuario=session.get("nome_usuario"),
+        titular_fp=titular_fp,
+        titulares_fp=_titulares_disponiveis_fp(id_usuario_logado),
         url_voltar=url_for("canivete.menu_canivete"),
-        pode_lancar=_tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_LANCAR"),
-        pode_consultar=_tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_CONSULTAR"),
-        pode_parcelamentos=_tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_PARCELAMENTOS"),
-        pode_configuracoes=_tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_CONFIGURACOES"),
+        pode_lancar=_tem_perm(id_usuario_logado, cod_empresa, "FINANCAS_PESSOAIS_LANCAR"),
+        pode_consultar=_tem_perm(id_usuario_logado, cod_empresa, "FINANCAS_PESSOAIS_CONSULTAR"),
+        pode_parcelamentos=_tem_perm(id_usuario_logado, cod_empresa, "FINANCAS_PESSOAIS_PARCELAMENTOS"),
+        pode_configuracoes=_tem_perm(id_usuario_logado, cod_empresa, "FINANCAS_PESSOAIS_CONFIGURACOES"),
     )
 
 
@@ -90,12 +161,14 @@ def fp_lancar():
     if r:
         return r
 
-    id_usuario = session["id_usuario"]
+    id_usuario_logado = session["id_usuario"]
     cod_empresa = str(session["cod_empresa"]).strip()
 
-    if not _tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_LANCAR"):
+    if not _tem_perm(id_usuario_logado, cod_empresa, "FINANCAS_PESSOAIS_LANCAR"):
         flash("Sem permissão.", "error")
         return redirect(url_for("canivete.menu_financas_pessoais"))
+
+    id_usuario, titular_fp = _resolver_usuario_dados_fp(id_usuario_logado)
 
     hoje = _hoje_br()
     mes_sel = int(request.args.get("mes") or request.form.get("mes") or hoje.month)
@@ -241,6 +314,7 @@ def fp_lancar():
     return render_template(
         "canivete/financas_pessoais/lancar.html",
         nome_usuario=session.get("nome_usuario"),
+        titular_fp=titular_fp,
         url_voltar=url_for("canivete.menu_financas_pessoais"),
         lancamentos=lancamentos,
         classificacoes=classificacoes,
@@ -264,12 +338,14 @@ def fp_consultar():
     if r:
         return r
 
-    id_usuario = session["id_usuario"]
+    id_usuario_logado = session["id_usuario"]
     cod_empresa = str(session["cod_empresa"]).strip()
 
-    if not _tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_CONSULTAR"):
+    if not _tem_perm(id_usuario_logado, cod_empresa, "FINANCAS_PESSOAIS_CONSULTAR"):
         flash("Sem permissão.", "error")
         return redirect(url_for("canivete.menu_financas_pessoais"))
+
+    id_usuario, titular_fp = _resolver_usuario_dados_fp(id_usuario_logado)
 
     hoje = _hoje_br()
     mes_sel = int(request.args.get("mes") or hoje.month)
@@ -399,18 +475,19 @@ def fp_consultar():
     return render_template(
         "canivete/financas_pessoais/consultar.html",
         nome_usuario=session.get("nome_usuario"),
+        titular_fp=titular_fp,
         url_voltar=url_for("canivete.menu_financas_pessoais"),
         filtro=filtro,
         lancamentos_json=lancamentos_json,
         classificacoes_consulta=classificacoes_consulta,
         contas_bancarias=contas_bancarias,
-        pode_lancar=_tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_LANCAR"),
+        pode_lancar=_tem_perm(id_usuario_logado, cod_empresa, "FINANCAS_PESSOAIS_LANCAR"),
         hoje_iso=hoje.isoformat(),
         total=total,
         totais_classificacao=totais_classificacao,
         total_orcado=total_orcado,
         tem_orcamento_mes=tem_orcamento_mes,
-        pode_configurar=_tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_CONFIGURACOES"),
+        pode_configurar=_tem_perm(id_usuario_logado, cod_empresa, "FINANCAS_PESSOAIS_CONFIGURACOES"),
         mes_sel=mes_sel,
         ano_sel=ano_sel,
         anos=anos,
@@ -426,12 +503,14 @@ def fp_pagar():
     if r:
         return r
 
-    id_usuario = session["id_usuario"]
+    id_usuario_logado = session["id_usuario"]
     cod_empresa = str(session["cod_empresa"]).strip()
 
-    if not _tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_LANCAR"):
+    if not _tem_perm(id_usuario_logado, cod_empresa, "FINANCAS_PESSOAIS_LANCAR"):
         flash("Sem permissão para lançar.", "error")
         return redirect(request.form.get("proxima_url") or url_for("canivete.fp_consultar"))
+
+    id_usuario, _titular_fp = _resolver_usuario_dados_fp(id_usuario_logado)
 
     id_classificacao = request.form.get("id_classificacao") or None
     descricao = (request.form.get("descricao") or "").strip()
@@ -803,12 +882,14 @@ def fp_parcelamentos():
     if r:
         return r
 
-    id_usuario = session["id_usuario"]
+    id_usuario_logado = session["id_usuario"]
     cod_empresa = str(session["cod_empresa"]).strip()
 
-    if not _tem_perm(id_usuario, cod_empresa, "FINANCAS_PESSOAIS_PARCELAMENTOS"):
+    if not _tem_perm(id_usuario_logado, cod_empresa, "FINANCAS_PESSOAIS_PARCELAMENTOS"):
         flash("Sem permissão.", "error")
         return redirect(url_for("canivete.menu_financas_pessoais"))
+
+    id_usuario, titular_fp = _resolver_usuario_dados_fp(id_usuario_logado)
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -937,6 +1018,7 @@ def fp_parcelamentos():
     return render_template(
         "canivete/financas_pessoais/parcelamentos.html",
         nome_usuario=session.get("nome_usuario"),
+        titular_fp=titular_fp,
         url_voltar=url_for("canivete.menu_financas_pessoais"),
         parcelamentos=parcelamentos,
         meses_cols=meses_cols,

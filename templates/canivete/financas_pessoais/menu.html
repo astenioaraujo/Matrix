@@ -52,7 +52,25 @@
 </style>
 
 <div class="pagina-titulo">💰 Finanças Pessoais</div>
-<div class="empresa">Usuário: <strong>{{ nome_usuario }}</strong></div>
+<div class="empresa">
+  Usuário: <strong>{{ nome_usuario }}</strong>
+  {% if titular_fp %}
+    &nbsp;—&nbsp;vendo dados de <strong>{{ titular_fp }}</strong>
+    (<a href="{{ url_for('canivete.menu_financas_pessoais', como=session['id_usuario']) }}" style="color:#1d4ed8;">voltar aos meus</a>)
+  {% endif %}
+</div>
+
+{% if titulares_fp %}
+<div style="margin-bottom:20px; font-size:14px;">
+  Ver dados de:
+  <a href="{{ url_for('canivete.menu_financas_pessoais', como=session['id_usuario']) }}"
+     style="margin-left:6px; padding:4px 10px; border-radius:6px; text-decoration:none; {{ 'background:#1d4ed8; color:#fff;' if not titular_fp else 'background:#eee; color:#333;' }}">eu mesmo</a>
+  {% for t in titulares_fp %}
+  <a href="{{ url_for('canivete.menu_financas_pessoais', como=t.id_usuario) }}"
+     style="margin-left:6px; padding:4px 10px; border-radius:6px; text-decoration:none; {{ 'background:#1d4ed8; color:#fff;' if titular_fp == t.nome else 'background:#eee; color:#333;' }}">{{ t.nome }}</a>
+  {% endfor %}
+</div>
+{% endif %}
 
 <div class="menu-botoes">
 

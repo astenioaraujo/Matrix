@@ -47,7 +47,10 @@
 </style>
 
 <h2>💰 Finanças Pessoais — Lançar</h2>
-<div class="empresa">Usuário: <strong>{{ nome_usuario }}</strong></div>
+<div class="empresa">
+  Usuário: <strong>{{ nome_usuario }}</strong>
+  {% if titular_fp %}&nbsp;—&nbsp;vendo dados de <strong>{{ titular_fp }}</strong>{% endif %}
+</div>
 
 {% with msgs = get_flashed_messages(with_categories=true) %}
   {% for cat, msg in msgs %}
