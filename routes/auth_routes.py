@@ -25,6 +25,40 @@ def _carregar_atalhos_empresas(cur, id_usuario):
 
 
 
+def _empresas_do_usuario(cur, id_usuario, tipo_global):
+    """Empresas que o usuário pode abrir (arquivadas nunca entram).
+
+    Superusuário enxerga todas; os demais, as de `usuarios_empresas`.
+    `cur` precisa ser RealDictCursor.
+    """
+    if (tipo_global or "").lower() == "superusuario":
+        cur.execute("""
+            SELECT cod_empresa, nome_fantasia, 'admin' AS perfil_empresa
+            FROM empresas
+            WHERE NOT arquivada
+            ORDER BY cod_empresa
+        """)
+    else:
+        cur.execute("""
+            SELECT e.cod_empresa, e.nome_fantasia, ue.perfil_empresa
+            FROM usuarios_empresas ue
+            JOIN empresas e
+              ON e.cod_empresa = ue.cod_empresa
+            WHERE ue.id_usuario = %s
+              AND ue.ativo = TRUE
+              AND NOT e.arquivada
+            ORDER BY e.cod_empresa
+        """, (id_usuario,))
+    return [
+        {
+            "cod_empresa": str(e["cod_empresa"]).strip(),
+            "nome_fantasia": e["nome_fantasia"],
+            "perfil_empresa": e["perfil_empresa"],
+        }
+        for e in cur.fetchall()
+    ]
+
+
 @auth_bp.route("/", methods=["GET", "POST"])
 def index():
     if request.method == "POST":
@@ -60,49 +94,14 @@ def index():
             session["email_usuario"] = usuario["email"]
             session["tipo_global"] = usuario["tipo_global"]
 
-            if usuario["tipo_global"] == "superusuario":
-                cur.execute("""
-                    SELECT cod_empresa, nome_fantasia
-                    FROM empresas
-                    WHERE NOT arquivada
-                    ORDER BY cod_empresa
-                """)
-                empresas = cur.fetchall()
+            session["empresas_disponiveis"] = _empresas_do_usuario(
+                cur, usuario["id_usuario"], usuario["tipo_global"]
+            )
 
-                session["empresas_disponiveis"] = [
-                    {
-                        "cod_empresa": str(e["cod_empresa"]).strip(),
-                        "nome_fantasia": e["nome_fantasia"],
-                        "perfil_empresa": "admin"
-                    }
-                    for e in empresas
-                ]
-            else:
-                cur.execute("""
-                    SELECT e.cod_empresa, e.nome_fantasia, ue.perfil_empresa
-                    FROM usuarios_empresas ue
-                    JOIN empresas e
-                      ON e.cod_empresa = ue.cod_empresa
-                    WHERE ue.id_usuario = %s
-                      AND ue.ativo = TRUE
-                      AND NOT e.arquivada
-                    ORDER BY e.cod_empresa
-                """, (usuario["id_usuario"],))
-                empresas = cur.fetchall()
-
-                if not empresas:
-                    flash("Usuário sem empresa vinculada.", "error")
-                    session.clear()
-                    return render_template("login.html")
-
-                session["empresas_disponiveis"] = [
-                    {
-                        "cod_empresa": str(e["cod_empresa"]).strip(),
-                        "nome_fantasia": e["nome_fantasia"],
-                        "perfil_empresa": e["perfil_empresa"]
-                    }
-                    for e in empresas
-                ]
+            if not session["empresas_disponiveis"]:
+                flash("Usuário sem empresa vinculada.", "error")
+                session.clear()
+                return render_template("login.html")
 
             session["atalhos_empresas"] = _carregar_atalhos_empresas(
                 cur, usuario["id_usuario"]
@@ -129,7 +128,17 @@ def escolher_empresa():
     if "id_usuario" not in session:
         return redirect(url_for("auth.index"))
 
-    empresas = session.get("empresas_disponiveis", [])
+    # Relida do banco a cada abertura: a lista guardada no login não via
+    # empresa criada ou arquivada depois (a MUB, EMP015, só aparecia após
+    # sair e entrar de novo).
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        empresas = _empresas_do_usuario(cur, session["id_usuario"], session.get("tipo_global"))
+    finally:
+        cur.close()
+        conn.close()
+    session["empresas_disponiveis"] = empresas
 
     if not empresas:
         flash("Nenhuma empresa disponível para este usuário.", "error")
