@@ -2,7 +2,7 @@
 -- Fardamentos: tipo de fardamento (08/12/2026)
 --
 -- Cada linha do pedido diz de que tipo é a farda (Gerente, Frentista,
--- Auxiliar de Limpeza, Administrativo, Motorista). O tipo diz onde vale:
+-- Auxiliar de Limpeza, Administrativo, Motorista; "Gerente" virou "Aux. Administrativo" em 08/12/2026). O tipo diz onde vale:
 -- id_unidade_administrativa nulo = vale para os postos; preenchido = só
 -- para aquela unidade (Administrativo só aceita Administrativo, Motoristas
 -- só aceita Motorista). Cadastro em Fardamentos → Configurações → Tipos.
@@ -34,7 +34,7 @@ ALTER TABLE public.fardamentos_pedidos_itens
 INSERT INTO public.fardamentos_tipos (cod_empresa, nome, id_unidade_administrativa, ordem)
 SELECT e.cod_empresa, t.nome, NULL, t.ordem
   FROM (SELECT DISTINCT cod_empresa FROM public.unidades_administrativas) e
- CROSS JOIN (VALUES ('Gerente', 10), ('Frentista', 20), ('Auxiliar de Limpeza', 30)) AS t (nome, ordem)
+ CROSS JOIN (VALUES ('Aux. Administrativo', 10), ('Frentista', 20), ('Auxiliar de Limpeza', 30)) AS t (nome, ordem)
 ON CONFLICT DO NOTHING;
 
 INSERT INTO public.fardamentos_tipos (cod_empresa, nome, id_unidade_administrativa, ordem)
