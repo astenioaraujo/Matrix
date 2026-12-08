@@ -47,7 +47,7 @@
   <ul class="erros">{% for e in erros %}<li>{{ e }}</li>{% endfor %}</ul>
 {% endif %}
 
-<form method="POST" id="form-pedido"
+<form method="POST" id="form-pedido" onsubmit="return conferirVazio(this)"
       action="{{ url_for('rh.fardamentos_pedido', id_pedido=pedido.id_pedido) if pedido else url_for('rh.fardamentos_pedido', filial=ponta) }}">
   <input type="hidden" name="filial" value="{{ ponta }}">
 
@@ -174,6 +174,16 @@
     document.getElementById("menu-det").style.display = "none";
   }
   document.addEventListener("click", () => { document.getElementById("menu-det").style.display = "none"; });
+
+  // Editar e tirar todos os funcionários exclui o pedido: pergunta antes.
+  const EDITANDO = {{ 'true' if pedido else 'false' }};
+  function conferirVazio(form) {
+    if (!EDITANDO) return true;
+    const algum = [...document.querySelectorAll("#linhas tr")].some(tr =>
+      [...tr.querySelectorAll('input[name="nome[]"], input.qtd')].some(i => i.value.trim()));
+    if (algum) return true;
+    return confirmarEnvio(form, "O pedido ficou sem nenhum funcionário. Gravar assim exclui o pedido. Continuar?");
+  }
 
   for (const l of LINHAS_INICIAIS) adicionarLinha(l);
   if (!LINHAS_INICIAIS.length) adicionarLinha();

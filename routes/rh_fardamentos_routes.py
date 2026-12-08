@@ -229,6 +229,7 @@ def _bloqueio(cur):
     return cur.fetchone()
 
 
+MSG_PEDIDO_VAZIO = "Inclua pelo menos um funcionário no pedido."
 MSG_BLOQUEIO = "Os pedidos de fardamento estão bloqueados: não entra pedido novo nem se altera pedido."
 
 
@@ -429,7 +430,7 @@ def _linhas_do_form(form, tipos_validos, detalhes_validos=()):
         linhas.append(linha)
 
     if not linhas and not erros:
-        erros.append("Inclua pelo menos um funcionário no pedido.")
+        erros.append(MSG_PEDIDO_VAZIO)
     return linhas, erros
 
 
@@ -524,6 +525,25 @@ def fardamentos_pedido(id_pedido=None):
         # ---------------- POST ----------------
         linhas, erros = _linhas_do_form(request.form, _tipos_da_ponta(_tipos(cur), ponta),
                                         _detalhes(cur))
+        # Editar e tirar todos os funcionários = excluir o pedido (não há
+        # mais botão Excluir em Solicitar).
+        if pedido and not linhas and erros == [MSG_PEDIDO_VAZIO]:
+            destino = url_for("rh.fardamentos_solicitar", filial=ponta["chave"],
+                              ano=pedido["data_pedido"].year)
+            cur.execute("SELECT id_pedido FROM fardamentos_pedidos WHERE id_pedido = %s FOR UPDATE",
+                        (pedido["id_pedido"],))
+            cur.execute("SELECT 1 FROM fardamentos_pedidos_itens WHERE id_pedido = %s AND comprado LIMIT 1",
+                        (pedido["id_pedido"],))
+            if cur.fetchone():
+                conn.rollback()
+                flash("Este pedido já tem fardamento comprado e não pode ser excluído.", "error")
+                return redirect(destino)
+            cur.execute("DELETE FROM fardamentos_pedidos WHERE id_pedido = %s", (pedido["id_pedido"],))
+            conn.commit()
+            flash(f"Pedido de {pedido['data_pedido']:%d/%m/%Y} excluído: ficou sem nenhum funcionário.",
+                  "success")
+            return redirect(destino)
+
         data_pedido = _parse_data(request.form.get("data_pedido"))
         hoje = _hoje_br()
         if not data_pedido:

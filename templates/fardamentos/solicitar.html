@@ -58,10 +58,6 @@
       <span style="color:#666; font-size:13px;">por {{ p.nome_solicitante or '—' }}</span>
       {% if p.comprados == 0 and not bloqueio %}
         <a class="btn btn-cinza btn-pequeno" href="{{ url_for('rh.fardamentos_pedido', id_pedido=p.id_pedido) }}">✎ Editar</a>
-        <form method="POST" action="{{ url_for('rh.fardamentos_pedido_excluir', id_pedido=p.id_pedido) }}"
-              onsubmit="return confirmarEnvio(this, 'Excluir o pedido de {{ p.data_pedido.strftime('%d/%m/%Y') }}?')" style="display:inline;">
-          <button type="submit" class="btn btn-vermelho btn-pequeno">🗑 Excluir</button>
-        </form>
       {% endif %}
     </div>
     <table class="grade">
