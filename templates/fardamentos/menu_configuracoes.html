@@ -10,10 +10,33 @@
     box-shadow: 0 3px 8px rgba(0,0,0,0.15); text-align: center; padding: 0 10px;
   }
   .menu-botoes a:hover { background: #3f291b; }
+  .bloqueio { max-width: 760px; margin-bottom: 22px; border-left: 6px solid #16a34a; }
+  .bloqueio.fechado { border-left-color: #b00020; background: #fdeaea; }
+  .bloqueio label { font-size: 17px; font-weight: 800; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+  .bloqueio input { width: 20px; height: 20px; cursor: pointer; }
+  .bloqueio .explica { color: #555; margin-top: 6px; font-size: 14px; }
 </style>
 
 <div class="pagina-titulo">Configurações de Fardamentos</div>
 <div class="empresa"><strong>Empresa:</strong> {{ cod_empresa }} - {{ nome_empresa }}</div>
+
+<form method="POST" action="{{ url_for('rh.fardamentos_configuracoes_bloqueio') }}" class="painel bloqueio {{ 'fechado' if parametros.pedidos_bloqueados else '' }}">
+  <label>
+    <input type="checkbox" name="pedidos_bloqueados" value="1" onchange="this.form.submit()"
+           {{ 'checked' if parametros.pedidos_bloqueados else '' }}>
+    Bloquear pedidos de fardamento
+  </label>
+  <div class="explica">
+    {% if parametros.pedidos_bloqueados %}
+      <strong>Bloqueado</strong> — não entra pedido novo e nenhum pedido pode ser alterado ou excluído.
+    {% else %}
+      <strong>Aberto</strong> — os postos e as unidades podem fazer e alterar pedidos.
+    {% endif %}
+    {% if parametros.alterado_em %}
+      <br>Última mudança: {{ parametros.alterado_em.strftime('%d/%m/%Y %H:%M') }} por {{ parametros.alterado_por or '—' }}.
+    {% endif %}
+  </div>
+</form>
 
 <div class="menu-botoes">
   <a href="{{ url_for('rh.fardamentos_configuracoes_acessos') }}">Acessos às Unidades</a>

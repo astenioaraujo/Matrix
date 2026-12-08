@@ -30,7 +30,7 @@
 
 <div class="secao">Por tipo, peça, gênero e tamanho</div>
 {% for g in grupos_tipo %}
-<div class="titulo-tipo {{ 'sem-tipo' if g.tipo == 'Sem tipo' else '' }}">{{ g.tipo }}</div>
+<div class="titulo-tipo {{ 'sem-tipo' if g.tipo == 'Sem tipo' else '' }}">{{ g.tipo }}{% if g.detalhe %} <span class="selo-det">D · {{ g.detalhe }}</span>{% endif %}</div>
 <div class="blocos">
   {% for b in g.blocos %}
     <div class="painel">

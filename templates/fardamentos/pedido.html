@@ -17,6 +17,24 @@
   table.pedido select.tam { width: 72px; }
   table.pedido select.gen { width: 120px; }
   table.pedido select.tipo { width: 170px; }
+  /* Detalhe: "D" quase transparente = sem; aceso = com (ex.: faixa refletiva) */
+  td.det { text-align: center; }
+  .btn-det {
+    width: 30px; height: 30px; border-radius: 7px; border: 1px dashed #cbd5e1; background: transparent;
+    color: #94a3b8; font-weight: 800; cursor: pointer; opacity: .45; font-size: 14px;
+  }
+  .btn-det:hover { opacity: 1; }
+  .btn-det.com { opacity: 1; background: #f59e0b; border: 1px solid #d97706; color: #fff; }
+  #menu-det {
+    position: absolute; display: none; z-index: 50; background: #fff; border: 1px solid #d1d5db;
+    border-radius: 10px; box-shadow: 0 8px 22px rgba(0,0,0,.18); padding: 6px; min-width: 190px;
+  }
+  #menu-det button {
+    display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 8px 10px;
+    border-radius: 7px; font-size: 14px; cursor: pointer;
+  }
+  #menu-det button:hover { background: #fffbe6; }
+  #menu-det button.atual { font-weight: 800; }
   .erros { background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; border-radius: 8px; padding: 10px 14px 10px 30px; margin-bottom: 15px; max-width: 900px; }
   .barra { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
   .btn-x { border: 0; background: transparent; color: #b00020; font-size: 16px; cursor: pointer; }
@@ -50,6 +68,7 @@
         <tr>
           <th rowspan="2">Funcionário</th>
           <th rowspan="2">Tipo</th>
+          <th rowspan="2" title="Detalhe da farda">Det.</th>
           <th rowspan="2">Gênero</th>
           <th colspan="2" class="grupo">Camisas</th>
           <th colspan="2" class="grupo">Calças</th>
@@ -72,6 +91,8 @@
   </div>
 </form>
 
+<div id="menu-det" onclick="event.stopPropagation()"></div>
+
 <script>
   const GENEROS = {{ generos|tojson }};
   const TAMANHOS = {
@@ -80,6 +101,7 @@
     bota: {{ tamanhos_bota|tojson }},
   };
   const TIPOS = {{ tipos|tojson }};
+  const DETALHES = {{ detalhes|tojson }};
   const LINHAS_INICIAIS = {{ linhas|tojson }};
 
   function opcoes(lista, valor, vazio) {
@@ -107,6 +129,8 @@
     tr.innerHTML = `
       <td><input class="nome" name="nome[]" value="${esc(d.nome || d.nome_funcionario)}" placeholder="nome do funcionário" autocomplete="off"></td>
       <td><select class="tipo" name="tipo[]">${TIPOS.length === 1 ? "" : '<option value="">—</option>'}${tipos}</select></td>
+      <td class="det"><input type="hidden" name="detalhe[]" value="${esc(d.id_detalhe ?? d.detalhe ?? "")}">
+        <button type="button" class="btn-det" onclick="abrirDetalhe(this, event)">D</button></td>
       <td><select class="gen" name="genero[]"><option value="">—</option>${generos}</select></td>
       <td><input class="qtd" name="qtd_camisas[]" inputmode="numeric" value="${qtd(d.qtd_camisas)}"></td>
       <td><select class="tam" name="tamanho_camisa[]">${opcoes(TAMANHOS.camisa, d.tamanho_camisa, "")}</select></td>
@@ -116,8 +140,40 @@
       <td><select class="tam" name="tamanho_bota[]">${opcoes(TAMANHOS.bota, d.tamanho_bota, "")}</select></td>
       <td><button type="button" class="btn-x" title="Tirar a linha" onclick="this.closest('tr').remove()">✕</button></td>`;
     document.getElementById("linhas").appendChild(tr);
+    pintarDetalhe(tr.querySelector(".btn-det"));
     return tr;
   }
+
+  // ---- Detalhe da farda (ícone D) ----
+  function pintarDetalhe(botao) {
+    const valor = botao.previousElementSibling.value;
+    const det = DETALHES.find(x => String(x.id) === String(valor));
+    botao.classList.toggle("com", !!det);
+    botao.title = det ? det.nome + " — clique para mudar" : "Sem detalhe — clique para escolher";
+  }
+
+  let botaoDetalhe = null;
+  function abrirDetalhe(botao, ev) {
+    ev.stopPropagation();
+    const menu = document.getElementById("menu-det");
+    botaoDetalhe = botao;
+    const atual = botao.previousElementSibling.value;
+    menu.innerHTML = [{ id: "", nome: "— Sem detalhe" }, ...DETALHES.map(x => ({ id: x.id, nome: "D · " + x.nome }))]
+      .map(o => `<button type="button" class="${String(o.id) === String(atual) ? "atual" : ""}"
+                   onclick="escolherDetalhe('${o.id}')">${esc(o.nome)}</button>`).join("");
+    const r = botao.getBoundingClientRect();
+    menu.style.left = (window.scrollX + r.left) + "px";
+    menu.style.top = (window.scrollY + r.bottom + 4) + "px";
+    menu.style.display = "block";
+  }
+  function escolherDetalhe(id) {
+    if (botaoDetalhe) {
+      botaoDetalhe.previousElementSibling.value = id;
+      pintarDetalhe(botaoDetalhe);
+    }
+    document.getElementById("menu-det").style.display = "none";
+  }
+  document.addEventListener("click", () => { document.getElementById("menu-det").style.display = "none"; });
 
   for (const l of LINHAS_INICIAIS) adicionarLinha(l);
   if (!LINHAS_INICIAIS.length) adicionarLinha();

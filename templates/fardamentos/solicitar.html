@@ -28,8 +28,16 @@
       {% if unidades %}</optgroup>{% endif %}
     </select>
   </label>
-  <a class="btn btn-verde" href="{{ url_for('rh.fardamentos_pedido', filial=ponta) }}">+ Novo Pedido</a>
+  {% if not bloqueio %}
+    <a class="btn btn-verde" href="{{ url_for('rh.fardamentos_pedido', filial=ponta) }}">+ Novo Pedido</a>
+  {% endif %}
 </form>
+
+{% if bloqueio %}
+  <div class="painel" style="background:#fdeaea; border:1px solid #efc2c2; color:#9f2f2f; font-weight:700;">
+    🔒 Os pedidos de fardamento estão bloqueados pelo RH: não entra pedido novo e nenhum pedido pode ser alterado ou excluído.
+  </div>
+{% endif %}
 
 {% if not pedidos %}
   <div class="painel vazio">Nenhum pedido de fardamento deste posto em {{ ano }}.</div>
@@ -48,7 +56,7 @@
         <span class="selo selo-parcial">{{ p.comprados }} de {{ p.funcionarios }} comprados · {{ p.enviados }} enviados</span>
       {% endif %}
       <span style="color:#666; font-size:13px;">por {{ p.nome_solicitante or '—' }}</span>
-      {% if p.comprados == 0 %}
+      {% if p.comprados == 0 and not bloqueio %}
         <a class="btn btn-cinza btn-pequeno" href="{{ url_for('rh.fardamentos_pedido', id_pedido=p.id_pedido) }}">✎ Editar</a>
         <form method="POST" action="{{ url_for('rh.fardamentos_pedido_excluir', id_pedido=p.id_pedido) }}"
               onsubmit="return confirmarEnvio(this, 'Excluir o pedido de {{ p.data_pedido.strftime('%d/%m/%Y') }}?')" style="display:inline;">
@@ -64,7 +72,7 @@
         {% for i in itens %}
           <tr>
             <td>{{ i.nome_funcionario }}</td>
-            <td class="{{ '' if i.tipo_nome else 'sem-tipo' }}">{{ i.tipo_nome or 'Sem tipo' }}</td>
+            <td class="{{ '' if i.tipo_nome else 'sem-tipo' }}">{{ i.tipo_nome or 'Sem tipo' }}{% if i.detalhe_nome %} <span class="selo-det" title="{{ i.detalhe_nome }}">D · {{ i.detalhe_nome }}</span>{% endif %}</td>
             <td class="centro genero-{{ i.genero }}">{{ generos[i.genero] }}</td>
             <td class="centro">{{ (i.qtd_camisas ~ ' × ' ~ i.tamanho_camisa) if i.qtd_camisas else '' }}</td>
             <td class="centro">{{ (i.qtd_calcas ~ ' × ' ~ i.tamanho_calca) if i.qtd_calcas else '' }}</td>

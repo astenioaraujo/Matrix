@@ -203,12 +203,33 @@ def _tipos_da_ponta(tipos, ponta):
             if t["ativo"] and t["id_unidade_administrativa"] == ponta["id_unidade_administrativa"]]
 
 
+def _detalhes(cur):
+    """Detalhes ativos da farda (hoje só Faixa refletiva). Linha sem = nulo."""
+    cur.execute("""
+        SELECT id_detalhe, nome FROM fardamentos_detalhes
+         WHERE cod_empresa = %s AND ativo ORDER BY ordem, nome
+    """, (_cod_empresa(),))
+    return cur.fetchall()
+
+
 def _filtro_tipo(tipos, valor):
     try:
         cod = int(valor)
     except (TypeError, ValueError):
         return None
     return cod if any(t["id_tipo_fardamento"] == cod for t in tipos) else None
+
+
+def _bloqueio(cur):
+    """Linha de fardamentos_parametros se os pedidos estão bloqueados, senão None."""
+    cur.execute("""
+        SELECT pedidos_bloqueados, alterado_em, alterado_por FROM fardamentos_parametros
+         WHERE cod_empresa = %s AND pedidos_bloqueados
+    """, (_cod_empresa(),))
+    return cur.fetchone()
+
+
+MSG_BLOQUEIO = "Os pedidos de fardamento estão bloqueados: não entra pedido novo nem se altera pedido."
 
 
 def _descricao_peca(qtd, tamanho):
@@ -265,6 +286,7 @@ def fardamentos_solicitar():
             return redirect(url_for("rh.fardamentos_menu"))
 
         ponta = _filtro_filial(filiais, request.args.get("filial")) or filiais[0]
+        bloqueio = _bloqueio(cur)
 
         cur.execute(f"""
             SELECT p.id_pedido, p.data_pedido, p.nome_solicitante, p.criado_em,
@@ -287,9 +309,10 @@ def fardamentos_solicitar():
         itens_por_pedido = {}
         if ids:
             cur.execute("""
-                SELECT i.*, t.nome AS tipo_nome
+                SELECT i.*, t.nome AS tipo_nome, d.nome AS detalhe_nome
                   FROM fardamentos_pedidos_itens i
                   LEFT JOIN fardamentos_tipos t ON t.id_tipo_fardamento = i.id_tipo_fardamento
+                  LEFT JOIN fardamentos_detalhes d ON d.id_detalhe = i.id_detalhe
                  WHERE i.id_pedido = ANY(%s)
                  ORDER BY i.ordem, i.id_item
             """, (ids,))
@@ -301,6 +324,7 @@ def fardamentos_solicitar():
 
     return render_template(
         "fardamentos/solicitar.html",
+        bloqueio=bloqueio,
         nome_empresa=session.get("nome_empresa", ""),
         filiais=filiais,
         ponta=ponta["chave"],
@@ -329,11 +353,12 @@ def _funcionarios_do_posto(cur, cod_empresa, cod_filial):
     return cur.fetchall()
 
 
-def _linhas_do_form(form, tipos_validos):
+def _linhas_do_form(form, tipos_validos, detalhes_validos=()):
     """Lê as linhas do formulário. Devolve (linhas, erros). tipos_validos são
     os tipos que a ponta do pedido aceita (_tipos_da_ponta)."""
     ids_tipos = {t["id_tipo_fardamento"] for t in tipos_validos}
-    campos = ["nome", "tipo", "genero", "qtd_calcas", "tamanho_calca", "qtd_camisas",
+    ids_detalhes = {d["id_detalhe"] for d in detalhes_validos}
+    campos = ["nome", "tipo", "detalhe", "genero", "qtd_calcas", "tamanho_calca", "qtd_camisas",
               "tamanho_camisa", "qtd_botas", "tamanho_bota"]
     colunas = {c: form.getlist(c + "[]") for c in campos}
     total = max((len(v) for v in colunas.values()), default=0)
@@ -369,6 +394,18 @@ def _linhas_do_form(form, tipos_validos):
             erros.append(f"{rotulo}: escolha o tipo de fardamento.")
             tipo = None
         linha["id_tipo_fardamento"] = tipo
+
+        if bruto["detalhe"]:
+            try:
+                detalhe = int(bruto["detalhe"])
+            except ValueError:
+                detalhe = None
+            if detalhe not in ids_detalhes:
+                erros.append(f"{rotulo}: detalhe inválido.")
+                detalhe = None
+        else:
+            detalhe = None
+        linha["id_detalhe"] = detalhe
 
         if bruto["genero"] not in GENEROS:
             erros.append(f"{rotulo}: escolha masculino ou feminino.")
@@ -413,6 +450,7 @@ def _tela_pedido(cur, ponta, pedido, linhas, data_pedido, erros=None):
         erros=erros or [],
         generos=GENEROS,
         tipos=[{"id": t["id_tipo_fardamento"], "nome": t["nome"]} for t in tipos],
+        detalhes=[{"id": d["id_detalhe"], "nome": d["nome"]} for d in _detalhes(cur)],
         tamanhos_camisa=TAMANHOS_CAMISA,
         tamanhos_calca=TAMANHOS_CALCA,
         tamanhos_bota=TAMANHOS_BOTA,
@@ -454,6 +492,10 @@ def fardamentos_pedido(id_pedido=None):
         filiais = _filiais(cur)
         pedido = None
 
+        if _bloqueio(cur):
+            flash(MSG_BLOQUEIO, "error")
+            return redirect(url_for("rh.fardamentos_solicitar", filial=request.values.get("filial") or ""))
+
         if id_pedido:
             pedido = _carregar_pedido(cur, id_pedido, filiais)
             if not pedido:
@@ -480,7 +522,8 @@ def fardamentos_pedido(id_pedido=None):
             return _tela_pedido(cur, ponta, pedido, linhas, data_pedido)
 
         # ---------------- POST ----------------
-        linhas, erros = _linhas_do_form(request.form, _tipos_da_ponta(_tipos(cur), ponta))
+        linhas, erros = _linhas_do_form(request.form, _tipos_da_ponta(_tipos(cur), ponta),
+                                        _detalhes(cur))
         data_pedido = _parse_data(request.form.get("data_pedido"))
         hoje = _hoje_br()
         if not data_pedido:
@@ -535,12 +578,13 @@ def fardamentos_pedido(id_pedido=None):
                 INSERT INTO fardamentos_pedidos_itens
                        (cod_empresa, id_pedido, id_funcionario, nome_funcionario, genero,
                         qtd_calcas, tamanho_calca, qtd_camisas, tamanho_camisa,
-                        qtd_botas, tamanho_bota, ordem, id_tipo_fardamento)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        qtd_botas, tamanho_bota, ordem, id_tipo_fardamento, id_detalhe)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """, (cod_empresa, id_final, ids_func.get(l["nome"]), l["nome"], l["genero"],
                   l["qtd_calcas"], l["tamanho_calca"] or None,
                   l["qtd_camisas"], l["tamanho_camisa"] or None,
-                  l["qtd_botas"], l["tamanho_bota"] or None, ordem, l["id_tipo_fardamento"]))
+                  l["qtd_botas"], l["tamanho_bota"] or None, ordem, l["id_tipo_fardamento"],
+                  l["id_detalhe"]))
         conn.commit()
     except Exception:
         conn.rollback()
@@ -565,6 +609,9 @@ def fardamentos_pedido_excluir(id_pedido):
             return redirect(url_for("rh.fardamentos_solicitar"))
         destino = url_for("rh.fardamentos_solicitar", filial=pedido["chave_ponta"],
                           ano=pedido["data_pedido"].year)
+        if _bloqueio(cur):
+            flash(MSG_BLOQUEIO, "error")
+            return redirect(destino)
         cur.execute("SELECT id_pedido FROM fardamentos_pedidos WHERE id_pedido = %s FOR UPDATE",
                     (id_pedido,))
         cur.execute("SELECT 1 FROM fardamentos_pedidos_itens WHERE id_pedido = %s AND comprado LIMIT 1",
@@ -607,11 +654,13 @@ def _itens(cur, filiais, data_ini, data_fim, ponta=None, situacao="TODOS", tipo=
     params = [_cod_empresa(), chaves, data_ini, data_fim] + ([tipo] if tipo else [])
     cur.execute(f"""
         SELECT i.*, p.data_pedido, p.nome_solicitante, {SQL_CAMPOS_PONTA},
-               t.nome AS tipo_nome, t.ordem AS tipo_ordem
+               t.nome AS tipo_nome, t.ordem AS tipo_ordem,
+               d.nome AS detalhe_nome, d.ordem AS detalhe_ordem
           FROM fardamentos_pedidos_itens i
           JOIN fardamentos_pedidos p ON p.id_pedido = i.id_pedido
           {SQL_JOIN_PONTA}
           LEFT JOIN fardamentos_tipos t ON t.id_tipo_fardamento = i.id_tipo_fardamento
+          LEFT JOIN fardamentos_detalhes d ON d.id_detalhe = i.id_detalhe
          WHERE p.cod_empresa = %s
            AND {SQL_CHAVE_PONTA} = ANY(%s)
            AND p.data_pedido BETWEEN %s AND %s
@@ -854,10 +903,13 @@ def _grade_por_tipo(itens):
     grupos = {}
     for i in itens:
         chave = (i["tipo_ordem"] if i["tipo_ordem"] is not None else 10**6,
-                 i["tipo_nome"] or "Sem tipo")
+                 i["tipo_nome"] or "Sem tipo",
+                 i["detalhe_ordem"] if i["detalhe_ordem"] is not None else -1,
+                 i["detalhe_nome"] or "")
         grupos.setdefault(chave, []).append(i)
-    return [{"tipo": nome, "blocos": _grade_por_tamanho(lista)}
-            for (_, nome), lista in sorted(grupos.items())]
+    # com faixa refletiva é outra peça: quadro próprio, logo depois do sem
+    return [{"tipo": nome, "detalhe": detalhe, "blocos": _grade_por_tamanho(lista)}
+            for (_, nome, _, detalhe), lista in sorted(grupos.items())]
 
 
 def _grade_por_tamanho(itens):
@@ -938,8 +990,21 @@ def fardamentos_compra():
 @rh_bp.route("/fardamentos/configuracoes")
 @permissao_obrigatoria("RH", "CONFIGURAR_FARDAMENTOS", redirecionar_para="rh.fardamentos_menu")
 def fardamentos_configuracoes():
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("""
+            SELECT pedidos_bloqueados, alterado_em, alterado_por FROM fardamentos_parametros
+             WHERE cod_empresa = %s
+        """, (_cod_empresa(),))
+        parametros = cur.fetchone() or {"pedidos_bloqueados": False, "alterado_em": None,
+                                         "alterado_por": None}
+    finally:
+        cur.close()
+        conn.close()
     return render_template(
         "fardamentos/menu_configuracoes.html",
+        parametros=parametros,
         cod_empresa=_cod_empresa(),
         nome_empresa=session.get("nome_empresa", ""),
         url_voltar=url_for("rh.fardamentos_menu"), texto_voltar="← Voltar",
@@ -1133,3 +1198,33 @@ def fardamentos_configuracoes_tipos():
         tipos=tipos, unidades=unidades,
         url_voltar=url_for("rh.fardamentos_configuracoes"), texto_voltar="← Voltar",
     )
+
+
+@rh_bp.route("/fardamentos/configuracoes/bloqueio", methods=["POST"])
+@permissao_obrigatoria("RH", "CONFIGURAR_FARDAMENTOS", redirecionar_para="rh.fardamentos_menu")
+def fardamentos_configuracoes_bloqueio():
+    """Liga/desliga o bloqueio de pedidos da empresa (checkbox de Configurações)."""
+    bloquear = request.form.get("pedidos_bloqueados") == "1"
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            INSERT INTO fardamentos_parametros (cod_empresa, pedidos_bloqueados, alterado_em, alterado_por)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (cod_empresa) DO UPDATE
+               SET pedidos_bloqueados = EXCLUDED.pedidos_bloqueados,
+                   alterado_em = EXCLUDED.alterado_em,
+                   alterado_por = EXCLUDED.alterado_por,
+                   atualizado_em = now()
+        """, (_cod_empresa(), bloquear, _agora_br().replace(tzinfo=None),
+              session.get("nome_usuario")))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+    flash("Pedidos de fardamento bloqueados." if bloquear else "Pedidos de fardamento liberados.",
+          "success")
+    return redirect(url_for("rh.fardamentos_configuracoes"))
