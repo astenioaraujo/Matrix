@@ -20,7 +20,7 @@
 {% if not itens %}
   <div class="painel vazio">Nenhum fardamento nesse filtro.</div>
 {% else %}
-  {% set filtros_atuais = {'data_ini': data_ini.isoformat(), 'data_fim': data_fim.isoformat(), 'filial': ponta or '', 'situacao': situacao} %}
+  {% set filtros_atuais = {'data_ini': data_ini.isoformat(), 'data_fim': data_fim.isoformat(), 'filial': ponta or '', 'situacao': situacao, 'tipo': tipo_sel or ''} %}
 
   <form method="POST" action="{{ url_for('rh.fardamentos_marcar', etapa=etapa) }}" id="form-envio"
         onsubmit="return conferirEnvio(event)">
@@ -38,7 +38,7 @@
         <thead>
           <tr>
             <th><input type="checkbox" title="Marcar todas" onchange="marcarTodas(this.checked)"></th>
-            <th>Data</th><th>Posto</th><th>Funcionário</th><th>Gênero</th>
+            <th>Data</th><th>Posto</th><th>Funcionário</th><th>Tipo</th><th>Gênero</th>
             <th>Camisas</th><th>Calças</th><th>Botas</th><th>Situação</th>
           </tr>
         </thead>
@@ -51,6 +51,7 @@
               <td>{{ i.data_pedido.strftime('%d/%m/%Y') }}</td>
               <td>{{ i.rotulo_ponta }}</td>
               <td>{{ i.nome_funcionario }}</td>
+              <td class="{{ '' if i.tipo_nome else 'sem-tipo' }}">{{ i.tipo_nome or 'Sem tipo' }}</td>
               <td class="centro genero-{{ i.genero }}">{{ generos[i.genero] }}</td>
               <td class="centro">{{ (i.qtd_camisas ~ ' × ' ~ i.tamanho_camisa) if i.qtd_camisas else '' }}</td>
               <td class="centro">{{ (i.qtd_calcas ~ ' × ' ~ i.tamanho_calca) if i.qtd_calcas else '' }}</td>
@@ -70,7 +71,7 @@
         <tfoot>
           <tr>
             <td></td>
-            <td colspan="4">{{ totais.funcionarios }} funcionário(s)</td>
+            <td colspan="5">{{ totais.funcionarios }} funcionário(s)</td>
             <td class="centro">{{ totais.camisas }}</td>
             <td class="centro">{{ totais.calcas }}</td>
             <td class="centro">{{ totais.botas }}</td>

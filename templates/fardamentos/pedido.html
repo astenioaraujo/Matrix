@@ -16,6 +16,7 @@
   table.pedido input.qtd { width: 54px; text-align: right; }
   table.pedido select.tam { width: 72px; }
   table.pedido select.gen { width: 120px; }
+  table.pedido select.tipo { width: 170px; }
   .erros { background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; border-radius: 8px; padding: 10px 14px 10px 30px; margin-bottom: 15px; max-width: 900px; }
   .barra { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
   .btn-x { border: 0; background: transparent; color: #b00020; font-size: 16px; cursor: pointer; }
@@ -48,6 +49,7 @@
       <thead>
         <tr>
           <th rowspan="2">Funcionário</th>
+          <th rowspan="2">Tipo</th>
           <th rowspan="2">Gênero</th>
           <th colspan="2" class="grupo">Camisas</th>
           <th colspan="2" class="grupo">Calças</th>
@@ -77,6 +79,7 @@
     calca: {{ tamanhos_calca|tojson }},
     bota: {{ tamanhos_bota|tojson }},
   };
+  const TIPOS = {{ tipos|tojson }};
   const LINHAS_INICIAIS = {{ linhas|tojson }};
 
   function opcoes(lista, valor, vazio) {
@@ -98,8 +101,12 @@
     const tr = document.createElement("tr");
     const generos = Object.entries(GENEROS).map(([k, r]) =>
       `<option value="${k}" ${d.genero === k ? "selected" : ""}>${r}</option>`).join("");
+    const tipoAtual = String(d.id_tipo_fardamento ?? d.tipo ?? (TIPOS.length === 1 ? TIPOS[0].id : ""));
+    const tipos = TIPOS.map(t =>
+      `<option value="${t.id}" ${String(t.id) === tipoAtual ? "selected" : ""}>${esc(t.nome)}</option>`).join("");
     tr.innerHTML = `
       <td><input class="nome" name="nome[]" value="${esc(d.nome || d.nome_funcionario)}" placeholder="nome do funcionário" autocomplete="off"></td>
+      <td><select class="tipo" name="tipo[]">${TIPOS.length === 1 ? "" : '<option value="">—</option>'}${tipos}</select></td>
       <td><select class="gen" name="genero[]"><option value="">—</option>${generos}</select></td>
       <td><input class="qtd" name="qtd_camisas[]" inputmode="numeric" value="${qtd(d.qtd_camisas)}"></td>
       <td><select class="tam" name="tamanho_camisa[]">${opcoes(TAMANHOS.camisa, d.tamanho_camisa, "")}</select></td>

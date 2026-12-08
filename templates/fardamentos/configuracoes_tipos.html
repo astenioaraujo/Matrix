@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "components/nav.html" %}
+{% include "fardamentos/_estilo.html" %}
+<style>
+  table.grade input[type=text], table.grade input[type=number], table.grade select {
+    border: 1px solid #d1d5db; border-radius: 7px; padding: 6px 8px; font-size: 13px;
+  }
+  table.grade input.nome { width: 220px; }
+  table.grade input.ordem { width: 70px; text-align: right; }
+  tr.inativo td { color: #9ca3af; }
+  tr.novo td { background: #ecfdf5 !important; }
+</style>
+
+<div class="pagina-titulo">Tipos de Fardamento</div>
+<div class="empresa">{{ nome_empresa }}</div>
+
+<p style="color:#555; margin:0 0 14px; max-width:780px;">
+  Cada linha do pedido diz o tipo da farda. <strong>Postos</strong> aceitam os tipos marcados como
+  "Postos"; cada unidade administrativa aceita só o tipo dela. Tipo que não se usa mais fica
+  inativo — não some dos pedidos antigos.
+</p>
+
+<form method="POST" class="painel">
+  <table class="grade">
+    <thead>
+      <tr><th>Tipo</th><th>Vale para</th><th>Ordem</th><th>Ativo</th><th>Linhas pedidas</th></tr>
+    </thead>
+    <tbody>
+      {% for t in tipos %}
+        <tr class="{{ '' if t.ativo else 'inativo' }}">
+          <td>
+            <input type="hidden" name="id[]" value="{{ t.id_tipo_fardamento }}">
+            <input type="text" class="nome" name="nome_{{ t.id_tipo_fardamento }}" value="{{ t.nome }}" required>
+          </td>
+          <td>
+            <select name="vale_{{ t.id_tipo_fardamento }}">
+              <option value="P" {{ 'selected' if t.id_unidade_administrativa is none else '' }}>Postos</option>
+              {% for u in unidades %}
+                <option value="{{ u.id_unidade_administrativa }}" {{ 'selected' if u.id_unidade_administrativa == t.id_unidade_administrativa else '' }}>{{ u.nome }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          <td><input type="number" class="ordem" name="ordem_{{ t.id_tipo_fardamento }}" value="{{ t.ordem }}"></td>
+          <td class="centro"><input type="checkbox" name="ativo_{{ t.id_tipo_fardamento }}" value="1" {{ 'checked' if t.ativo else '' }}></td>
+          <td class="num">{{ t.usos }}</td>
+        </tr>
+      {% endfor %}
+      <tr class="novo">
+        <td><input type="text" class="nome" name="nome_novo" placeholder="+ novo tipo"></td>
+        <td>
+          <select name="vale_novo">
+            <option value="P">Postos</option>
+            {% for u in unidades %}<option value="{{ u.id_unidade_administrativa }}">{{ u.nome }}</option>{% endfor %}
+          </select>
+        </td>
+        <td><input type="number" class="ordem" name="ordem_novo" value="{{ (tipos|map(attribute='ordem')|max or 0) + 10 }}"></td>
+        <td></td><td></td>
+      </tr>
+    </tbody>
+  </table>
+  <div style="margin-top:14px;"><button type="submit" class="btn btn-verde">Salvar</button></div>
+</form>
+{% endblock %}

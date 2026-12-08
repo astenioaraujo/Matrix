@@ -58,12 +58,13 @@
     </div>
     <table class="grade">
       <thead>
-        <tr><th>Funcionário</th><th>Gênero</th><th>Camisas</th><th>Calças</th><th>Botas</th><th>Situação</th></tr>
+        <tr><th>Funcionário</th><th>Tipo</th><th>Gênero</th><th>Camisas</th><th>Calças</th><th>Botas</th><th>Situação</th></tr>
       </thead>
       <tbody>
         {% for i in itens %}
           <tr>
             <td>{{ i.nome_funcionario }}</td>
+            <td class="{{ '' if i.tipo_nome else 'sem-tipo' }}">{{ i.tipo_nome or 'Sem tipo' }}</td>
             <td class="centro genero-{{ i.genero }}">{{ generos[i.genero] }}</td>
             <td class="centro">{{ (i.qtd_camisas ~ ' × ' ~ i.tamanho_camisa) if i.qtd_camisas else '' }}</td>
             <td class="centro">{{ (i.qtd_calcas ~ ' × ' ~ i.tamanho_calca) if i.qtd_calcas else '' }}</td>
@@ -76,7 +77,7 @@
       </tbody>
       <tfoot>
         <tr>
-          <td>{{ p.funcionarios }} funcionário(s)</td><td></td>
+          <td>{{ p.funcionarios }} funcionário(s)</td><td></td><td></td>
           <td class="centro">{{ p.camisas }}</td><td class="centro">{{ p.calcas }}</td><td class="centro">{{ p.botas }}</td><td></td>
         </tr>
       </tfoot>

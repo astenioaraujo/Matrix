@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "components/nav.html" %}
+{% include "fardamentos/_estilo.html" %}
+<style>
+  .menu-botoes { display: grid; grid-template-columns: repeat(auto-fill, 240px); gap: 14px; margin-bottom: 50px; }
+  .menu-botoes a {
+    display: flex; align-items: center; justify-content: center; height: 60px; border-radius: 12px;
+    text-decoration: none; font-weight: 600; font-size: 16px; color: #fff; background: #4E3322;
+    box-shadow: 0 3px 8px rgba(0,0,0,0.15); text-align: center; padding: 0 10px;
+  }
+  .menu-botoes a:hover { background: #3f291b; }
+</style>
+
+<div class="pagina-titulo">Configurações de Fardamentos</div>
+<div class="empresa"><strong>Empresa:</strong> {{ cod_empresa }} - {{ nome_empresa }}</div>
+
+<div class="menu-botoes">
+  <a href="{{ url_for('rh.fardamentos_configuracoes_acessos') }}">Acessos às Unidades</a>
+  <a href="{{ url_for('rh.fardamentos_configuracoes_tipos') }}">Tipos de Fardamento</a>
+</div>
+{% endblock %}

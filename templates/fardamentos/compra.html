@@ -11,6 +11,7 @@
   table.grade th.masc { background: #1d4ed8; }
   table.grade th.fem { background: #be185d; }
   td.zero { color: #cbd5e1; }
+  .titulo-tipo { font-size: 19px; font-weight: 800; margin: 18px 0 8px; padding-left: 8px; border-left: 5px solid #1f2937; }
 </style>
 
 <div class="pagina-titulo">Sugestão de Compra de Fardamentos</div>
@@ -27,9 +28,11 @@
   <div class="painel vazio">Nenhum fardamento nesse filtro.</div>
 {% else %}
 
-<div class="secao">Por peça, gênero e tamanho</div>
+<div class="secao">Por tipo, peça, gênero e tamanho</div>
+{% for g in grupos_tipo %}
+<div class="titulo-tipo {{ 'sem-tipo' if g.tipo == 'Sem tipo' else '' }}">{{ g.tipo }}</div>
 <div class="blocos">
-  {% for b in blocos %}
+  {% for b in g.blocos %}
     <div class="painel">
       <div class="titulo-bloco">{{ b.peca }}</div>
       {% if not b.linhas %}
@@ -57,6 +60,7 @@
     </div>
   {% endfor %}
 </div>
+{% endfor %}
 
 <div class="secao">Por posto</div>
 <div class="painel">
