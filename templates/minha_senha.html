@@ -31,6 +31,31 @@
     font-size: 15px;
   }
   .box-senha .acoes { margin-top: 20px; text-align: right; }
+  /* Olhinho: mostra/esconde o que está sendo digitado */
+  .campo-senha { position: relative; }
+  .campo-senha input[type=password],
+  .campo-senha input[type=text] {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 9px 40px 9px 10px;
+    border: 1px solid #c8c8c8;
+    border-radius: 6px;
+    font-size: 15px;
+  }
+  .btn-olho {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    font-size: 17px;
+    padding: 4px 6px;
+    opacity: .55;
+    line-height: 1;
+  }
+  .btn-olho:hover, .btn-olho.ativo { opacity: 1; }
   .flash-msg { padding: 10px 12px; border-radius: 6px; margin-bottom: 14px; font-size: 14px; }
   .flash-success { background: #e8f5e9; color: #1b5e20; border: 1px solid #a5d6a7; }
   .flash-error { background: #ffebee; color: #b71c1c; border: 1px solid #ef9a9a; }
@@ -56,18 +81,40 @@
 
   <form method="post" autocomplete="off">
     <label for="senha_atual">Senha atual</label>
-    <input type="password" id="senha_atual" name="senha_atual" autocomplete="current-password" required autofocus>
+    <div class="campo-senha">
+      <input type="password" id="senha_atual" name="senha_atual" autocomplete="current-password" required autofocus>
+      <button type="button" class="btn-olho" tabindex="-1" title="Mostrar a senha" aria-label="Mostrar a senha" onclick="alternarSenha(this)">👁</button>
+    </div>
 
     <label for="senha_nova">Nova senha</label>
-    <input type="password" id="senha_nova" name="senha_nova" autocomplete="new-password" minlength="6" required>
+    <div class="campo-senha">
+      <input type="password" id="senha_nova" name="senha_nova" autocomplete="new-password" minlength="6" required>
+      <button type="button" class="btn-olho" tabindex="-1" title="Mostrar a senha" aria-label="Mostrar a senha" onclick="alternarSenha(this)">👁</button>
+    </div>
 
     <label for="senha_confirmacao">Confirme a nova senha</label>
-    <input type="password" id="senha_confirmacao" name="senha_confirmacao" autocomplete="new-password" minlength="6" required>
+    <div class="campo-senha">
+      <input type="password" id="senha_confirmacao" name="senha_confirmacao" autocomplete="new-password" minlength="6" required>
+      <button type="button" class="btn-olho" tabindex="-1" title="Mostrar a senha" aria-label="Mostrar a senha" onclick="alternarSenha(this)">👁</button>
+    </div>
 
     <div class="acoes">
       <button type="submit" class="btn btn-blue">Salvar nova senha</button>
     </div>
   </form>
 </div>
+
+<script>
+  function alternarSenha(botao) {
+    var campo = botao.parentNode.querySelector("input");
+    var mostrar = campo.type === "password";
+    campo.type = mostrar ? "text" : "password";
+    botao.classList.toggle("ativo", mostrar);
+    botao.title = mostrar ? "Esconder a senha" : "Mostrar a senha";
+    botao.setAttribute("aria-label", botao.title);
+    botao.textContent = mostrar ? "🙈" : "👁";
+    campo.focus();
+  }
+</script>
 
 {% endblock %}

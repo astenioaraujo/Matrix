@@ -135,6 +135,7 @@ def escolher_empresa():
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         empresas = _empresas_do_usuario(cur, session["id_usuario"], session.get("tipo_global"))
+        session["atalhos_empresas"] = _carregar_atalhos_empresas(cur, session["id_usuario"])
     finally:
         cur.close()
         conn.close()
