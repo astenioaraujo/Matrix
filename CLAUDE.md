@@ -818,10 +818,9 @@ do resto, apaga as linhas de `afericoes_arquivos` (não mais a linha de
 gravação que acabou sendo revertida), cada arquivo no Storage. A aferição
 continua existindo e aparecendo na Consulta, só sem botão de arquivo.
 
-A tela de Informar mostra, abaixo do formulário, só as aferições das 2
-datas mais recentes daquela filial (filtro explícito na query, já que a
-linha não é mais apagada) — resumo rápido pra ver o que já foi feito antes
-de subir a próxima.
+A lista "Aferições já registradas nesta filial" que ficava embaixo de Informar
+saiu em 10/12/2026 (pedido do cliente): o que já foi feito no ciclo aparece na
+grade de bicos, e o histórico fica na Consulta.
 
 **Vídeo/imagem no Supabase Storage**, bucket próprio `afericoes` (público,
 mesmo padrão do bucket `certificados`). `services/supabase_storage.py` deixou
@@ -959,12 +958,22 @@ dos pendentes — mesmo que tenha justificado, porque a justificativa hoje é da
 sem bico cadastrado vale com qualquer aferição.
 
 **Justificativa por bico** (10/12/2026, `afericoes_justificativas_bicos`,
-`migrations/criar_afericoes_justificativas_bicos.sql`, única por filial × ciclo × bico): em Informar,
-marcar "Aferição não realizada" abre duas opções — **O ciclo inteiro** (a justificativa geral de
-sempre, `afericoes_justificativas`) ou **Só alguns bicos** (os bicos do cadastro da filial, com os já
-aferidos no ciclo travados e os já justificados sinalizados; a mesma justificativa vale para os
-marcados, upsert por bico). Bico fora do cadastro é ignorado no servidor. A opção por bico só aparece
-para filial com bicos cadastrados. Na Consulta o bico justificado não conta como falta: aparece em
+`migrations/criar_afericoes_justificativas_bicos.sql`, única por filial × ciclo × bico). Bico fora do
+cadastro é ignorado no servidor (o POST ainda aceita vários bicos de uma vez, `bicos_justificados`
+repetido, upsert por bico).
+
+**Informar Aferições por bico** (10/12/2026): escolhidos filial e ciclo, a tela mostra o **cabeçalho do
+ciclo** (X de Y bicos aferidos, justificados, selo Ciclo cumprido / justificado / Faltam N, e o checkbox
+"Aferição não realizada… (nenhum bico aferido)" — formulário próprio, `formJustificativaGeral`, que
+grava a justificativa geral) e a **grade de bicos** do cadastro: um cartão por bico com bomba e
+combustível, verde quando aferido no ciclo (última data/hora e diferença, "(Nx)" se repetiu; estado em
+vermelho se fora do padrão), amarelo quando justificado, vermelho pendente. **O formulário de aferição
+só abre ao clicar no bico**, com combustível (do `bombas_bicos.cod_produto`), bomba e bico preenchidos
+— editáveis, por enquanto. Nele, "Este bico não foi aferido neste ciclo" troca os campos pela
+justificativa daquele bico (habilita os hidden `nao_realizada`/`alcance_justificativa=bicos`/
+`bicos_justificados`). "+ Bico fora do cadastro" abre o formulário vazio, sem justificativa por bico.
+Filial sem bico cadastrado (ou empresa sem parâmetro de ciclo) vê o formulário direto, como antes. Os
+redirecionamentos da gravação mantêm o `ciclo_inicio`. Na Consulta o bico justificado não conta como falta: aparece em
 amarelo ("+ N justif.", motivo no hover) e conta como cumprido em `_resumo_de_ciclos` — mas a filial
 só conta como feita se aferiu **pelo menos um** bico (todos justificados um a um sem aferição nenhuma
 continua pendente; o caminho para isso é a justificativa geral). Não há tela para apagar

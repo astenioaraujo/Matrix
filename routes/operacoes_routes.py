@@ -818,7 +818,6 @@ def informar_afericoes():
     cur = conn.cursor(cursor_factory=RealDictCursor)
 
     produtos = []
-    afericoes_existentes = []
     justificativas_existentes = []
     justificativas_bicos_existentes = []
     bicos_filial = []
@@ -919,7 +918,7 @@ def informar_afericoes():
 
                 if not ciclo_post_inicio_txt or not ciclo_post_fim_txt:
                     flash("Selecione o ciclo antes de justificar.", "error")
-                    return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial))
+                    return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial, ciclo_inicio=(request.form.get("ciclo_inicio") or "").strip() or None))
 
                 if not justificativa:
                     flash("Explique por que a aferição não foi realizada neste ciclo.", "error")
@@ -932,7 +931,7 @@ def informar_afericoes():
                     ciclo_post_fim = date.fromisoformat(ciclo_post_fim_txt)
                 except ValueError:
                     flash("Ciclo inválido.", "error")
-                    return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial))
+                    return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial, ciclo_inicio=(request.form.get("ciclo_inicio") or "").strip() or None))
 
                 if (request.form.get("alcance_justificativa") or "").strip() == "bicos":
                     # Só alguns bicos: uma linha por bico escolhido, todos com
@@ -1016,7 +1015,7 @@ def informar_afericoes():
                 or not hora_txt
             ):
                 flash("Preencha combustível, bomba, bico, modo, data e hora da aferição.", "error")
-                return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial))
+                return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial, ciclo_inicio=(request.form.get("ciclo_inicio") or "").strip() or None))
 
             numero_bomba = int(numero_bomba_txt)
 
@@ -1024,13 +1023,13 @@ def informar_afericoes():
                 data_afericao = date.fromisoformat(data_txt)
             except ValueError:
                 flash("Data da aferição inválida.", "error")
-                return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial))
+                return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial, ciclo_inicio=(request.form.get("ciclo_inicio") or "").strip() or None))
 
             try:
                 hora_afericao = time.fromisoformat(hora_txt)
             except ValueError:
                 flash("Hora da aferição inválida.", "error")
-                return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial))
+                return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial, ciclo_inicio=(request.form.get("ciclo_inicio") or "").strip() or None))
 
             diferenca_ml = parse_valor_br(diferenca_txt)
 
@@ -1038,7 +1037,7 @@ def informar_afericoes():
 
             if not arquivos_enviados:
                 flash("Envie ao menos um vídeo ou foto da aferição.", "error")
-                return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial))
+                return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial, ciclo_inicio=(request.form.get("ciclo_inicio") or "").strip() or None))
 
             arquivos_classificados = []  # [(file_storage, tipo), ...]
 
@@ -1050,7 +1049,7 @@ def informar_afericoes():
                         "(mp4, mov, webm, avi, mkv, 3gp) ou imagem (jpg, png, webp, heic).",
                         "error",
                     )
-                    return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial))
+                    return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial, ciclo_inicio=(request.form.get("ciclo_inicio") or "").strip() or None))
                 arquivos_classificados.append((a, tipo))
 
             try:
@@ -1076,7 +1075,7 @@ def informar_afericoes():
                         uploads.append((tipo, nome_no_storage, tamanho_bytes, None))
             except Exception as e:
                 flash(f"Erro ao enviar o arquivo: {e}", "error")
-                return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial))
+                return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial, ciclo_inicio=(request.form.get("ciclo_inicio") or "").strip() or None))
 
             cur.execute(
                 """
@@ -1122,57 +1121,34 @@ def informar_afericoes():
             for caminho in arquivos_para_remover:
                 afericao_deletar(caminho, bucket=BUCKET_AFERICOES)
 
-            flash("Aferição registrada com sucesso.", "success")
+            flash(f"Aferição do bico {numero_bico} registrada com sucesso.", "success")
             return redirect(url_for(
                 "operacoes.informar_afericoes",
                 cod_filial=cod_filial,
-                cod_produto=cod_produto,
+                ciclo_inicio=(request.form.get("ciclo_inicio") or "").strip() or None,
             ))
 
         if filial_sel is not None:
-            # Só as 2 últimas datas aparecem aqui (resumo rápido antes de
-            # subir a próxima); o histórico completo fica na Consulta.
-            cur.execute(
-                """
-                SELECT
-                    a.numero_bomba,
-                    a.numero_bico,
-                    a.modo,
-                    a.data_afericao,
-                    a.hora_afericao,
-                    a.diferenca_ml,
-                    a.observacao
-                FROM afericoes a
-                WHERE a.cod_empresa = %s
-                  AND a.cod_filial = %s
-                  AND a.data_afericao IN (
-                      SELECT data_afericao
-                      FROM afericoes
-                      WHERE cod_empresa = %s AND cod_filial = %s
-                      GROUP BY data_afericao
-                      ORDER BY data_afericao DESC
-                      LIMIT 2
-                  )
-                ORDER BY a.data_afericao DESC, a.hora_afericao DESC
-                """,
-                (cod_empresa, filial_sel, cod_empresa, filial_sel),
-            )
-            afericoes_existentes = cur.fetchall() or []
 
             if ciclo_sel_inicio:
                 # Bicos do cadastro, com o que já foi aferido/justificado no
                 # ciclo escolhido — base da opção "Só alguns bicos".
-                aferidos_ciclo = set()
+                # Aferições do ciclo por número de bico (a última de cada um).
+                aferidos_ciclo = {}
                 cur.execute(
                     """
-                    SELECT numero_bico FROM afericoes
+                    SELECT numero_bico, data_afericao, hora_afericao, diferenca_ml
+                    FROM afericoes
                     WHERE cod_empresa = %s AND cod_filial = %s
                       AND data_afericao BETWEEN %s AND %s
+                    ORDER BY data_afericao, hora_afericao
                     """,
                     (cod_empresa, filial_sel, ciclo_sel_inicio, ciclo_sel_fim),
                 )
                 for r in cur.fetchall() or []:
-                    aferidos_ciclo.add(numero_do_bico(r["numero_bico"]))
+                    n = numero_do_bico(r["numero_bico"])
+                    anterior = aferidos_ciclo.get(n)
+                    aferidos_ciclo[n] = dict(r, vezes=(anterior["vezes"] + 1 if anterior else 1))
                 cur.execute(
                     """
                     SELECT numero_bico, justificativa FROM afericoes_justificativas_bicos
@@ -1181,15 +1157,34 @@ def informar_afericoes():
                     (cod_empresa, filial_sel, ciclo_sel_inicio),
                 )
                 justificados_ciclo = {r["numero_bico"]: r["justificativa"] for r in cur.fetchall() or []}
-                cadastro = _bicos_cadastro_filial(cur, cod_empresa, filial_sel)
-                bicos_filial = [
-                    {
-                        "bico": n, "bomba": cadastro[n],
-                        "aferido": n in aferidos_ciclo,
+                cur.execute(
+                    """
+                    SELECT bb.numero_bico, bb.numero_bomba, bb.cod_produto, c.descricao
+                    FROM bombas_bicos bb
+                    LEFT JOIN combustiveis c
+                      ON c.cod_empresa = bb.cod_empresa AND c.cod_produto = bb.cod_produto
+                    WHERE bb.cod_empresa = %s AND bb.cod_filial = %s
+                    ORDER BY bb.numero_bico
+                    """,
+                    (cod_empresa, filial_sel),
+                )
+                bicos_filial = []
+                for r in cur.fetchall() or []:
+                    n = int(r["numero_bico"])
+                    afericao = aferidos_ciclo.get(n)
+                    bicos_filial.append({
+                        "bico": n,
+                        "bomba": r["numero_bomba"],
+                        "cod_produto": r["cod_produto"],
+                        "produto": r["descricao"] or r["cod_produto"] or "",
+                        "aferido": afericao is not None,
+                        "afericao": afericao,
+                        "normal": (
+                            afericao is not None
+                            and abs(float(afericao["diferenca_ml"] or 0)) <= LIMITE_DIFERENCA_NORMAL_ML
+                        ),
                         "justificativa": justificados_ciclo.get(n),
-                    }
-                    for n in sorted(cadastro)
-                ]
+                    })
 
             if parametros_do_ciclo:
                 # Mesma janela do seletor de ciclo, pra avisar que um desses
@@ -1237,7 +1232,6 @@ def informar_afericoes():
         filial_sel=filial_sel,
         produtos=produtos,
         modos_afericao=MODOS_AFERICAO_OPCOES,
-        afericoes_existentes=afericoes_existentes,
         justificativas_existentes=justificativas_existentes,
         justificativas_bicos_existentes=justificativas_bicos_existentes,
         bicos_filial=bicos_filial,
