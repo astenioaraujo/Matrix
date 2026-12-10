@@ -295,6 +295,87 @@
     margin-bottom: 14px;
   }
 
+  .tabela-filiais-ciclo td.col-filial { font-weight: 700; white-space: nowrap; }
+  .tabela-filiais-ciclo td.col-justificativa { max-width: 420px; white-space: normal; }
+  .tabela-filiais-ciclo td.col-faltam { white-space: normal; }
+  .badge-parcial { background: #fff1d6; color: #9a5b00; }
+  .badge-justificada { background: #fff8e1; color: #7a5a00; border: 1px solid #f0c36d; }
+  .ciclo-parciais { font-size: 12px; color: #9a5b00; font-weight: 700; }
+  .legenda-just { font-weight: 400; font-size: 11px; color: #8a7340; }
+  .mais-justificados { font-size: 12px; color: #7a5a00; font-weight: 700; }
+  .bico-justificado-chip {
+    display: inline-block;
+    min-width: 22px;
+    margin: 1px 3px 1px 0;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: #fff8e1;
+    border: 1px solid #f0c36d;
+    color: #7a5a00;
+    font-weight: 800;
+    text-align: center;
+    cursor: help;
+  }
+  .bico-falta {
+    display: inline-block;
+    min-width: 22px;
+    margin: 1px 3px 1px 0;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: #ffe5e5;
+    color: #b00020;
+    font-weight: 800;
+    text-align: center;
+  }
+  .fora-cadastro { margin-top: 4px; font-size: 12px; color: #8a7340; }
+  .sem-cadastro { font-size: 12px; color: #999; }
+
+  .justificativa-ciclo {
+    max-width: 1400px;
+    margin-bottom: 10px;
+    padding: 12px 16px;
+    border-radius: 12px;
+    background: #fff8e1;
+    border: 1px solid #f0c36d;
+    color: #5d4300;
+  }
+
+  .justificativa-check {
+    font-weight: 800;
+    margin-right: 12px;
+  }
+
+  .caixa-marcada {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    margin-right: 6px;
+    border-radius: 3px;
+    background: #b26a00;
+    color: #fff;
+    font-size: 12px;
+    line-height: 1;
+    vertical-align: -2px;
+  }
+
+  .justificativa-ciclo-periodo {
+    font-weight: 700;
+    color: #7a5a00;
+  }
+
+  .justificativa-texto {
+    margin-top: 6px;
+    white-space: pre-wrap;
+  }
+
+  .justificativa-autor {
+    margin-top: 4px;
+    font-size: 12px;
+    color: #8a7340;
+  }
+
   .aviso-pendentes-ciclo {
     max-width: 1400px;
     margin: 0 0 20px 0;
@@ -423,7 +504,7 @@
 {% macro cabecalho_ciclos() %}
   <tr>
     <th>Ciclo</th>
-    <th>Aferiram</th>
+    <th>Aferiram todos os bicos</th>
     <th>Anexo</th>
     <th>Justificaram</th>
     <th>Pendentes</th>
@@ -439,14 +520,17 @@
     onclick="window.location='{{ url_for('operacoes.consultar_afericoes', cod_filial=filial_sel, ano=ano, mes=mes, ciclo_inicio=c.inicio.isoformat(), ciclo_fim=c.fim.isoformat(), pendentes=(1 if somente_pendentes else None)) }}'"
   >
     <td>Ciclo {{ c.numero }} · {{ c.inicio.strftime("%d/%m") }} a {{ c.fim.strftime("%d/%m/%Y") }}</td>
-    <td>{{ c.fizeram }}/{{ c.total }} ({{ pct }}%)</td>
+    <td>
+      {{ c.fizeram }}/{{ c.total }} ({{ pct }}%)
+      {% if c.parciais %}<div class="ciclo-parciais">{{ c.parciais }} com bico faltando</div>{% endif %}
+    </td>
     <td>{{ c.com_anexo }}{% if c.sem_anexo %} ({{ c.sem_anexo }} sem anexo){% endif %}</td>
     <td>{{ c.justificaram }}</td>
     <td>
       {% if c.pendentes %}
         <span
           class="pendentes-ciclo tem-pendente"
-          title="{% for f in c.pendentes %}{{ f.nome_filial }}{% if not loop.last %}, {% endif %}{% endfor %}"
+          title="{% for f in c.pendentes %}{{ f.nome_filial }}{% if f.parcial %} (faltou bico){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}"
         >{{ c.pendentes|length }}</span>
       {% else %}
         0
@@ -499,37 +583,88 @@
     {% if numero_ciclo_sel %}Ciclo {{ numero_ciclo_sel }} — {% endif %}de {{ ciclo_sel_inicio.strftime("%d/%m/%Y") }} a {{ ciclo_sel_fim.strftime("%d/%m/%Y") }}
   </div>
 
-  {% if pendentes_ciclo_detalhe %}
-    <div class="aviso-pendentes-ciclo">
-      Filiais sem aferição lançada para este ciclo:
-      <ul>
-        {% for f in pendentes_ciclo_detalhe %}
-          <li>{{ f.cod_filial }} - {{ f.nome_filial }}</li>
+  <div class="tabela-wrapper" style="margin-bottom: 22px;">
+    <table class="tabela-filiais-ciclo">
+      <thead>
+        <tr>
+          <th>Filial</th>
+          <th>Situação</th>
+          <th>Bicos aferidos</th>
+          <th>Bicos que faltaram <span class="legenda-just">(amarelo = justificado)</span></th>
+          <th>Aferições</th>
+          <th>Fora do padrão</th>
+          <th>Justificativa</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in resumo_filiais %}
+          {% set clicavel = filial_detalhe is none and r.qtd_afericoes %}
+          <tr
+            class="{% if clicavel %}linha-ciclo{% endif %} situacao-{{ r.situacao|lower }}"
+            {% if clicavel %}onclick="window.location='{{ url_for('operacoes.consultar_afericoes', cod_filial=filial_sel, ano=ano, mes=mes, ciclo_inicio=ciclo_sel_inicio.isoformat(), ciclo_fim=ciclo_sel_fim.isoformat(), detalhe=r.cod_filial, pendentes=(1 if somente_pendentes else None)) }}'" title="Ver as aferições desta filial"{% endif %}
+          >
+            <td class="col-filial">{{ r.cod_filial }} - {{ r.nome_filial }}</td>
+            <td>
+              {% if r.situacao == 'COMPLETA' %}<span class="badge badge-normal">Todos os bicos</span>
+              {% elif r.situacao == 'PARCIAL' %}<span class="badge badge-parcial">Faltou bico</span>
+              {% elif r.situacao == 'AFERIDA' %}<span class="badge badge-normal">Aferida</span>
+              {% elif r.situacao == 'JUSTIFICADA' %}<span class="badge badge-justificada">Não realizada</span>
+              {% else %}<span class="badge badge-anormal">Pendente</span>{% endif %}
+            </td>
+            <td>
+              {% if r.bicos_cadastrados %}{{ r.bicos_aferidos }}/{{ r.bicos_cadastrados }}{% if r.justificados %} <span class="mais-justificados">+ {{ r.justificados|length }} justif.</span>{% endif %}
+              {% else %}<span class="sem-cadastro">sem cadastro de bicos</span>{% endif %}
+            </td>
+            <td class="col-faltam">
+              {% if r.qtd_afericoes and r.faltam %}
+                {% for fb in r.faltam %}<span class="bico-falta" title="Bomba {{ fb.bomba }}">{{ fb.bico }}</span>{% endfor %}
+              {% elif r.qtd_afericoes and r.bicos_cadastrados and not r.justificados %}—{% endif %}
+              {% for jb in r.justificados %}<span class="bico-justificado-chip" title="Bomba {{ jb.bomba }} — {{ jb.justificativa }}">{{ jb.bico }}</span>{% endfor %}
+              {% if r.fora_cadastro %}
+                <div class="fora-cadastro">Fora do cadastro: {{ r.fora_cadastro|join(", ") }}</div>
+              {% endif %}
+            </td>
+            <td>{{ r.qtd_afericoes or "" }}</td>
+            <td>{% if r.fora_padrao %}<span class="badge badge-anormal">{{ r.fora_padrao }}</span>{% endif %}</td>
+            <td class="col-justificativa">
+              {% if r.justificativa %}
+                <span class="caixa-marcada" aria-label="marcado">✔</span>{{ r.justificativa }}
+              {% endif %}
+            </td>
+          </tr>
         {% endfor %}
-      </ul>
-    </div>
-  {% endif %}
+      </tbody>
+    </table>
+  </div>
 {% endif %}
 
-{% if not ciclos %}
-{% if linhas %}
-  {% set ns = namespace(filial_atual='') %}
+{% if not ciclos and not (ciclo_sel_inicio and filial_detalhe is none) %}
+{% if blocos %}
+  {% for bl in blocos %}
+    <div class="bloco-filial">
+      <div class="titulo-filial">
+        Filial: {{ bl.cod_filial }} - {{ bl.nome_filial or "" }}
+      </div>
 
-  {% for l in linhas %}
-    {% set chave_filial = (l.cod_filial|string) ~ ' - ' ~ (l.nome_filial or '') %}
-
-    {% if ns.filial_atual != chave_filial %}
-      {% if not loop.first %}
-          </tbody></table></div></div>
-      {% endif %}
-
-      <div class="bloco-filial">
-        <div class="titulo-filial">
-          Filial: {{ l.cod_filial }} - {{ l.nome_filial or "" }}
+      {% for j in bl.justificativas %}
+        <div class="justificativa-ciclo">
+          <label class="justificativa-check">
+            <span class="caixa-marcada" aria-label="marcado">✔</span>
+            Aferição não realizada
+          </label>
+          <span class="justificativa-ciclo-periodo">
+            {% if j.numero_ciclo %}Ciclo {{ j.numero_ciclo }} · {% endif %}{{ j.ciclo_inicio.strftime("%d/%m") }} a {{ j.ciclo_fim.strftime("%d/%m/%Y") }}
+          </span>
+          <div class="justificativa-texto"><strong>Justificativa:</strong> {{ j.justificativa }}</div>
+          <div class="justificativa-autor">
+            {{ j.nome_usuario or "" }}{% if j.atualizado_em %} · {{ j.atualizado_em.strftime("%d/%m/%Y") }}{% endif %}
+          </div>
         </div>
+      {% endfor %}
 
-        <div class="tabela-wrapper">
-          <table>
+      {% if bl.linhas %}
+      <div class="tabela-wrapper">
+        <table>
             <thead>
               <tr>
                 <th>Data</th>
@@ -546,10 +681,7 @@
               </tr>
             </thead>
             <tbody>
-
-      {% set ns.filial_atual = chave_filial %}
-    {% endif %}
-
+  {% for l in bl.linhas %}
     <tr>
       <td>{{ l.data_afericao.strftime("%d/%m/%Y") if l.data_afericao else "" }}</td>
       <td>{{ l.hora_afericao.strftime("%H:%M") if l.hora_afericao else "" }}</td>
@@ -586,10 +718,13 @@
         {% endfor %}
       </td>
     </tr>
-
   {% endfor %}
-
-  </tbody></table></div></div>
+            </tbody>
+        </table>
+      </div>
+      {% endif %}
+    </div>
+  {% endfor %}
 
 {% else %}
   <div class="sem-dados">

@@ -257,7 +257,7 @@ def _resumo_de_ciclos(cur, cod_empresa, ciclos, filiais_consulta, numeros_por_in
 
     cur.execute(
         f"""
-        SELECT a.cod_filial, a.{coluna} AS data_evento,
+        SELECT a.cod_filial, a.{coluna} AS data_evento, a.numero_bico,
                EXISTS (
                  SELECT 1 FROM afericoes_arquivos aa WHERE aa.id_afericao = a.id_afericao
                ) AS tem_anexo
@@ -280,16 +280,38 @@ def _resumo_de_ciclos(cur, cod_empresa, ciclos, filiais_consulta, numeros_por_in
     )
     justificativas = cur.fetchall() or []
 
+    # Só conta como feita a filial que aferiu TODOS os bicos do cadastro
+    # (bombas_bicos). Filial sem bico cadastrado vale com qualquer aferição.
+    bicos_cadastro = _bicos_por_filial(cur, cod_empresa, list(codigos_filiais))
+    bicos_justificados = _bicos_justificados(
+        cur, cod_empresa, list(codigos_filiais), ciclos[0][0], ciclos[-1][0],
+    )
+
     resultado = []
     for inicio, fim in reversed(ciclos):
         eventos_ciclo = [e for e in eventos if inicio <= e["data_evento"] <= fim]
-        filiais_feitas = {e["cod_filial"] for e in eventos_ciclo} & codigos_filiais
+        filiais_aferiram = {e["cod_filial"] for e in eventos_ciclo} & codigos_filiais
+        bicos_aferidos = {}
+        for e in eventos_ciclo:
+            bicos_aferidos.setdefault(e["cod_filial"], set()).add(numero_do_bico(e["numero_bico"]))
+        # Bico justificado (afericoes_justificativas_bicos) conta como
+        # cumprido, mas a filial precisa ter aferido ao menos um.
+        filiais_feitas = {
+            cod for cod in filiais_aferiram
+            if bicos_cadastro.get(cod, set())
+            <= bicos_aferidos.get(cod, set()) | set(bicos_justificados.get((cod, inicio), {}))
+        }
+        filiais_parciais = filiais_aferiram - filiais_feitas
         filiais_com_anexo = {e["cod_filial"] for e in eventos_ciclo if e["tem_anexo"]} & codigos_filiais
         filiais_justificaram = {j["cod_filial"] for j in justificativas if j["ciclo_inicio"] == inicio} & codigos_filiais
 
+        # A filial que aferiu só parte dos bicos continua pendente, mesmo que
+        # também tenha justificado — a justificativa é para não ter aferido.
         pendentes = [
-            f for f in filiais
-            if f["cod_filial"] not in filiais_feitas and f["cod_filial"] not in filiais_justificaram
+            dict(f, parcial=f["cod_filial"] in filiais_parciais)
+            for f in filiais
+            if f["cod_filial"] not in filiais_feitas
+            and (f["cod_filial"] in filiais_parciais or f["cod_filial"] not in filiais_justificaram)
         ]
 
         resultado.append({
@@ -298,8 +320,9 @@ def _resumo_de_ciclos(cur, cod_empresa, ciclos, filiais_consulta, numeros_por_in
             "numero": numeros_por_inicio[inicio],
             "total": len(filiais),
             "fizeram": len(filiais_feitas),
+            "parciais": len(filiais_parciais),
             "com_anexo": len(filiais_com_anexo),
-            "sem_anexo": len(filiais_feitas - filiais_com_anexo),
+            "sem_anexo": len(filiais_aferiram - filiais_com_anexo),
             "justificaram": len(filiais_justificaram),
             "pendentes": pendentes,
             "fechado": codigos_filiais <= filiais_feitas,
@@ -410,3 +433,141 @@ def ciclos_recentes(parametros, hoje, quantidade=8):
         limite_meses -= 1
 
     return ciclos[:quantidade]
+
+
+def _bicos_por_filial(cur, cod_empresa, codigos):
+    """{cod_filial: {numero_bico, ...}} do cadastro `bombas_bicos`."""
+    cur.execute(
+        """
+        SELECT cod_filial, numero_bico
+        FROM bombas_bicos
+        WHERE cod_empresa = %s AND cod_filial = ANY(%s)
+        """,
+        (cod_empresa, codigos or [-1]),
+    )
+    bicos = {}
+    for r in cur.fetchall() or []:
+        bicos.setdefault(r["cod_filial"], set()).add(int(r["numero_bico"]))
+    return bicos
+
+
+def _bicos_justificados(cur, cod_empresa, codigos, inicio_de, inicio_ate):
+    """{(cod_filial, ciclo_inicio): {numero_bico: justificativa}} de
+    `afericoes_justificativas_bicos` — bico que ficou de fora com motivo."""
+    cur.execute(
+        """
+        SELECT cod_filial, ciclo_inicio, numero_bico, justificativa
+        FROM afericoes_justificativas_bicos
+        WHERE cod_empresa = %s AND cod_filial = ANY(%s)
+          AND ciclo_inicio BETWEEN %s AND %s
+        """,
+        (cod_empresa, codigos or [-1], inicio_de, inicio_ate),
+    )
+    resultado = {}
+    for r in cur.fetchall() or []:
+        resultado.setdefault((r["cod_filial"], r["ciclo_inicio"]), {})[r["numero_bico"]] = r["justificativa"]
+    return resultado
+
+
+def numero_do_bico(texto):
+    """Número do bico digitado em texto livre na aferição ("Bico 01", "05",
+    "7") — os dígitos viram inteiro, para casar com `bombas_bicos.numero_bico`.
+    Sem dígito nenhum, None."""
+    digitos = "".join(ch for ch in str(texto or "") if ch.isdigit())
+    return int(digitos) if digitos else None
+
+
+def resumo_filiais_do_ciclo(cur, cod_empresa, inicio, fim, filiais_consulta, limite_ml):
+    """Uma linha por filial cobrada no ciclo: situação, bicos cadastrados ×
+    aferidos (cadastro `bombas_bicos`), bicos que faltaram, aferições fora do
+    padrão e a justificativa de "Aferição não realizada". Nada gravado.
+
+    O bico da aferição é texto livre; casa com o cadastro pelo número que
+    estiver no texto (`_numero_do_bico`). O que não casa com nenhum bico
+    cadastrado é listado em `fora_cadastro`, para não sumir calado.
+    """
+    cfg = TIPOS_CICLO["afericao"]
+    filiais = _filiais_aplicaveis(cur, cod_empresa, filiais_consulta, cfg)
+    codigos = [f["cod_filial"] for f in filiais] or [-1]
+
+    cur.execute(
+        """
+        SELECT cod_filial, numero_bomba, numero_bico
+        FROM bombas_bicos
+        WHERE cod_empresa = %s AND cod_filial = ANY(%s)
+        ORDER BY cod_filial, numero_bico
+        """,
+        (cod_empresa, codigos),
+    )
+    bicos_cadastro = {}
+    for r in cur.fetchall() or []:
+        bicos_cadastro.setdefault(r["cod_filial"], {})[int(r["numero_bico"])] = r["numero_bomba"]
+
+    cur.execute(
+        """
+        SELECT cod_filial, numero_bico, diferenca_ml
+        FROM afericoes
+        WHERE cod_empresa = %s AND cod_filial = ANY(%s)
+          AND data_afericao BETWEEN %s AND %s
+        """,
+        (cod_empresa, codigos, inicio, fim),
+    )
+    afericoes = {}
+    for r in cur.fetchall() or []:
+        afericoes.setdefault(r["cod_filial"], []).append(r)
+
+    cur.execute(
+        """
+        SELECT cod_filial, justificativa
+        FROM afericoes_justificativas
+        WHERE cod_empresa = %s AND cod_filial = ANY(%s) AND ciclo_inicio = %s
+        """,
+        (cod_empresa, codigos, inicio),
+    )
+    justificativas = {r["cod_filial"]: r["justificativa"] for r in cur.fetchall() or []}
+    justificados_bico = _bicos_justificados(cur, cod_empresa, codigos, inicio, inicio)
+
+    resumo = []
+    for f in filiais:
+        cod = f["cod_filial"]
+        cadastro = bicos_cadastro.get(cod, {})
+        lista = afericoes.get(cod, [])
+        numeros_aferidos = {numero_do_bico(a["numero_bico"]) for a in lista}
+        aferidos = sorted(n for n in numeros_aferidos if n in cadastro)
+        just_bicos = justificados_bico.get((cod, inicio), {})
+        justificados = sorted(n for n in just_bicos if n in cadastro and n not in numeros_aferidos)
+        faltam = sorted(n for n in cadastro if n not in numeros_aferidos and n not in just_bicos)
+        fora_cadastro = sorted(
+            {str(a["numero_bico"]).strip() for a in lista
+             if numero_do_bico(a["numero_bico"]) not in cadastro}
+        ) if cadastro else []
+        fora_padrao = sum(1 for a in lista if abs(float(a["diferenca_ml"] or 0)) > limite_ml)
+
+        if lista:
+            if not cadastro:
+                situacao = "AFERIDA"
+            elif faltam:
+                situacao = "PARCIAL"
+            else:
+                situacao = "COMPLETA"
+        elif cod in justificativas:
+            situacao = "JUSTIFICADA"
+        else:
+            situacao = "PENDENTE"
+
+        resumo.append({
+            "cod_filial": cod,
+            "nome_filial": f["nome_filial"],
+            "situacao": situacao,
+            "qtd_afericoes": len(lista),
+            "fora_padrao": fora_padrao,
+            "bicos_cadastrados": len(cadastro),
+            "bicos_aferidos": len(aferidos),
+            "faltam": [{"bico": n, "bomba": cadastro[n]} for n in faltam],
+            "justificados": [
+                {"bico": n, "bomba": cadastro[n], "justificativa": just_bicos[n]} for n in justificados
+            ],
+            "fora_cadastro": fora_cadastro,
+            "justificativa": justificativas.get(cod),
+        })
+    return resumo

@@ -936,6 +936,40 @@ empresa não cobra, senão todo o histórico viraria falta. Em 2 ou 3 semanas, `
 diz qual é a semana do ciclo. Empresa sem parâmetro ou mês em branco: sem aviso. EMP010:
 terça, semanal.
 
+**Justificativa na Consulta** (10/12/2026): o ciclo marcado como "Aferição não realizada" em Informar
+(`afericoes_justificativas`, por filial × ciclo) aparece em Consultar Aferições dentro do bloco da
+filial, numa faixa amarela com a caixinha marcada, o ciclo, a justificativa e quem lançou. Mesmo
+recorte da lista (ciclo escolhido, mês ou ano, pelo **início** do ciclo); a filial que só justificou,
+sem aferição, ganha bloco próprio. A tela agrupa em `blocos` (Python), não mais pela quebra de
+filial dentro do loop de `linhas`.
+
+**Resumo por filial dentro do ciclo** (10/12/2026): clicar num ciclo abre primeiro **uma linha por
+filial** (`resumo_filiais_do_ciclo`, em `services/afericoes_ciclos_service.py`): situação (Todos os
+bicos / Faltou bico / Aferida — sem cadastro de bicos / Não realizada / Pendente), bicos aferidos ×
+cadastrados, os bicos que faltaram (com a bomba no hover), nº de aferições, fora do padrão e a
+justificativa. Só clicando na filial (`detalhe=<cod_filial>` na URL) aparecem as aferições dela, com
+"← Voltar às filiais". Os bicos vêm do cadastro **`bombas_bicos`** (Operações → Configurações →
+Bombas e Bicos; `numero_bico` inteiro, único por filial na prática). Como o bico da aferição é
+**texto livre** ("Bico 01", "05", "7"), casa pelos **dígitos** do texto (`numero_do_bico`); o que não
+casa com bico cadastrado aparece como "Fora do cadastro" (SJ Egito, 10/12/2026: 08, 09, Bico 10 contra
+6 bicos cadastrados). A lista de ciclos (`_resumo_de_ciclos`, base de `resumo_ciclos` e
+`resumo_pendentes_todos`) também **exige todos os bicos** (decisão do cliente, 10/12/2026): filial que
+aferiu só parte conta como pendente, "N com bico faltando" abaixo do %, e "(faltou bico)" no hover
+dos pendentes — mesmo que tenha justificado, porque a justificativa hoje é da filial inteira. Filial
+sem bico cadastrado vale com qualquer aferição.
+
+**Justificativa por bico** (10/12/2026, `afericoes_justificativas_bicos`,
+`migrations/criar_afericoes_justificativas_bicos.sql`, única por filial × ciclo × bico): em Informar,
+marcar "Aferição não realizada" abre duas opções — **O ciclo inteiro** (a justificativa geral de
+sempre, `afericoes_justificativas`) ou **Só alguns bicos** (os bicos do cadastro da filial, com os já
+aferidos no ciclo travados e os já justificados sinalizados; a mesma justificativa vale para os
+marcados, upsert por bico). Bico fora do cadastro é ignorado no servidor. A opção por bico só aparece
+para filial com bicos cadastrados. Na Consulta o bico justificado não conta como falta: aparece em
+amarelo ("+ N justif.", motivo no hover) e conta como cumprido em `_resumo_de_ciclos` — mas a filial
+só conta como feita se aferiu **pelo menos um** bico (todos justificados um a um sem aferição nenhuma
+continua pendente; o caminho para isso é a justificativa geral). Não há tela para apagar
+justificativa (nem a geral nem a por bico).
+
 **Filtro de Mês/Ano** (30/10/2026) — como as aferições agora ficam guardadas
 pra sempre (só o arquivo é apagado), o volume na Consulta deixou de ser
 pequeno e previsível; junto do filtro de filial já existente, `ano` e `mes`

@@ -263,6 +263,35 @@
     margin-top: -10px;
     margin-bottom: 18px;
   }
+  .alcance-justificativa { display: flex; gap: 22px; margin-bottom: 10px; flex-wrap: wrap; }
+  .opcao-alcance { font-weight: 700; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .lista-bicos {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 6px 14px;
+    margin-bottom: 12px;
+    padding: 12px 14px;
+    background: #fafafa;
+    border: 1px solid #e2e2e2;
+    border-radius: 10px;
+  }
+  .lista-bicos .ajuda { grid-column: 1 / -1; }
+  .bico-opcao { display: flex; align-items: center; gap: 6px; font-weight: 700; cursor: pointer; }
+  .campo .opcao-alcance input,
+  .campo .bico-opcao input {
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    flex: 0 0 auto;
+    box-shadow: none;
+  }
+  .campo .opcao-alcance, .campo .bico-opcao { margin: 0; text-transform: none; font-size: 14px; }
+  .bico-bomba { font-weight: 400; color: #777; font-size: 12px; }
+  .bico-selo { font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 6px; }
+  .bico-aferido { color: #999; cursor: default; }
+  .bico-aferido .bico-selo { background: #e3f4e8; color: #1e7b3a; }
+  .bico-justificado .bico-selo { background: #fff8e1; color: #7a5a00; border: 1px solid #f0c36d; }
 </style>
 
 <div class="pagina-titulo">Informar Aferições</div>
@@ -336,7 +365,33 @@
           {% endif %}
 
           <div id="camposJustificativa" class="campo" style="display:none; margin-bottom: 18px;">
-            <label for="justificativa">Por que a aferição não foi realizada neste ciclo?</label>
+            {% if bicos_filial %}
+              <div class="alcance-justificativa">
+                <label class="opcao-alcance">
+                  <input type="radio" name="alcance_justificativa" value="geral" checked onchange="alternarAlcance()">
+                  O ciclo inteiro (nenhum bico aferido)
+                </label>
+                <label class="opcao-alcance">
+                  <input type="radio" name="alcance_justificativa" value="bicos" onchange="alternarAlcance()">
+                  Só alguns bicos
+                </label>
+              </div>
+
+              <div id="listaBicosJustificar" class="lista-bicos" style="display:none;">
+                <div class="ajuda">Marque os bicos que não foram aferidos neste ciclo:</div>
+                {% for b in bicos_filial %}
+                  <label class="bico-opcao {% if b.aferido %}bico-aferido{% elif b.justificativa %}bico-justificado{% endif %}"
+                         {% if b.justificativa %}title="Já justificado: {{ b.justificativa }}"{% endif %}>
+                    <input type="checkbox" name="bicos_justificados" value="{{ b.bico }}" {% if b.aferido %}disabled{% endif %}>
+                    Bico {{ b.bico }} <span class="bico-bomba">(bomba {{ b.bomba }})</span>
+                    {% if b.aferido %}<span class="bico-selo">aferido</span>
+                    {% elif b.justificativa %}<span class="bico-selo">justificado</span>{% endif %}
+                  </label>
+                {% endfor %}
+              </div>
+            {% endif %}
+
+            <label for="justificativa">Por que a aferição não foi realizada?</label>
             <textarea id="justificativa" name="justificativa" rows="3" placeholder="Ex.: posto fechado para manutenção da bomba até o dia 15."></textarea>
           </div>
         {% endif %}
@@ -497,6 +552,33 @@
   </div>
 {% endif %}
 
+{% if filial_sel and justificativas_bicos_existentes %}
+  <div class="titulo-secao">Bicos justificados nesta filial</div>
+
+  <div class="tabela-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>Ciclo</th>
+          <th>Bico</th>
+          <th>Justificativa</th>
+          <th>Atualizado em</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for j in justificativas_bicos_existentes %}
+          <tr>
+            <td>{{ j.ciclo_inicio.strftime("%d/%m") }} a {{ j.ciclo_fim.strftime("%d/%m/%Y") }}</td>
+            <td>{{ j.numero_bico }}</td>
+            <td>{{ j.justificativa }}</td>
+            <td>{{ j.atualizado_em.strftime("%d/%m/%Y %H:%M") if j.atualizado_em else "" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}
+
 <script>
   function atualizarFiltros() {
     const filial = document.getElementById("cod_filial").value;
@@ -523,6 +605,14 @@
       el.required = !marcado;
     });
     justificativa.required = marcado;
+    alternarAlcance();
+  }
+
+  function alternarAlcance() {
+    const lista = document.getElementById("listaBicosJustificar");
+    if (!lista) return;
+    const escolhido = document.querySelector("input[name=alcance_justificativa]:checked");
+    lista.style.display = escolhido && escolhido.value === "bicos" ? "" : "none";
   }
 
   // Os três inputs de arquivo (gravar vídeo, tirar foto, escolher da galeria)

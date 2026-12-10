@@ -15,7 +15,9 @@ from services.afericoes_ciclos_service import (
     ciclos_recentes,
     faltas_por_ciclo,
     numero_do_ciclo,
+    numero_do_bico,
     numeros_dos_ciclos,
+    resumo_filiais_do_ciclo,
     parametros_afericao,
     parametros_ciclo,
     pendentes_do_ciclo,
@@ -818,6 +820,8 @@ def informar_afericoes():
     produtos = []
     afericoes_existentes = []
     justificativas_existentes = []
+    justificativas_bicos_existentes = []
+    bicos_filial = []
     filiais = []
     filial_sel = None
     opcoes_ciclo = []
@@ -929,6 +933,49 @@ def informar_afericoes():
                 except ValueError:
                     flash("Ciclo inválido.", "error")
                     return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial))
+
+                if (request.form.get("alcance_justificativa") or "").strip() == "bicos":
+                    # Só alguns bicos: uma linha por bico escolhido, todos com
+                    # a mesma justificativa. Só bico do cadastro da filial.
+                    bicos_da_filial = _bicos_cadastro_filial(cur, cod_empresa, cod_filial)
+                    escolhidos = sorted({
+                        int(b) for b in request.form.getlist("bicos_justificados")
+                        if b.strip().isdigit() and int(b) in bicos_da_filial
+                    })
+                    if not escolhidos:
+                        flash("Marque os bicos que não foram aferidos.", "error")
+                        return redirect(url_for(
+                            "operacoes.informar_afericoes", cod_filial=cod_filial,
+                            ciclo_inicio=ciclo_post_inicio_txt,
+                        ))
+
+                    for numero_bico_just in escolhidos:
+                        cur.execute(
+                            """
+                            INSERT INTO afericoes_justificativas_bicos
+                                (cod_empresa, cod_filial, ciclo_inicio, ciclo_fim, numero_bico,
+                                 justificativa, id_usuario, criado_em, atualizado_em)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+                            ON CONFLICT (cod_empresa, cod_filial, ciclo_inicio, numero_bico)
+                            DO UPDATE SET
+                                justificativa = EXCLUDED.justificativa,
+                                id_usuario = EXCLUDED.id_usuario,
+                                atualizado_em = NOW()
+                            """,
+                            (cod_empresa, cod_filial, ciclo_post_inicio, ciclo_post_fim,
+                             numero_bico_just, justificativa, id_usuario),
+                        )
+                    conn.commit()
+
+                    flash(
+                        "Justificativa registrada para o(s) bico(s) "
+                        + ", ".join(str(b) for b in escolhidos) + ".",
+                        "success",
+                    )
+                    return redirect(url_for(
+                        "operacoes.informar_afericoes", cod_filial=cod_filial,
+                        ciclo_inicio=ciclo_post_inicio_txt,
+                    ))
 
                 cur.execute(
                     """
@@ -1112,6 +1159,38 @@ def informar_afericoes():
             )
             afericoes_existentes = cur.fetchall() or []
 
+            if ciclo_sel_inicio:
+                # Bicos do cadastro, com o que já foi aferido/justificado no
+                # ciclo escolhido — base da opção "Só alguns bicos".
+                aferidos_ciclo = set()
+                cur.execute(
+                    """
+                    SELECT numero_bico FROM afericoes
+                    WHERE cod_empresa = %s AND cod_filial = %s
+                      AND data_afericao BETWEEN %s AND %s
+                    """,
+                    (cod_empresa, filial_sel, ciclo_sel_inicio, ciclo_sel_fim),
+                )
+                for r in cur.fetchall() or []:
+                    aferidos_ciclo.add(numero_do_bico(r["numero_bico"]))
+                cur.execute(
+                    """
+                    SELECT numero_bico, justificativa FROM afericoes_justificativas_bicos
+                    WHERE cod_empresa = %s AND cod_filial = %s AND ciclo_inicio = %s
+                    """,
+                    (cod_empresa, filial_sel, ciclo_sel_inicio),
+                )
+                justificados_ciclo = {r["numero_bico"]: r["justificativa"] for r in cur.fetchall() or []}
+                cadastro = _bicos_cadastro_filial(cur, cod_empresa, filial_sel)
+                bicos_filial = [
+                    {
+                        "bico": n, "bomba": cadastro[n],
+                        "aferido": n in aferidos_ciclo,
+                        "justificativa": justificados_ciclo.get(n),
+                    }
+                    for n in sorted(cadastro)
+                ]
+
             if parametros_do_ciclo:
                 # Mesma janela do seletor de ciclo, pra avisar que um desses
                 # ciclos já tem justificativa registrada.
@@ -1126,6 +1205,18 @@ def informar_afericoes():
                     (cod_empresa, filial_sel),
                 )
                 justificativas_existentes = cur.fetchall() or []
+
+                cur.execute(
+                    """
+                    SELECT ciclo_inicio, ciclo_fim, numero_bico, justificativa, atualizado_em
+                    FROM afericoes_justificativas_bicos
+                    WHERE cod_empresa = %s AND cod_filial = %s
+                      AND ciclo_inicio >= %s
+                    ORDER BY ciclo_inicio DESC, numero_bico
+                    """,
+                    (cod_empresa, filial_sel, min(c["inicio"] for c in opcoes_ciclo)),
+                )
+                justificativas_bicos_existentes = cur.fetchall() or []
 
     except Exception as e:
         conn.rollback()
@@ -1148,6 +1239,8 @@ def informar_afericoes():
         modos_afericao=MODOS_AFERICAO_OPCOES,
         afericoes_existentes=afericoes_existentes,
         justificativas_existentes=justificativas_existentes,
+        justificativas_bicos_existentes=justificativas_bicos_existentes,
+        bicos_filial=bicos_filial,
         opcoes_ciclo=opcoes_ciclo,
         ciclo_sel_inicio=ciclo_sel_inicio,
         ciclo_sel_fim=ciclo_sel_fim,
@@ -1161,6 +1254,18 @@ def informar_afericoes():
 # ---------------------------------------
 # CONSULTAR AFERICOES
 # ---------------------------------------
+def _bicos_cadastro_filial(cur, cod_empresa, cod_filial):
+    """{numero_bico: numero_bomba} do cadastro `bombas_bicos` da filial."""
+    cur.execute(
+        """
+        SELECT numero_bico, numero_bomba FROM bombas_bicos
+        WHERE cod_empresa = %s AND cod_filial = %s
+        """,
+        (cod_empresa, cod_filial),
+    )
+    return {int(r["numero_bico"]): r["numero_bomba"] for r in cur.fetchall() or []}
+
+
 @operacoes_bp.route("/afericoes/consultar")
 @permissao_obrigatoria(
     "OPERACOES",
@@ -1180,6 +1285,7 @@ def consultar_afericoes():
     cur = conn.cursor(cursor_factory=RealDictCursor)
 
     linhas = []
+    blocos = []
     filiais = []
     filial_sel = None
     ano_sel = datetime.now(ZoneInfo("America/Sao_Paulo")).year
@@ -1190,6 +1296,8 @@ def consultar_afericoes():
     ciclo_sel_fim = None
     numero_ciclo_sel = None
     pendentes_ciclo_detalhe = []
+    resumo_filiais = []
+    filial_detalhe = None
     somente_pendentes = True
     sem_parametros = False
 
@@ -1259,6 +1367,13 @@ def consultar_afericoes():
             except ValueError:
                 ciclo_sel_inicio = ciclo_sel_fim = None
 
+        # Filial aberta dentro do ciclo (clique na linha do resumo por filial).
+        detalhe_txt = (request.args.get("detalhe") or "").strip()
+        if detalhe_txt.isdigit() and (
+            int(detalhe_txt) in codigos_filiais_permitidas or tipo_global == "superusuario"
+        ):
+            filial_detalhe = int(detalhe_txt)
+
         # Checkbox "Só pendentes": vem marcado por padrão (primeira entrada
         # na tela, sem o formulário ainda submetido); uma vez submetido, só
         # fica marcado se vier no args (checkbox desmarcado não manda nada).
@@ -1301,13 +1416,28 @@ def consultar_afericoes():
                     cur, cod_empresa, ano_sel, mes_sel, filiais_consulta, parametros_do_ciclo,
                     datetime.now(ZoneInfo("America/Sao_Paulo")).date(),
                 )
+        elif ciclo_sel_inicio and ciclo_sel_fim and filial_detalhe is None:
+            # Dentro do ciclo, o primeiro nível é o resumo por filial (fez ou
+            # não, bicos aferidos × cadastrados, justificativa); clicar na
+            # filial (detalhe=<cod_filial>) abre as aferições dela.
+            resumo_filiais = resumo_filiais_do_ciclo(
+                cur, cod_empresa, ciclo_sel_inicio, ciclo_sel_fim, filiais_consulta,
+                LIMITE_DIFERENCA_NORMAL_ML,
+            )
+            if parametros_do_ciclo:
+                numero_ciclo_sel = numero_do_ciclo(
+                    cur, cod_empresa, ciclo_sel_inicio, parametros_do_ciclo,
+                    datetime.now(ZoneInfo("America/Sao_Paulo")).date(),
+                )
         else:
             if ciclo_sel_inicio and ciclo_sel_fim:
+                filiais_consulta = [filial_detalhe]
                 filtro_data_sql = "AND a.data_afericao BETWEEN %s AND %s"
                 parametros_sql = [cod_empresa, filiais_consulta, ciclo_sel_inicio, ciclo_sel_fim]
 
-                pendentes_ciclo_detalhe = pendentes_do_ciclo(
+                resumo_filiais = resumo_filiais_do_ciclo(
                     cur, cod_empresa, ciclo_sel_inicio, ciclo_sel_fim, filiais_consulta,
+                    LIMITE_DIFERENCA_NORMAL_ML,
                 )
                 if parametros_do_ciclo:
                     numero_ciclo_sel = numero_do_ciclo(
@@ -1377,6 +1507,64 @@ def consultar_afericoes():
                 l["arquivos"] = arquivos_por_afericao.get(l["id_afericao"], [])
                 l["normal"] = abs(float(l["diferenca_ml"] or 0)) <= LIMITE_DIFERENCA_NORMAL_ML
 
+            # Ciclos marcados como "Aferição não realizada" (justificativa em
+            # Informar Aferições): mesmo recorte de período, pelo início do
+            # ciclo — o ciclo pertence ao mês em que começa.
+            if ciclo_sel_inicio and ciclo_sel_fim:
+                filtro_just_sql = "AND j.ciclo_inicio = %s"
+                parametros_just = [cod_empresa, filiais_consulta, ciclo_sel_inicio]
+            elif mes_sel:
+                filtro_just_sql = (
+                    "AND EXTRACT(YEAR FROM j.ciclo_inicio) = %s AND EXTRACT(MONTH FROM j.ciclo_inicio) = %s"
+                )
+                parametros_just = [cod_empresa, filiais_consulta, ano_sel, mes_sel]
+            else:
+                filtro_just_sql = "AND EXTRACT(YEAR FROM j.ciclo_inicio) = %s"
+                parametros_just = [cod_empresa, filiais_consulta, ano_sel]
+
+            cur.execute(
+                f"""
+                SELECT j.cod_filial, f.nome_filial, j.ciclo_inicio, j.ciclo_fim,
+                       j.justificativa, j.atualizado_em, u.nome AS nome_usuario
+                FROM afericoes_justificativas j
+                LEFT JOIN filiais f
+                  ON f.cod_empresa = j.cod_empresa AND f.cod_filial = j.cod_filial
+                LEFT JOIN usuarios u
+                  ON u.id_usuario = j.id_usuario
+                WHERE j.cod_empresa = %s
+                  AND j.cod_filial = ANY(%s)
+                  {filtro_just_sql}
+                ORDER BY j.cod_filial, j.ciclo_inicio DESC
+                """,
+                parametros_just,
+            )
+            justificativas = cur.fetchall() or []
+
+            numeros_ciclo = {}
+            if justificativas and parametros_do_ciclo:
+                numeros_ciclo = numeros_dos_ciclos(
+                    cur, cod_empresa, [j["ciclo_inicio"] for j in justificativas],
+                    parametros_do_ciclo, datetime.now(ZoneInfo("America/Sao_Paulo")).date(),
+                )
+
+            # Um bloco por filial com as aferições e as justificativas dela —
+            # a filial que só justificou (sem aferição) também aparece.
+            blocos_por_filial = {}
+            for l in linhas:
+                b = blocos_por_filial.setdefault(l["cod_filial"], {
+                    "cod_filial": l["cod_filial"], "nome_filial": l["nome_filial"],
+                    "linhas": [], "justificativas": [],
+                })
+                b["linhas"].append(l)
+            for j in justificativas:
+                j["numero_ciclo"] = numeros_ciclo.get(j["ciclo_inicio"])
+                b = blocos_por_filial.setdefault(j["cod_filial"], {
+                    "cod_filial": j["cod_filial"], "nome_filial": j["nome_filial"],
+                    "linhas": [], "justificativas": [],
+                })
+                b["justificativas"].append(j)
+            blocos = [blocos_por_filial[k] for k in sorted(blocos_por_filial)]
+
     except Exception as e:
         conn.rollback()
         flash(f"Erro ao consultar aferições: {e}", "error")
@@ -1388,7 +1576,14 @@ def consultar_afericoes():
     # Dentro de um ciclo, "Voltar" sobe um estágio (pra lista de ciclos), não
     # pula direto pro menu — só na lista de ciclos (ou sem ciclo nenhum) é
     # que "Voltar" vai pro menu de Aferições.
-    if ciclo_sel_inicio and ciclo_sel_fim:
+    if ciclo_sel_inicio and ciclo_sel_fim and filial_detalhe is not None:
+        url_voltar = url_for(
+            "operacoes.consultar_afericoes", cod_filial=filial_sel, ano=ano_sel, mes=mes_sel,
+            ciclo_inicio=ciclo_sel_inicio.isoformat(), ciclo_fim=ciclo_sel_fim.isoformat(),
+            pendentes=1 if somente_pendentes else None,
+        )
+        texto_voltar = "← Voltar às filiais"
+    elif ciclo_sel_inicio and ciclo_sel_fim:
         url_voltar = url_for(
             "operacoes.consultar_afericoes", cod_filial=filial_sel, ano=ano_sel, mes=mes_sel,
             pendentes=1 if somente_pendentes else None,
@@ -1407,12 +1602,15 @@ def consultar_afericoes():
         ano=ano_sel,
         mes=mes_sel,
         linhas=linhas,
+        blocos=blocos,
         ciclos=ciclos,
         ciclos_agrupados=ciclos_agrupados,
         ciclo_sel_inicio=ciclo_sel_inicio,
         ciclo_sel_fim=ciclo_sel_fim,
         numero_ciclo_sel=numero_ciclo_sel,
         pendentes_ciclo_detalhe=pendentes_ciclo_detalhe,
+        resumo_filiais=resumo_filiais,
+        filial_detalhe=filial_detalhe,
         somente_pendentes=somente_pendentes,
         meses_nomes=dict(MESES_OPERACOES),
         hoje=datetime.now(ZoneInfo("America/Sao_Paulo")).date(),
