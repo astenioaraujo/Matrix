@@ -563,6 +563,7 @@ def resumo_filiais_do_ciclo(cur, cod_empresa, inicio, fim, filiais_consulta, lim
             "fora_padrao": fora_padrao,
             "bicos_cadastrados": len(cadastro),
             "bicos_aferidos": len(aferidos),
+            "aferidos": [{"bico": n, "bomba": cadastro[n]} for n in aferidos],
             "faltam": [{"bico": n, "bomba": cadastro[n]} for n in faltam],
             "justificados": [
                 {"bico": n, "bomba": cadastro[n], "justificativa": just_bicos[n]} for n in justificados

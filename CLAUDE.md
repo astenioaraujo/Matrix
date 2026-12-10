@@ -945,9 +945,9 @@ filial dentro do loop de `linhas`.
 
 **Resumo por filial dentro do ciclo** (10/12/2026): clicar num ciclo abre primeiro **uma linha por
 filial** (`resumo_filiais_do_ciclo`, em `services/afericoes_ciclos_service.py`): situação (Todos os
-bicos / Faltou bico / Aferida — sem cadastro de bicos / Não realizada / Pendente), bicos aferidos ×
-cadastrados, os bicos que faltaram (com a bomba no hover), nº de aferições, fora do padrão e a
-justificativa. Só clicando na filial (`detalhe=<cod_filial>` na URL) aparecem as aferições dela, com
+bicos / Faltou bico / Aferida — sem cadastro de bicos / Não realizada / Pendente), os números dos
+bicos aferidos (verde) e dos que faltaram (vermelho), com a bomba no hover, nº de aferições, fora do
+padrão, a contagem aferidos/cadastrados (penúltima coluna) e a justificativa. Só clicando na filial (`detalhe=<cod_filial>` na URL) aparecem as aferições dela, com
 "← Voltar às filiais". Os bicos vêm do cadastro **`bombas_bicos`** (Operações → Configurações →
 Bombas e Bicos; `numero_bico` inteiro, único por filial na prática). Como o bico da aferição é
 **texto livre** ("Bico 01", "05", "7"), casa pelos **dígitos** do texto (`numero_do_bico`); o que não

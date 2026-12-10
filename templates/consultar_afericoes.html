@@ -316,6 +316,18 @@
     text-align: center;
     cursor: help;
   }
+  .bico-aferido-chip {
+    display: inline-block;
+    min-width: 22px;
+    margin: 1px 3px 1px 0;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: #e3f4e8;
+    color: #1e7b3a;
+    font-weight: 800;
+    text-align: center;
+  }
+  .tabela-filiais-ciclo td.col-contagem { white-space: nowrap; }
   .bico-falta {
     display: inline-block;
     min-width: 22px;
@@ -593,6 +605,7 @@
           <th>Bicos que faltaram <span class="legenda-just">(amarelo = justificado)</span></th>
           <th>Aferições</th>
           <th>Fora do padrão</th>
+          <th>Bicos</th>
           <th>Justificativa</th>
         </tr>
       </thead>
@@ -611,9 +624,9 @@
               {% elif r.situacao == 'JUSTIFICADA' %}<span class="badge badge-justificada">Não realizada</span>
               {% else %}<span class="badge badge-anormal">Pendente</span>{% endif %}
             </td>
-            <td>
-              {% if r.bicos_cadastrados %}{{ r.bicos_aferidos }}/{{ r.bicos_cadastrados }}{% if r.justificados %} <span class="mais-justificados">+ {{ r.justificados|length }} justif.</span>{% endif %}
-              {% else %}<span class="sem-cadastro">sem cadastro de bicos</span>{% endif %}
+            <td class="col-faltam">
+              {% for ab in r.aferidos %}<span class="bico-aferido-chip" title="Bomba {{ ab.bomba }}">{{ ab.bico }}</span>{% endfor %}
+              {% if not r.bicos_cadastrados %}<span class="sem-cadastro">sem cadastro de bicos</span>{% endif %}
             </td>
             <td class="col-faltam">
               {% if r.qtd_afericoes and r.faltam %}
@@ -626,6 +639,9 @@
             </td>
             <td>{{ r.qtd_afericoes or "" }}</td>
             <td>{% if r.fora_padrao %}<span class="badge badge-anormal">{{ r.fora_padrao }}</span>{% endif %}</td>
+            <td class="col-contagem">
+              {% if r.bicos_cadastrados %}{{ r.bicos_aferidos }}/{{ r.bicos_cadastrados }}{% if r.justificados %} <span class="mais-justificados">+ {{ r.justificados|length }} justif.</span>{% endif %}{% endif %}
+            </td>
             <td class="col-justificativa">
               {% if r.justificativa %}
                 <span class="caixa-marcada" aria-label="marcado">✔</span>{{ r.justificativa }}
