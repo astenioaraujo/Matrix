@@ -945,7 +945,7 @@ filial dentro do loop de `linhas`.
 **Resumo por filial dentro do ciclo** (10/12/2026): clicar num ciclo abre primeiro **uma linha por
 filial** (`resumo_filiais_do_ciclo`, em `services/afericoes_ciclos_service.py`): situação (Todos os
 bicos / Faltou bico / Aferida — sem cadastro de bicos / Não realizada / Pendente), os números dos
-bicos aferidos (verde) e dos que faltaram (vermelho), com a bomba no hover, nº de aferições, fora do
+bicos aferidos (verde) e dos que faltaram (vermelho), com a bomba no hover, fora do
 padrão, a contagem aferidos/cadastrados (penúltima coluna) e a justificativa. Clicando na filial (qualquer uma, `detalhe=<cod_filial>` na URL) abre a **grade bico a
 bico** (`grade_bicos`, montada na rota): uma linha por bico do cadastro — aferido em verde, uma linha
 por aferição (data, hora, modo, diferença, status, usuário, observação, arquivos); justificado em
