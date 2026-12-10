@@ -235,6 +235,34 @@
     background: #eaf1fb;
     color: #1a4f8a;
   }
+
+  .campo-checkbox {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 18px;
+    padding: 12px 14px;
+    background: #fff8e1;
+    border: 1px solid #ffd54f;
+    border-radius: 10px;
+  }
+
+  .campo-checkbox label {
+    font-weight: 700;
+    margin: 0;
+  }
+
+  .campo-checkbox input[type="checkbox"] {
+    width: auto;
+    margin: 0;
+  }
+
+  .aviso-justificada {
+    font-size: 12px;
+    color: #7a5b00;
+    margin-top: -10px;
+    margin-bottom: 18px;
+  }
 </style>
 
 <div class="pagina-titulo">Informar Aferições</div>
@@ -257,7 +285,7 @@
   <div class="linha-topo">
     <div class="campo">
       <label for="cod_filial">Filial</label>
-      <select id="cod_filial" name="cod_filial" onchange="trocarFilial(this.value)">
+      <select id="cod_filial" name="cod_filial" onchange="atualizarFiltros()">
         <option value="">Selecione</option>
         {% for f in filiais %}
           <option value="{{ f.cod_filial }}" {% if filial_sel|string == f.cod_filial|string %}selected{% endif %}>
@@ -266,15 +294,54 @@
         {% endfor %}
       </select>
     </div>
-    <div></div>
+
+    {% if opcoes_ciclo %}
+      <div class="campo">
+        <label for="ciclo_inicio_filtro">Ciclo</label>
+        <select id="ciclo_inicio_filtro" onchange="atualizarFiltros()">
+          {% for c in opcoes_ciclo %}
+            <option value="{{ c.inicio.isoformat() }}" {% if ciclo_sel_inicio == c.inicio %}selected{% endif %}>
+              {% if c.numero %}Ciclo {{ c.numero }} · {% endif %}{{ c.inicio.strftime("%d/%m") }} a {{ c.fim.strftime("%d/%m/%Y") }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+    {% else %}
+      <div></div>
+    {% endif %}
   </div>
 
   {% if filial_sel %}
     {% if produtos %}
-      <form method="post" enctype="multipart/form-data">
+      <form method="post" enctype="multipart/form-data" id="formAfericao">
         <input type="hidden" name="cod_filial" value="{{ filial_sel }}">
 
-        <div class="grid-form">
+        {% if ciclo_sel_inicio %}
+          <input type="hidden" name="ciclo_inicio" value="{{ ciclo_sel_inicio.isoformat() }}">
+          <input type="hidden" name="ciclo_fim" value="{{ ciclo_sel_fim.isoformat() }}">
+
+          <div class="campo-checkbox">
+            <input type="checkbox" id="nao_realizada" name="nao_realizada" onchange="alternarNaoRealizada()">
+            <label for="nao_realizada">
+              Aferição não realizada no ciclo de {{ ciclo_sel_inicio.strftime("%d/%m") }} a {{ ciclo_sel_fim.strftime("%d/%m/%Y") }}
+            </label>
+          </div>
+
+          {% set justificativa_do_ciclo = justificativas_existentes | selectattr("ciclo_inicio", "equalto", ciclo_sel_inicio) | first %}
+          {% if justificativa_do_ciclo %}
+            <div class="aviso-justificada">
+              Este ciclo já tem justificativa registrada: "{{ justificativa_do_ciclo.justificativa }}". Marcar o
+              checkbox de novo e salvar substitui o texto.
+            </div>
+          {% endif %}
+
+          <div id="camposJustificativa" class="campo" style="display:none; margin-bottom: 18px;">
+            <label for="justificativa">Por que a aferição não foi realizada neste ciclo?</label>
+            <textarea id="justificativa" name="justificativa" rows="3" placeholder="Ex.: posto fechado para manutenção da bomba até o dia 15."></textarea>
+          </div>
+        {% endif %}
+
+        <div id="camposMedicao" class="grid-form">
           <div class="campo">
             <label for="cod_produto">Combustível</label>
             <select id="cod_produto" name="cod_produto" required>
@@ -340,13 +407,18 @@
               quantidade — pode juntar vídeo de baixa, de alta, da aferição digitada e as fotos dos marcadores.
             </div>
           </div>
+
+          <div class="campo campo-largo">
+            <label for="observacao">Observação (opcional)</label>
+            <textarea id="observacao" name="observacao" rows="2" placeholder="Ex.: bico 3 vazando, chamei o mecânico e resolvi na hora; precisei repetir a leitura digitada."></textarea>
+          </div>
         </div>
 
         <div class="ajuda" style="margin-bottom: 14px;">
           Registrado por: <strong>{{ nome_usuario }}</strong> — abaixo aparecem só as aferições das 2 datas mais recentes desta filial. Os vídeos/fotos de datas mais antigas são apagados automaticamente, mas o registro continua na Consulta de Aferições.
         </div>
 
-        <button type="submit" class="btn-salvar">Salvar Aferição</button>
+        <button type="submit" class="btn-salvar" id="btnSalvarAfericao">Salvar Aferição</button>
       </form>
     {% else %}
       <div class="sem-filial">
@@ -400,9 +472,57 @@
   </div>
 {% endif %}
 
+{% if filial_sel and justificativas_existentes %}
+  <div class="titulo-secao">Justificativas registradas nesta filial</div>
+
+  <div class="tabela-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>Ciclo</th>
+          <th>Justificativa</th>
+          <th>Atualizado em</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for j in justificativas_existentes %}
+          <tr>
+            <td>{{ j.ciclo_inicio.strftime("%d/%m") }} a {{ j.ciclo_fim.strftime("%d/%m/%Y") }}</td>
+            <td>{{ j.justificativa }}</td>
+            <td>{{ j.atualizado_em.strftime("%d/%m/%Y %H:%M") if j.atualizado_em else "" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}
+
 <script>
-  function trocarFilial(filial) {
-    window.location = "{{ url_for('operacoes.informar_afericoes') }}?cod_filial=" + filial;
+  function atualizarFiltros() {
+    const filial = document.getElementById("cod_filial").value;
+    const cicloSelect = document.getElementById("ciclo_inicio_filtro");
+    let url = "{{ url_for('operacoes.informar_afericoes') }}?cod_filial=" + filial;
+    if (cicloSelect && cicloSelect.value) {
+      url += "&ciclo_inicio=" + cicloSelect.value;
+    }
+    window.location = url;
+  }
+
+  function alternarNaoRealizada() {
+    const marcado = document.getElementById("nao_realizada").checked;
+    const camposMedicao = document.getElementById("camposMedicao");
+    const camposJustificativa = document.getElementById("camposJustificativa");
+    const justificativa = document.getElementById("justificativa");
+    const botao = document.getElementById("btnSalvarAfericao");
+
+    camposMedicao.style.display = marcado ? "none" : "";
+    camposJustificativa.style.display = marcado ? "" : "none";
+    botao.textContent = marcado ? "Registrar justificativa" : "Salvar Aferição";
+
+    camposMedicao.querySelectorAll("[required]").forEach(function (el) {
+      el.required = !marcado;
+    });
+    justificativa.required = marcado;
   }
 
   // Os três inputs de arquivo (gravar vídeo, tirar foto, escolher da galeria)

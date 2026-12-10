@@ -12,9 +12,15 @@ from services.afericoes_ciclos_service import (
     DIAS_SEMANA_AFERICAO,
     FREQUENCIAS_AFERICAO,
     ciclo_de,
+    ciclos_recentes,
     faltas_por_ciclo,
+    numero_do_ciclo,
+    numeros_dos_ciclos,
     parametros_afericao,
     parametros_ciclo,
+    pendentes_do_ciclo,
+    resumo_ciclos,
+    resumo_pendentes_todos,
 )
 from services.supabase_storage import (
     upload_arquivo as afericao_upload,
@@ -811,8 +817,14 @@ def informar_afericoes():
 
     produtos = []
     afericoes_existentes = []
+    justificativas_existentes = []
     filiais = []
     filial_sel = None
+    opcoes_ciclo = []
+    ciclo_sel_inicio = None
+    ciclo_sel_fim = None
+    sem_parametros = False
+    hoje = agora.date()
 
     try:
         filiais = _filiais_do_usuario(cur, cod_empresa, id_usuario, tipo_global)
@@ -832,6 +844,38 @@ def informar_afericoes():
         if filial_sel is not None and filial_sel not in codigos_filiais_permitidas and tipo_global != "superusuario":
             flash("Filial não permitida para este usuário.", "error")
             return redirect(url_for("operacoes.informar_afericoes"))
+
+        # Ciclo do posto (dia/frequência da empresa, Aferições → Parâmetros de
+        # Aferição) — mesmo cálculo da Consulta. Sem parâmetro cadastrado, cai
+        # no fluxo antigo: sem seletor de ciclo nem checkbox de "não realizada".
+        parametros_do_ciclo = parametros_afericao(cur, cod_empresa)
+        sem_parametros = parametros_do_ciclo is None
+
+        if parametros_do_ciclo:
+            opcoes_ciclo = [
+                {"inicio": inicio, "fim": fim}
+                for inicio, fim in ciclos_recentes(parametros_do_ciclo, hoje)
+            ]
+            numeros_ciclo = numeros_dos_ciclos(
+                cur, cod_empresa, [c["inicio"] for c in opcoes_ciclo], parametros_do_ciclo, hoje,
+            )
+            for c in opcoes_ciclo:
+                c["numero"] = numeros_ciclo.get(c["inicio"])
+
+            ciclo_inicio_txt = (request.values.get("ciclo_inicio") or "").strip()
+            candidato = None
+            if ciclo_inicio_txt:
+                try:
+                    candidato = date.fromisoformat(ciclo_inicio_txt)
+                except ValueError:
+                    candidato = None
+
+            correspondente = next((c for c in opcoes_ciclo if c["inicio"] == candidato), None)
+            if correspondente:
+                ciclo_sel_inicio = correspondente["inicio"]
+                ciclo_sel_fim = correspondente["fim"]
+            else:
+                ciclo_sel_inicio, ciclo_sel_fim = ciclo_de(hoje, parametros_do_ciclo)
 
         if filial_sel is not None:
             cur.execute(
@@ -864,6 +908,49 @@ def informar_afericoes():
                 flash("Filial não permitida para este usuário.", "error")
                 return redirect(url_for("operacoes.informar_afericoes"))
 
+            if (request.form.get("nao_realizada") or "").strip() == "on":
+                ciclo_post_inicio_txt = (request.form.get("ciclo_inicio") or "").strip()
+                ciclo_post_fim_txt = (request.form.get("ciclo_fim") or "").strip()
+                justificativa = (request.form.get("justificativa") or "").strip()
+
+                if not ciclo_post_inicio_txt or not ciclo_post_fim_txt:
+                    flash("Selecione o ciclo antes de justificar.", "error")
+                    return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial))
+
+                if not justificativa:
+                    flash("Explique por que a aferição não foi realizada neste ciclo.", "error")
+                    return redirect(url_for(
+                        "operacoes.informar_afericoes", cod_filial=cod_filial, ciclo_inicio=ciclo_post_inicio_txt,
+                    ))
+
+                try:
+                    ciclo_post_inicio = date.fromisoformat(ciclo_post_inicio_txt)
+                    ciclo_post_fim = date.fromisoformat(ciclo_post_fim_txt)
+                except ValueError:
+                    flash("Ciclo inválido.", "error")
+                    return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial))
+
+                cur.execute(
+                    """
+                    INSERT INTO afericoes_justificativas
+                        (cod_empresa, cod_filial, ciclo_inicio, ciclo_fim, justificativa,
+                         id_usuario, criado_em, atualizado_em)
+                    VALUES (%s, %s, %s, %s, %s, %s, NOW(), NOW())
+                    ON CONFLICT (cod_empresa, cod_filial, ciclo_inicio)
+                    DO UPDATE SET
+                        justificativa = EXCLUDED.justificativa,
+                        id_usuario = EXCLUDED.id_usuario,
+                        atualizado_em = NOW()
+                    """,
+                    (cod_empresa, cod_filial, ciclo_post_inicio, ciclo_post_fim, justificativa, id_usuario),
+                )
+                conn.commit()
+
+                flash("Justificativa registrada: este ciclo não ficará como pendente.", "success")
+                return redirect(url_for(
+                    "operacoes.informar_afericoes", cod_filial=cod_filial, ciclo_inicio=ciclo_post_inicio_txt,
+                ))
+
             cod_produto = (request.form.get("cod_produto") or "").strip()
             numero_bomba_txt = (request.form.get("numero_bomba") or "").strip()
             numero_bico = (request.form.get("numero_bico") or "").strip()
@@ -871,6 +958,7 @@ def informar_afericoes():
             data_txt = (request.form.get("data_afericao") or "").strip()
             hora_txt = (request.form.get("hora_afericao") or "").strip()
             diferenca_txt = (request.form.get("diferenca_ml") or "0").strip()
+            observacao = (request.form.get("observacao") or "").strip() or None
 
             if (
                 not cod_produto
@@ -956,15 +1044,16 @@ def informar_afericoes():
                     hora_afericao,
                     id_usuario,
                     diferenca_ml,
+                    observacao,
                     criado_em,
                     atualizado_em
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
                 RETURNING id_afericao
                 """,
                 (
                     cod_empresa, cod_filial, cod_produto, numero_bomba, numero_bico, modo,
-                    data_afericao, hora_afericao, id_usuario, diferenca_ml,
+                    data_afericao, hora_afericao, id_usuario, diferenca_ml, observacao,
                 ),
             )
             id_afericao = cur.fetchone()["id_afericao"]
@@ -1004,7 +1093,8 @@ def informar_afericoes():
                     a.modo,
                     a.data_afericao,
                     a.hora_afericao,
-                    a.diferenca_ml
+                    a.diferenca_ml,
+                    a.observacao
                 FROM afericoes a
                 WHERE a.cod_empresa = %s
                   AND a.cod_filial = %s
@@ -1021,6 +1111,21 @@ def informar_afericoes():
                 (cod_empresa, filial_sel, cod_empresa, filial_sel),
             )
             afericoes_existentes = cur.fetchall() or []
+
+            if parametros_do_ciclo:
+                # Mesma janela do seletor de ciclo, pra avisar que um desses
+                # ciclos já tem justificativa registrada.
+                cur.execute(
+                    """
+                    SELECT ciclo_inicio, ciclo_fim, justificativa, atualizado_em
+                    FROM afericoes_justificativas
+                    WHERE cod_empresa = %s AND cod_filial = %s
+                    ORDER BY ciclo_inicio DESC
+                    LIMIT 8
+                    """,
+                    (cod_empresa, filial_sel),
+                )
+                justificativas_existentes = cur.fetchall() or []
 
     except Exception as e:
         conn.rollback()
@@ -1042,6 +1147,11 @@ def informar_afericoes():
         produtos=produtos,
         modos_afericao=MODOS_AFERICAO_OPCOES,
         afericoes_existentes=afericoes_existentes,
+        justificativas_existentes=justificativas_existentes,
+        opcoes_ciclo=opcoes_ciclo,
+        ciclo_sel_inicio=ciclo_sel_inicio,
+        ciclo_sel_fim=ciclo_sel_fim,
+        sem_parametros=sem_parametros,
         limite_diferenca=LIMITE_DIFERENCA_NORMAL_ML,
         url_voltar=url_for("operacoes.menu_afericoes"),
         texto_voltar="← Voltar",
@@ -1074,7 +1184,13 @@ def consultar_afericoes():
     filial_sel = None
     ano_sel = datetime.now(ZoneInfo("America/Sao_Paulo")).year
     mes_sel = None
-    faltas_afericao = []
+    ciclos = []
+    ciclos_agrupados = []
+    ciclo_sel_inicio = None
+    ciclo_sel_fim = None
+    numero_ciclo_sel = None
+    pendentes_ciclo_detalhe = []
+    somente_pendentes = True
     sem_parametros = False
 
     try:
@@ -1129,74 +1245,137 @@ def consultar_afericoes():
                 ano_sel = ultima["data_afericao"].year
                 mes_sel = ultima["data_afericao"].month
 
-        filtro_mes_sql = "AND EXTRACT(MONTH FROM a.data_afericao) = %s" if mes_sel else ""
-        parametros = [cod_empresa, filiais_consulta, ano_sel]
-        if mes_sel:
-            parametros.append(mes_sel)
-
-        cur.execute(
-            f"""
-            SELECT
-                a.id_afericao,
-                a.cod_filial,
-                f.nome_filial,
-                a.cod_produto,
-                c.descricao AS descricao_produto,
-                a.numero_bomba,
-                a.numero_bico,
-                a.modo,
-                a.data_afericao,
-                a.hora_afericao,
-                a.diferenca_ml,
-                u.nome AS nome_usuario
-            FROM afericoes a
-            LEFT JOIN filiais f
-              ON f.cod_empresa = a.cod_empresa AND f.cod_filial = a.cod_filial
-            LEFT JOIN combustiveis c
-              ON c.cod_empresa = a.cod_empresa AND c.cod_produto = a.cod_produto
-            LEFT JOIN usuarios u
-              ON u.id_usuario = a.id_usuario
-            WHERE a.cod_empresa = %s
-              AND a.cod_filial = ANY(%s)
-              AND EXTRACT(YEAR FROM a.data_afericao) = %s
-              {filtro_mes_sql}
-            ORDER BY a.cod_filial, a.data_afericao DESC, a.hora_afericao DESC
-            """,
-            parametros,
-        )
-        linhas = cur.fetchall() or []
-
-        cur.execute(
-            """
-            SELECT id_afericao, tipo, arquivo, tamanho_bytes, duracao_segundos
-            FROM afericoes_arquivos
-            WHERE id_afericao = ANY(%s)
-            ORDER BY id_arquivo
-            """,
-            ([l["id_afericao"] for l in linhas],),
-        )
-        arquivos_por_afericao = {}
-        for a in cur.fetchall() or []:
-            arquivos_por_afericao.setdefault(a["id_afericao"], []).append({
-                "tipo": a["tipo"],
-                "url": afericao_url(a["arquivo"], bucket=BUCKET_AFERICOES),
-                "tamanho_mb": round(a["tamanho_bytes"] / 1024 / 1024, 2) if a["tamanho_bytes"] else None,
-                "duracao_segundos": round(float(a["duracao_segundos"]), 1) if a["duracao_segundos"] else None,
-            })
-
-        for l in linhas:
-            l["arquivos"] = arquivos_por_afericao.get(l["id_afericao"], [])
-            l["normal"] = abs(float(l["diferenca_ml"] or 0)) <= LIMITE_DIFERENCA_NORMAL_ML
-
         # O controle é por ciclo (parâmetros da empresa): aferir em qualquer dia
-        # do ciclo cumpre o ciclo. Só faz sentido com um mês escolhido.
-        parametros = parametros_afericao(cur, cod_empresa)
-        sem_parametros = parametros is None
-        if parametros and mes_sel:
-            faltas_afericao = faltas_por_ciclo(
-                cur, cod_empresa, ano_sel, mes_sel, filiais_consulta, parametros,
-                datetime.now(ZoneInfo("America/Sao_Paulo")).date(),
+        # do ciclo cumpre o ciclo.
+        parametros_do_ciclo = parametros_afericao(cur, cod_empresa)
+        sem_parametros = parametros_do_ciclo is None
+
+        ciclo_inicio_txt = (request.args.get("ciclo_inicio") or "").strip()
+        ciclo_fim_txt = (request.args.get("ciclo_fim") or "").strip()
+        if ciclo_inicio_txt and ciclo_fim_txt:
+            try:
+                ciclo_sel_inicio = date.fromisoformat(ciclo_inicio_txt)
+                ciclo_sel_fim = date.fromisoformat(ciclo_fim_txt)
+            except ValueError:
+                ciclo_sel_inicio = ciclo_sel_fim = None
+
+        # Checkbox "Só pendentes": vem marcado por padrão (primeira entrada
+        # na tela, sem o formulário ainda submetido); uma vez submetido, só
+        # fica marcado se vier no args (checkbox desmarcado não manda nada).
+        if "ano" in request.args:
+            somente_pendentes = "pendentes" in request.args
+        else:
+            somente_pendentes = True
+
+        # Com empresa parametrizada e um mês escolhido, a primeira tela é a
+        # lista de ciclos (resumo de quem aferiu/justificou/ficou pendente) —
+        # só ao clicar num ciclo (ciclo_inicio/ciclo_fim na URL) é que aparece
+        # a lista de aferições daquele intervalo. Sem parâmetro ou com "todos
+        # os meses" (e "Só pendentes" desmarcado), cai direto na lista
+        # (comportamento de antes). Com "Só pendentes" marcado, ignora
+        # mês/ano e mostra os ciclos pendentes de todo o histórico.
+        mostra_ciclos = bool(parametros_do_ciclo) and (bool(mes_sel) or somente_pendentes)
+
+        if mostra_ciclos and not (ciclo_sel_inicio and ciclo_sel_fim):
+            if somente_pendentes:
+                hoje_consulta = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+                ciclos = resumo_pendentes_todos(
+                    cur, cod_empresa, filiais_consulta, parametros_do_ciclo, hoje_consulta,
+                )
+
+                # Um bloco (tabela) por mês, mais recente primeiro — os meses
+                # anteriores ao atual entram com o nome em vermelho.
+                meses_nomes_dict = dict(MESES_OPERACOES)
+                for c in ciclos:
+                    chave = (c["inicio"].year, c["inicio"].month)
+                    if not ciclos_agrupados or ciclos_agrupados[-1]["chave"] != chave:
+                        ciclos_agrupados.append({
+                            "chave": chave,
+                            "label": f"{meses_nomes_dict[chave[1]]}/{chave[0]}",
+                            "atual": chave == (hoje_consulta.year, hoje_consulta.month),
+                            "itens": [],
+                        })
+                    ciclos_agrupados[-1]["itens"].append(c)
+            else:
+                ciclos = resumo_ciclos(
+                    cur, cod_empresa, ano_sel, mes_sel, filiais_consulta, parametros_do_ciclo,
+                    datetime.now(ZoneInfo("America/Sao_Paulo")).date(),
+                )
+        else:
+            if ciclo_sel_inicio and ciclo_sel_fim:
+                filtro_data_sql = "AND a.data_afericao BETWEEN %s AND %s"
+                parametros_sql = [cod_empresa, filiais_consulta, ciclo_sel_inicio, ciclo_sel_fim]
+
+                pendentes_ciclo_detalhe = pendentes_do_ciclo(
+                    cur, cod_empresa, ciclo_sel_inicio, ciclo_sel_fim, filiais_consulta,
+                )
+                if parametros_do_ciclo:
+                    numero_ciclo_sel = numero_do_ciclo(
+                        cur, cod_empresa, ciclo_sel_inicio, parametros_do_ciclo,
+                        datetime.now(ZoneInfo("America/Sao_Paulo")).date(),
+                    )
+            elif mes_sel:
+                filtro_data_sql = (
+                    "AND EXTRACT(YEAR FROM a.data_afericao) = %s AND EXTRACT(MONTH FROM a.data_afericao) = %s"
+                )
+                parametros_sql = [cod_empresa, filiais_consulta, ano_sel, mes_sel]
+            else:
+                filtro_data_sql = "AND EXTRACT(YEAR FROM a.data_afericao) = %s"
+                parametros_sql = [cod_empresa, filiais_consulta, ano_sel]
+
+            cur.execute(
+                f"""
+                SELECT
+                    a.id_afericao,
+                    a.cod_filial,
+                    f.nome_filial,
+                    a.cod_produto,
+                    c.descricao AS descricao_produto,
+                    a.numero_bomba,
+                    a.numero_bico,
+                    a.modo,
+                    a.data_afericao,
+                    a.hora_afericao,
+                    a.diferenca_ml,
+                    a.observacao,
+                    u.nome AS nome_usuario
+                FROM afericoes a
+                LEFT JOIN filiais f
+                  ON f.cod_empresa = a.cod_empresa AND f.cod_filial = a.cod_filial
+                LEFT JOIN combustiveis c
+                  ON c.cod_empresa = a.cod_empresa AND c.cod_produto = a.cod_produto
+                LEFT JOIN usuarios u
+                  ON u.id_usuario = a.id_usuario
+                WHERE a.cod_empresa = %s
+                  AND a.cod_filial = ANY(%s)
+                  {filtro_data_sql}
+                ORDER BY a.cod_filial, a.data_afericao DESC, a.hora_afericao DESC
+                """,
+                parametros_sql,
             )
+            linhas = cur.fetchall() or []
+
+            cur.execute(
+                """
+                SELECT id_afericao, tipo, arquivo, tamanho_bytes, duracao_segundos
+                FROM afericoes_arquivos
+                WHERE id_afericao = ANY(%s)
+                ORDER BY id_arquivo
+                """,
+                ([l["id_afericao"] for l in linhas],),
+            )
+            arquivos_por_afericao = {}
+            for a in cur.fetchall() or []:
+                arquivos_por_afericao.setdefault(a["id_afericao"], []).append({
+                    "tipo": a["tipo"],
+                    "url": afericao_url(a["arquivo"], bucket=BUCKET_AFERICOES),
+                    "tamanho_mb": round(a["tamanho_bytes"] / 1024 / 1024, 2) if a["tamanho_bytes"] else None,
+                    "duracao_segundos": round(float(a["duracao_segundos"]), 1) if a["duracao_segundos"] else None,
+                })
+
+            for l in linhas:
+                l["arquivos"] = arquivos_por_afericao.get(l["id_afericao"], [])
+                l["normal"] = abs(float(l["diferenca_ml"] or 0)) <= LIMITE_DIFERENCA_NORMAL_ML
 
     except Exception as e:
         conn.rollback()
@@ -1205,6 +1384,19 @@ def consultar_afericoes():
     finally:
         cur.close()
         conn.close()
+
+    # Dentro de um ciclo, "Voltar" sobe um estágio (pra lista de ciclos), não
+    # pula direto pro menu — só na lista de ciclos (ou sem ciclo nenhum) é
+    # que "Voltar" vai pro menu de Aferições.
+    if ciclo_sel_inicio and ciclo_sel_fim:
+        url_voltar = url_for(
+            "operacoes.consultar_afericoes", cod_filial=filial_sel, ano=ano_sel, mes=mes_sel,
+            pendentes=1 if somente_pendentes else None,
+        )
+        texto_voltar = "← Voltar aos ciclos"
+    else:
+        url_voltar = url_for("operacoes.menu_afericoes")
+        texto_voltar = "← Voltar"
 
     return render_template(
         "consultar_afericoes.html",
@@ -1215,11 +1407,19 @@ def consultar_afericoes():
         ano=ano_sel,
         mes=mes_sel,
         linhas=linhas,
-        faltas_afericao=faltas_afericao,
+        ciclos=ciclos,
+        ciclos_agrupados=ciclos_agrupados,
+        ciclo_sel_inicio=ciclo_sel_inicio,
+        ciclo_sel_fim=ciclo_sel_fim,
+        numero_ciclo_sel=numero_ciclo_sel,
+        pendentes_ciclo_detalhe=pendentes_ciclo_detalhe,
+        somente_pendentes=somente_pendentes,
+        meses_nomes=dict(MESES_OPERACOES),
+        hoje=datetime.now(ZoneInfo("America/Sao_Paulo")).date(),
         sem_parametros=sem_parametros,
         limite_diferenca=LIMITE_DIFERENCA_NORMAL_ML,
-        url_voltar=url_for("operacoes.menu_afericoes"),
-        texto_voltar="← Voltar",
+        url_voltar=url_voltar,
+        texto_voltar=texto_voltar,
     )
 
 

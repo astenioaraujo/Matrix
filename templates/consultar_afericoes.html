@@ -64,6 +64,19 @@
     background: #a5d6a7;
   }
 
+  .mes-nav input:disabled,
+  .btn-mes-nav:disabled {
+    background: #f0f0f0;
+    color: #aaa;
+    border-color: #e0e0e0;
+    cursor: not-allowed;
+  }
+
+  .tabela-ciclos th:nth-child(n+2):nth-child(-n+6),
+  .tabela-ciclos td:nth-child(n+2):nth-child(-n+6) {
+    text-align: center;
+  }
+
   .campo label {
     display: block;
     font-weight: 700;
@@ -76,6 +89,26 @@
     padding: 8px 10px;
     border: 1px solid #c7c7c7;
     border-radius: 8px;
+  }
+
+  .campo-checkbox-pendentes {
+    display: flex;
+    align-items: center;
+    height: 36px;
+  }
+
+  .campo-checkbox-pendentes label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .campo-checkbox-pendentes input {
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
   }
 
   .acoes {
@@ -205,6 +238,78 @@
     margin-top: 12px;
   }
 
+  .linha-ciclo {
+    cursor: pointer;
+  }
+
+  .linha-ciclo:hover {
+    background: #f5f5f5;
+  }
+
+  .pendentes-ciclo {
+    font-weight: 800;
+    cursor: help;
+    text-decoration: underline dotted;
+  }
+
+  .pendentes-ciclo.tem-pendente {
+    color: #9f2f2f;
+  }
+
+  .barra-evolucao {
+    width: 110px;
+    height: 14px;
+    background: #e0e0e0;
+    border: 1px solid #c7c7c7;
+    border-radius: 7px;
+    overflow: hidden;
+  }
+
+  .barra-evolucao-preenchida {
+    height: 100%;
+    background: #2e7d32;
+  }
+
+  /* "Só pendentes": um bloco (tabela) por mês, com o fundo da própria
+     página entre eles, pra marcar que são blocos separados. */
+  .bloco-mes-ciclos {
+    max-width: 1400px;
+    margin-bottom: 28px;
+  }
+
+  .titulo-bloco-mes {
+    font-weight: 800;
+    font-size: 16px;
+    margin-bottom: 8px;
+    color: #333;
+  }
+
+  .titulo-bloco-mes.mes-passado {
+    color: #b00020;
+  }
+
+  .titulo-ciclo-selecionado {
+    max-width: 1400px;
+    font-weight: 800;
+    font-size: 18px;
+    margin-bottom: 14px;
+  }
+
+  .aviso-pendentes-ciclo {
+    max-width: 1400px;
+    margin: 0 0 20px 0;
+    padding: 16px 20px;
+    border-radius: 14px;
+    background: #ffe5e5;
+    border: 1px solid #ff9b9b;
+    color: #b00020;
+    font-weight: 800;
+  }
+
+  .aviso-pendentes-ciclo ul {
+    margin: 10px 0 0 22px;
+  }
+
   .modal-video-fundo {
     display: none;
     position: fixed;
@@ -257,7 +362,7 @@
     <div class="linha-filtros">
       <div class="campo">
         <label for="cod_filial">Filial</label>
-        <select id="cod_filial" name="cod_filial">
+        <select id="cod_filial" name="cod_filial" onchange="document.getElementById('form-filtro-afericoes').submit()">
           <option value="">Todas</option>
           {% for f in filiais %}
             <option value="{{ f.cod_filial }}" {% if filial_sel|string == f.cod_filial|string %}selected{% endif %}>
@@ -270,57 +375,143 @@
       <div class="campo">
         <label for="ano">Ano</label>
         <div class="mes-nav">
-          <button type="button" class="btn-mes-nav" onclick="mudarAno(-1)">←</button>
-          <input type="number" id="ano" name="ano" value="{{ ano }}" required>
-          <button type="button" class="btn-mes-nav" onclick="mudarAno(1)">→</button>
+          <button type="button" class="btn-mes-nav" onclick="mudarAno(-1)" {% if somente_pendentes %}disabled{% endif %}>←</button>
+          <input
+            type="number" id="ano" name="ano" value="{{ ano }}" required
+            {% if somente_pendentes %}disabled{% endif %}
+            onchange="document.getElementById('form-filtro-afericoes').submit()"
+          >
+          <button type="button" class="btn-mes-nav" onclick="mudarAno(1)" {% if somente_pendentes %}disabled{% endif %}>→</button>
         </div>
       </div>
 
       <div class="campo">
         <label for="mes">Mês</label>
         <div class="mes-nav">
-          <button type="button" class="btn-mes-nav" onclick="mudarMes(-1)">←</button>
-          <input type="number" id="mes" name="mes" value="{{ mes or '' }}" min="1" max="12" placeholder="(todos)">
-          <button type="button" class="btn-mes-nav" onclick="mudarMes(1)">→</button>
+          <button type="button" class="btn-mes-nav" onclick="mudarMes(-1)" {% if somente_pendentes %}disabled{% endif %}>←</button>
+          <input
+            type="number" id="mes" name="mes" value="{{ mes or '' }}" min="1" max="12" placeholder="(todos)"
+            {% if somente_pendentes %}disabled{% endif %}
+            onchange="document.getElementById('form-filtro-afericoes').submit()"
+          >
+          <button type="button" class="btn-mes-nav" onclick="mudarMes(1)" {% if somente_pendentes %}disabled{% endif %}>→</button>
         </div>
       </div>
 
-      <div class="acoes">
-        <button type="submit" class="btn-filtrar">Filtrar</button>
-        <a href="{{ url_for('operacoes.consultar_afericoes') }}" class="btn-limpar">Limpar</a>
+      {% if not sem_parametros %}
+      <div class="campo campo-checkbox-pendentes">
+        <label for="pendentes">
+          <input
+            type="checkbox" id="pendentes" name="pendentes" value="1"
+            {% if somente_pendentes %}checked{% endif %}
+            onchange="aoMudarSoPendentes()"
+          >
+          Só pendentes
+        </label>
       </div>
+      {% endif %}
     </div>
   </form>
 </div>
 
 {% if sem_parametros %}
   <div style="max-width: 1400px; margin: 0 0 20px 0; padding: 12px 20px; border-radius: 14px; background: #fff8e1; border: 1px solid #ffd54f; color: #7a5b00; font-weight: 700;">
-    Aviso de aferições faltantes desligado: cadastre o dia e a frequência em Aferições → Parâmetros de Aferição.
+    Controle por ciclo desligado: cadastre o dia e a frequência em Aferições → Parâmetros de Aferição.
   </div>
 {% endif %}
 
-<!-- ALERTA DE FILIAIS SEM AFERIÇÃO, UM BLOCO POR CICLO -->
-{% for falta in faltas_afericao %}
-  <div style="
-    max-width: 1400px;
-    margin: 0 0 20px 0;
-    padding: 16px 20px;
-    border-radius: 14px;
-    background: #ffe5e5;
-    border: 1px solid #ff9b9b;
-    color: #b00020;
-    font-weight: 800;
-  ">
-    Filiais sem aferição lançada para o ciclo de {{ falta.inicio.strftime("%d/%m/%Y") }} (até {{ falta.fim.strftime("%d/%m/%Y") }}):
+{% macro cabecalho_ciclos() %}
+  <tr>
+    <th>Ciclo</th>
+    <th>Aferiram</th>
+    <th>Anexo</th>
+    <th>Justificaram</th>
+    <th>Pendentes</th>
+    <th>Status</th>
+    <th>Evolução</th>
+  </tr>
+{% endmacro %}
 
-    <ul style="margin: 10px 0 0 22px;">
-      {% for f in falta.filiais %}
-        <li>{{ f.cod_filial }} - {{ f.nome_filial }}</li>
-      {% endfor %}
-    </ul>
+{% macro linha_ciclo(c) %}
+  {% set pct = ((c.fizeram * 100 / c.total) | round | int) if c.total else 0 %}
+  <tr
+    class="linha-ciclo"
+    onclick="window.location='{{ url_for('operacoes.consultar_afericoes', cod_filial=filial_sel, ano=ano, mes=mes, ciclo_inicio=c.inicio.isoformat(), ciclo_fim=c.fim.isoformat(), pendentes=(1 if somente_pendentes else None)) }}'"
+  >
+    <td>Ciclo {{ c.numero }} · {{ c.inicio.strftime("%d/%m") }} a {{ c.fim.strftime("%d/%m/%Y") }}</td>
+    <td>{{ c.fizeram }}/{{ c.total }} ({{ pct }}%)</td>
+    <td>{{ c.com_anexo }}{% if c.sem_anexo %} ({{ c.sem_anexo }} sem anexo){% endif %}</td>
+    <td>{{ c.justificaram }}</td>
+    <td>
+      {% if c.pendentes %}
+        <span
+          class="pendentes-ciclo tem-pendente"
+          title="{% for f in c.pendentes %}{{ f.nome_filial }}{% if not loop.last %}, {% endif %}{% endfor %}"
+        >{{ c.pendentes|length }}</span>
+      {% else %}
+        0
+      {% endif %}
+    </td>
+    <td>
+      {% if c.fechado %}
+        <span class="badge badge-normal">Fechado</span>
+      {% else %}
+        <span class="badge badge-anormal">Pendente</span>
+      {% endif %}
+    </td>
+    <td>
+      <div class="barra-evolucao" title="{{ pct }}% concluído">
+        <div class="barra-evolucao-preenchida" style="width: {{ pct }}%;"></div>
+      </div>
+    </td>
+  </tr>
+{% endmacro %}
+
+{% if ciclos %}
+  <!-- LISTA DE CICLOS: clicar numa linha abre só as aferições do ciclo -->
+  {% if somente_pendentes %}
+    <!-- "Só pendentes": um bloco (tabela) por mês, com espaço entre eles -->
+    {% for grupo in ciclos_agrupados %}
+      <div class="bloco-mes-ciclos">
+        <div class="titulo-bloco-mes {% if not grupo.atual %}mes-passado{% endif %}">{{ grupo.label }}</div>
+        <div class="tabela-wrapper">
+          <table class="tabela-ciclos">
+            <thead>{{ cabecalho_ciclos() }}</thead>
+            <tbody>
+              {% for c in grupo.itens %}{{ linha_ciclo(c) }}{% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    {% endfor %}
+  {% else %}
+    <div class="tabela-wrapper" style="margin-bottom: 22px;">
+      <table class="tabela-ciclos">
+        <thead>{{ cabecalho_ciclos() }}</thead>
+        <tbody>
+          {% for c in ciclos %}{{ linha_ciclo(c) }}{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% endif %}
+{% elif ciclo_sel_inicio %}
+  <div class="titulo-ciclo-selecionado">
+    {% if numero_ciclo_sel %}Ciclo {{ numero_ciclo_sel }} — {% endif %}de {{ ciclo_sel_inicio.strftime("%d/%m/%Y") }} a {{ ciclo_sel_fim.strftime("%d/%m/%Y") }}
   </div>
-{% endfor %}
 
+  {% if pendentes_ciclo_detalhe %}
+    <div class="aviso-pendentes-ciclo">
+      Filiais sem aferição lançada para este ciclo:
+      <ul>
+        {% for f in pendentes_ciclo_detalhe %}
+          <li>{{ f.cod_filial }} - {{ f.nome_filial }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+{% endif %}
+
+{% if not ciclos %}
 {% if linhas %}
   {% set ns = namespace(filial_atual='') %}
 
@@ -350,6 +541,7 @@
                 <th>Status</th>
                 <th>Combustível</th>
                 <th>Usuário</th>
+                <th>Observação</th>
                 <th>Arquivos</th>
               </tr>
             </thead>
@@ -374,6 +566,7 @@
       </td>
       <td>{{ l.descricao_produto or l.cod_produto }}</td>
       <td>{{ l.nome_usuario or "" }}</td>
+      <td>{{ l.observacao or "" }}</td>
       <td class="celula-arquivos">
         {% for arq in l.arquivos %}
           <div class="item-arquivo">
@@ -402,6 +595,7 @@
   <div class="sem-dados">
     Nenhuma aferição encontrada para os filtros informados.
   </div>
+{% endif %}
 {% endif %}
 
 <div class="modal-video-fundo" id="modalVideo" onclick="if (event.target === this) fecharVideo()">
@@ -441,6 +635,21 @@
     const ano = parseInt(inputAno.value || new Date().getFullYear(), 10) + delta;
     inputAno.value = String(ano);
     inputAno.form.submit();
+  }
+
+  // Marcar/desmarcar "Só pendentes" já filtra sozinho, sem precisar do botão
+  // Filtrar. Sempre reabilita ano/mês antes de enviar (mesmo ao marcar, onde
+  // ficam desabilitados de novo depois que a página recarregar) — senão,
+  // desmarcado com os campos já desabilitados, o formulário manda a busca
+  // sem o ano e o servidor não distingue de uma primeira visita.
+  function aoMudarSoPendentes() {
+    const form = document.getElementById("form-filtro-afericoes");
+    ["ano", "mes"].forEach((id) => {
+      const campo = document.getElementById(id);
+      if (campo) campo.disabled = false;
+    });
+    document.querySelectorAll(".btn-mes-nav").forEach((btn) => { btn.disabled = false; });
+    form.submit();
   }
 
   function abrirArquivo(tipo, url) {
