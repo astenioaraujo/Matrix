@@ -1291,6 +1291,7 @@ def consultar_afericoes():
     numero_ciclo_sel = None
     pendentes_ciclo_detalhe = []
     resumo_filiais = []
+    grade_bicos = []
     filial_detalhe = None
     somente_pendentes = True
     sem_parametros = False
@@ -1559,6 +1560,62 @@ def consultar_afericoes():
                 b["justificativas"].append(j)
             blocos = [blocos_por_filial[k] for k in sorted(blocos_por_filial)]
 
+            # Filial aberta dentro do ciclo: grade bico a bico (cadastro
+            # bombas_bicos). Bico aferido = uma linha por aferição; bico
+            # justificado = a justificativa; bico sem nada = só "faltando".
+            # Aferição de bico fora do cadastro vai para o fim.
+            if ciclo_sel_inicio and ciclo_sel_fim and filial_detalhe is not None:
+                cur.execute(
+                    """
+                    SELECT bb.numero_bico, bb.numero_bomba, c.descricao
+                    FROM bombas_bicos bb
+                    LEFT JOIN combustiveis c
+                      ON c.cod_empresa = bb.cod_empresa AND c.cod_produto = bb.cod_produto
+                    WHERE bb.cod_empresa = %s AND bb.cod_filial = %s
+                    ORDER BY bb.numero_bico
+                    """,
+                    (cod_empresa, filial_detalhe),
+                )
+                cadastro_bicos = cur.fetchall() or []
+                cur.execute(
+                    """
+                    SELECT numero_bico, justificativa FROM afericoes_justificativas_bicos
+                    WHERE cod_empresa = %s AND cod_filial = %s AND ciclo_inicio = %s
+                    """,
+                    (cod_empresa, filial_detalhe, ciclo_sel_inicio),
+                )
+                just_bicos = {r["numero_bico"]: r["justificativa"] for r in cur.fetchall() or []}
+
+                afericoes_por_bico = {}
+                for l in sorted(linhas, key=lambda x: (x["data_afericao"], x["hora_afericao"] or time())):
+                    afericoes_por_bico.setdefault(numero_do_bico(l["numero_bico"]), []).append(l)
+
+                numeros_cadastro = set()
+                for b in cadastro_bicos:
+                    n = int(b["numero_bico"])
+                    numeros_cadastro.add(n)
+                    lista = afericoes_por_bico.get(n, [])
+                    grade_bicos.append({
+                        "bico": n,
+                        "bomba": b["numero_bomba"],
+                        "produto": b["descricao"] or "",
+                        "situacao": "AFERIDO" if lista else ("JUSTIFICADO" if n in just_bicos else "FALTANDO"),
+                        "afericoes": lista,
+                        "justificativa": just_bicos.get(n),
+                    })
+                for n, lista in sorted(afericoes_por_bico.items(), key=lambda kv: (kv[0] is None, kv[0] or 0)):
+                    if n in numeros_cadastro:
+                        continue
+                    grade_bicos.append({
+                        "bico": lista[0]["numero_bico"],
+                        "bomba": lista[0]["numero_bomba"],
+                        "produto": lista[0]["descricao_produto"] or lista[0]["cod_produto"],
+                        # Sem cadastro de bicos na filial, não há "fora" — é aferido.
+                        "situacao": "FORA_CADASTRO" if cadastro_bicos else "AFERIDO",
+                        "afericoes": lista,
+                        "justificativa": None,
+                    })
+
     except Exception as e:
         conn.rollback()
         flash(f"Erro ao consultar aferições: {e}", "error")
@@ -1604,6 +1661,7 @@ def consultar_afericoes():
         numero_ciclo_sel=numero_ciclo_sel,
         pendentes_ciclo_detalhe=pendentes_ciclo_detalhe,
         resumo_filiais=resumo_filiais,
+        grade_bicos=grade_bicos,
         filial_detalhe=filial_detalhe,
         somente_pendentes=somente_pendentes,
         meses_nomes=dict(MESES_OPERACOES),

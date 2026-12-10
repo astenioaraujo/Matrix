@@ -342,6 +342,14 @@
   .fora-cadastro { margin-top: 4px; font-size: 12px; color: #8a7340; }
   .sem-cadastro { font-size: 12px; color: #999; }
 
+  .tabela-bico-a-bico td { vertical-align: middle; }
+  .tabela-bico-a-bico td.col-bico { font-weight: 800; font-size: 16px; text-align: center; }
+  .tabela-bico-a-bico tr.linha-aferido td { background: #f3fbf5; }
+  .tabela-bico-a-bico tr.linha-justificado td { background: #fffbea; }
+  .tabela-bico-a-bico tr.linha-faltando td { background: #fff6f6; }
+  .tabela-bico-a-bico tr.linha-fora_cadastro td { background: #fdf6ec; }
+  .texto-justificativa-bico { color: #7a5a00; font-style: italic; }
+
   .justificativa-ciclo {
     max-width: 1400px;
     margin-bottom: 10px;
@@ -611,7 +619,7 @@
       </thead>
       <tbody>
         {% for r in resumo_filiais %}
-          {% set clicavel = filial_detalhe is none and r.qtd_afericoes %}
+          {% set clicavel = filial_detalhe is none %}
           <tr
             class="{% if clicavel %}linha-ciclo{% endif %} situacao-{{ r.situacao|lower }}"
             {% if clicavel %}onclick="window.location='{{ url_for('operacoes.consultar_afericoes', cod_filial=filial_sel, ano=ano, mes=mes, ciclo_inicio=ciclo_sel_inicio.isoformat(), ciclo_fim=ciclo_sel_fim.isoformat(), detalhe=r.cod_filial, pendentes=(1 if somente_pendentes else None)) }}'" title="Ver as aferições desta filial"{% endif %}
@@ -654,7 +662,113 @@
   </div>
 {% endif %}
 
-{% if not ciclos and not (ciclo_sel_inicio and filial_detalhe is none) %}
+{% macro celula_arquivos(l) %}
+      <td class="celula-arquivos">
+        {% for arq in l.arquivos %}
+          <div class="item-arquivo">
+            {% if arq.tipo == 'video' %}
+              <button type="button" class="btn-assistir" onclick="abrirArquivo('video', '{{ arq.url }}')">▶ Vídeo</button>
+            {% else %}
+              <button type="button" class="btn-assistir" onclick="abrirArquivo('imagem', '{{ arq.url }}')">🖼 Foto</button>
+            {% endif %}
+            {% if arq.tamanho_mb is not none or arq.duracao_segundos is not none %}
+              <div class="info-arquivo">
+                {%- if arq.tamanho_mb is not none -%}{{ arq.tamanho_mb }} MB{%- endif -%}
+                {%- if arq.tamanho_mb is not none and arq.duracao_segundos is not none %} · {% endif -%}
+                {%- if arq.duracao_segundos is not none -%}{{ arq.duracao_segundos }} s{%- endif -%}
+              </div>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </td>
+{% endmacro %}
+
+{% if grade_bicos %}
+  {# ===== Filial aberta no ciclo: grade bico a bico ===== #}
+  {% set bl = blocos | selectattr("cod_filial", "equalto", filial_detalhe) | first %}
+  <div class="bloco-filial">
+    <div class="titulo-filial">Filial: {{ resumo_filiais[0].cod_filial }} - {{ resumo_filiais[0].nome_filial }} · bico a bico</div>
+
+    {% if bl %}
+      {% for j in bl.justificativas %}
+        <div class="justificativa-ciclo">
+          <label class="justificativa-check"><span class="caixa-marcada">✔</span> Aferição não realizada</label>
+          <span class="justificativa-ciclo-periodo">ciclo inteiro</span>
+          <div class="justificativa-texto"><strong>Justificativa:</strong> {{ j.justificativa }}</div>
+          <div class="justificativa-autor">{{ j.nome_usuario or "" }}{% if j.atualizado_em %} · {{ j.atualizado_em.strftime("%d/%m/%Y") }}{% endif %}</div>
+        </div>
+      {% endfor %}
+    {% endif %}
+
+    <div class="tabela-wrapper">
+      <table class="tabela-bico-a-bico">
+        <thead>
+          <tr>
+            <th>Bico</th>
+            <th>Bomba</th>
+            <th>Combustível</th>
+            <th>Situação</th>
+            <th>Data</th>
+            <th>Hora</th>
+            <th>Modo</th>
+            <th class="valor">Diferença (ml)</th>
+            <th>Status</th>
+            <th>Usuário</th>
+            <th>Observação</th>
+            <th>Arquivos</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for g in grade_bicos %}
+            {% set classe = "linha-" ~ g.situacao|lower %}
+            {% if g.afericoes %}
+              {% for l in g.afericoes %}
+                <tr class="{{ classe }}">
+                  {% if loop.first %}
+                    <td class="col-bico" rowspan="{{ g.afericoes|length }}">{{ g.bico }}</td>
+                    <td rowspan="{{ g.afericoes|length }}">{{ g.bomba if g.bomba is not none else "" }}</td>
+                    <td rowspan="{{ g.afericoes|length }}">{{ g.produto }}</td>
+                    <td rowspan="{{ g.afericoes|length }}">
+                      {% if g.situacao == "FORA_CADASTRO" %}
+                        <span class="badge badge-parcial">Fora do cadastro</span>
+                      {% else %}
+                        <span class="badge badge-normal">✔ Aferido{% if g.afericoes|length > 1 %} ({{ g.afericoes|length }}x){% endif %}</span>
+                      {% endif %}
+                    </td>
+                  {% endif %}
+                  <td>{{ l.data_afericao.strftime("%d/%m/%Y") if l.data_afericao else "" }}</td>
+                  <td>{{ l.hora_afericao.strftime("%H:%M") if l.hora_afericao else "" }}</td>
+                  <td>{{ l.modo | capitalize }}</td>
+                  <td class="valor">{{ l.diferenca_ml | br }}</td>
+                  <td>
+                    {% if l.normal %}<span class="badge badge-normal">Normal</span>
+                    {% else %}<span class="badge badge-anormal">Fora do padrão</span>{% endif %}
+                  </td>
+                  <td>{{ l.nome_usuario or "" }}</td>
+                  <td>{{ l.observacao or "" }}</td>
+                  {{ celula_arquivos(l) }}
+                </tr>
+              {% endfor %}
+            {% else %}
+              <tr class="{{ classe }}">
+                <td class="col-bico">{{ g.bico }}</td>
+                <td>{{ g.bomba if g.bomba is not none else "" }}</td>
+                <td>{{ g.produto }}</td>
+                {% if g.situacao == "JUSTIFICADO" %}
+                  <td><span class="badge badge-justificada">Justificado</span></td>
+                  <td colspan="8" class="texto-justificativa-bico">{{ g.justificativa }}</td>
+                {% else %}
+                  <td><span class="badge badge-anormal">Faltando</span></td>
+                  <td colspan="8"></td>
+                {% endif %}
+              </tr>
+            {% endif %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% elif not ciclos and not (ciclo_sel_inicio and filial_detalhe is none) %}
 {% if blocos %}
   {% for bl in blocos %}
     <div class="bloco-filial">
@@ -715,24 +829,7 @@
       <td>{{ l.descricao_produto or l.cod_produto }}</td>
       <td>{{ l.nome_usuario or "" }}</td>
       <td>{{ l.observacao or "" }}</td>
-      <td class="celula-arquivos">
-        {% for arq in l.arquivos %}
-          <div class="item-arquivo">
-            {% if arq.tipo == 'video' %}
-              <button type="button" class="btn-assistir" onclick="abrirArquivo('video', '{{ arq.url }}')">▶ Vídeo</button>
-            {% else %}
-              <button type="button" class="btn-assistir" onclick="abrirArquivo('imagem', '{{ arq.url }}')">🖼 Foto</button>
-            {% endif %}
-            {% if arq.tamanho_mb is not none or arq.duracao_segundos is not none %}
-              <div class="info-arquivo">
-                {%- if arq.tamanho_mb is not none -%}{{ arq.tamanho_mb }} MB{%- endif -%}
-                {%- if arq.tamanho_mb is not none and arq.duracao_segundos is not none %} · {% endif -%}
-                {%- if arq.duracao_segundos is not none -%}{{ arq.duracao_segundos }} s{%- endif -%}
-              </div>
-            {% endif %}
-          </div>
-        {% endfor %}
-      </td>
+      {{ celula_arquivos(l) }}
     </tr>
   {% endfor %}
             </tbody>
