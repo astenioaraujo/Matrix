@@ -1090,8 +1090,10 @@ def _grades_por_dia(diarios, postos, nomes, ano, mes, filial):
         v["sessoes"] += int(r["sessoes"])
         v["kwh"] += Decimal(r["kwh"] or 0)
 
-    dias = [date(ano, mes, d) for d in range(1, calendar.monthrange(ano, mes)[1] + 1)]
+    # Só os dias que têm recarga (em algum posto): dia futuro ou ainda não
+    # importado não vira linha em branco.
     com_venda = {d for d, _ in valores}
+    dias = sorted(com_venda)
     grades = []
     for chave, titulo, casas in (("sessoes", "Sessões por dia", 0), ("kwh", "kWh por dia", 1)):
         linhas = []
