@@ -1076,6 +1076,61 @@ def eletropostos_api_detalhe():
 # =========================
 # CONSULTAR VENDAS DIÁRIAS
 # =========================
+def _grades_por_dia(diarios, postos, nomes, ano, mes, filial):
+    """Dias do mês nas linhas, postos nas colunas: uma grade de sessões (com
+    energia) e outra de kWh. Mapa de calor como em _grade: uma escala para as
+    células de posto e outra para a coluna TOTAL."""
+    colunas = [{"cod": int(p["cod_filial"]), "nome": nomes.get(int(p["cod_filial"]), p["cod_filial"])}
+               for p in postos if p["ativo"] and (not filial or int(p["cod_filial"]) == filial)]
+    if not colunas:
+        return {"colunas": [], "grades": []}
+    valores = defaultdict(lambda: {"sessoes": 0, "kwh": Decimal(0)})
+    for r in diarios:
+        v = valores[(r["data"], int(r["cod_filial"]))]
+        v["sessoes"] += int(r["sessoes"])
+        v["kwh"] += Decimal(r["kwh"] or 0)
+
+    dias = [date(ano, mes, d) for d in range(1, calendar.monthrange(ano, mes)[1] + 1)]
+    com_venda = {d for d, _ in valores}
+    grades = []
+    for chave, titulo, casas in (("sessoes", "Sessões por dia", 0), ("kwh", "kWh por dia", 1)):
+        linhas = []
+        for d in dias:
+            celulas = [valores[(d, c["cod"])][chave] if (d, c["cod"]) in valores else None
+                       for c in colunas]
+            reais = [v for v in celulas if v is not None]
+            linhas.append({
+                "data": d,
+                "semana": DIAS_SEMANA[d.weekday()],
+                "fim_semana": d.weekday() >= 5,
+                "valores": celulas,
+                "total": sum(reais) if reais else None,
+            })
+        todos = [v for l in linhas for v in l["valores"] if v]
+        mn, mx = (min(todos), max(todos)) if todos else (0, 0)
+        tot = [l["total"] for l in linhas if l["total"]]
+        mnt, mxt = (min(tot), max(tot)) if tot else (0, 0)
+        for l in linhas:
+            l["cores"] = [cor_excel_51(v, mn, mx) if v else "" for v in l["valores"]]
+            l["cor_total"] = cor_excel_51(l["total"], mnt, mxt) if l["total"] else ""
+
+        # Média por dia com recarga em algum posto (o dia em que o posto
+        # não vendeu entra como zero; dia futuro, não). Hoje fica fora da
+        # média: o dia ainda está pela metade.
+        hoje = _hoje()
+        n = len([d for d in com_venda if d < hoje])
+        soma_col = [sum(l["valores"][i] or 0 for l in linhas) for i in range(len(colunas))]
+        media_col = [sum(l["valores"][i] or 0 for l in linhas if l["data"] < hoje)
+                     for i in range(len(colunas))]
+        grades.append({
+            "chave": chave, "titulo": titulo, "casas": casas, "linhas": linhas,
+            "total": {"valores": soma_col, "total": sum(soma_col)},
+            "media": {"valores": [v / n if n else None for v in media_col],
+                      "total": sum(media_col) / n if n else None},
+        })
+    return {"colunas": colunas, "grades": grades}
+
+
 @vendas_bp.route("/eletropostos/diarias")
 @permissao_obrigatoria("VENDAS", "CONSULTAR_ELETROPOSTOS_DIARIAS",
                        redirecionar_para="vendas.menu_eletropostos")
@@ -1201,6 +1256,8 @@ def eletropostos_diarias():
         for c, s in sorted(por_posto.items())
     ]
 
+    grades_dia = _grades_por_dia(diarios, postos, nomes, ano, mes, filial)
+
     lista = []
     for s in sessoes:
         lista.append({
@@ -1222,6 +1279,7 @@ def eletropostos_diarias():
         dias=dias,
         total=_linha(soma_total) if por_dia else None,
         resumo_postos=resumo_postos,
+        grades_dia=grades_dia,
         metricas=METRICAS_RESUMO,
         sessoes=lista,
         total_sessoes={
