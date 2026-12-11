@@ -481,6 +481,16 @@ def gravar_sessoes(cur, cod_empresa, linhas, mapa_postos):
     if not registros:
         return 0, 0, dict(ignoradas)
 
+    # Recargas digitadas a partir da tela do portal (id_sessao 'TELA-...',
+    # quando o arquivo exportado ainda não trazia o dia) saem assim que chega
+    # um arquivo que cobre o horário delas: o arquivo traz a mesma recarga com
+    # o ID verdadeiro, e as duas somariam.
+    ate = max(l["inicio"] for l in linhas)
+    cur.execute("""
+        DELETE FROM eletropostos_sessoes
+         WHERE cod_empresa = %s AND id_sessao LIKE 'TELA-%%' AND inicio <= %s
+    """, (cod_empresa, ate))
+
     # COPY numa tabela temporária e um INSERT ... SELECT com upsert: o texto do
     # comando não cresce com o arquivo (ver copiar_linhas em db.py).
     cur.execute(f"""
