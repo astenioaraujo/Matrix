@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+{% set nomes_meses = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'] %}
+
+<style>
+  .pagina-titulo { font-size: 34px; font-weight: 800; margin-bottom: 10px; }
+  .empresa { font-size: 22px; margin-bottom: 20px; }
+  .barra { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 16px; }
+  .barra label { display: block; font-weight: 700; margin-bottom: 4px; font-size: 13px; }
+  .barra select { padding: 8px; border-radius: 8px; border: 1px solid #bbb; }
+  .painel {
+    background: #fff; border: 1px solid #d9d9d9; border-radius: 16px;
+    padding: 16px; box-shadow: 0 6px 20px rgba(0,0,0,0.06); overflow-x: auto;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { border: 1px solid #dcdcdc; padding: 8px 10px; white-space: nowrap; }
+  th { background: #f3e9f8; text-align: left; }
+  .num { text-align: right; }
+  th.col-sit, td.col-sit { width: 1%; padding: 8px 4px; text-align: center; font-size: 13px; }
+  tbody tr:hover td { background: #faf5fd; cursor: pointer; }
+  tfoot td { font-weight: 800; background: #fff8c5; }
+  .vazio { color: #666; padding: 20px; text-align: center; }
+  .sit { font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 10px; }
+  .sit.ABERTO { background: #e3f2fd; color: #0d47a1; }
+  .sit.FECHADO { background: #e6f4ea; color: #1e6b34; }
+  select.estagio { padding: 5px 8px; border-radius: 8px; border: 1px solid #b794cc; font-weight: 700; color: #4a148c; background: #faf5fd; }
+  select.estagio.e7 { background: #e6f4ea; color: #1e6b34; border-color: #8cc79f; }
+  select.estagio:disabled { color: #888; background: #f4f4f4; border-color: #ddd; }
+  .quem { display: block; font-size: 11px; color: #777; margin-top: 2px; }
+  .salvo-ok { color: #1e6b34; font-size: 11px; font-weight: 700; }
+
+  .andamento { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; align-items: center; }
+  .andamento .tit { font-weight: 800; color: #6a1b9a; margin-right: 4px; }
+  .chip { border: 1px solid #c9b3d6; background: #fff; border-radius: 18px; padding: 6px 12px; font-size: 14px;
+          text-decoration: none; color: #4a148c; font-weight: 600; }
+  .chip strong { font-size: 16px; margin-left: 4px; }
+  .chip.zero { color: #aaa; border-color: #e5e5e5; }
+  .chip.ativo { background: #6a1b9a; color: #fff; border-color: #6a1b9a; }
+  .flash-msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600; }
+  .flash-success { background: #e6f4ea; color: #1e6b34; border: 1px solid #b7dfc2; }
+  .flash-error { background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; }
+  #erro-estagio { display: none; }
+</style>
+
+<div class="pagina-titulo">Acompanhar Carregamentos</div>
+<div class="empresa"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div class="flash-msg {% if category == 'success' %}flash-success{% else %}flash-error{% endif %}">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
+<div class="flash-msg flash-error" id="erro-estagio"></div>
+
+<div class="andamento" title="Carregamentos fechados ainda não finalizados, de qualquer mês">
+  <span class="tit">Em andamento:</span>
+  {% for n, nome in estagios if n < 7 %}
+  {% set qtd = em_andamento.get(n, 0) %}
+  <span class="chip {% if not qtd %}zero{% endif %}">{{ n }} · {{ nome }}<strong>{{ qtd }}</strong></span>
+  {% endfor %}
+</div>
+
+<form class="barra" method="get">
+  <div>
+    <label>Mês do pedido</label>
+    <select name="mes" onchange="this.form.submit()">
+      {% for n in nomes_meses %}<option value="{{ loop.index }}" {% if loop.index == mes %}selected{% endif %}>{{ n }}</option>{% endfor %}
+    </select>
+  </div>
+  <div>
+    <label>Ano</label>
+    <select name="ano" onchange="this.form.submit()">
+      {% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}
+    </select>
+  </div>
+  <div>
+    <label>Estágio</label>
+    <select name="estagio" onchange="this.form.submit()">
+      <option value="">Todos</option>
+      {% for n, nome in estagios %}<option value="{{ n }}" {% if n == estagio %}selected{% endif %}>{{ n }} · {{ nome }}</option>{% endfor %}
+    </select>
+  </div>
+</form>
+
+<div class="painel">
+  {% if carregamentos %}
+  <table>
+    <thead>
+      <tr>
+        <th>Nº</th>
+        <th class="col-sit" title="Situação: 🔒 fechado · vazio = aberto">🔒</th>
+        <th>Estágio</th>
+        <th>Data do pedido</th>
+        <th>Carregamento</th>
+        <th>Distribuidora</th>
+        <th>Motorista</th>
+        <th>Carreta / Cavalo</th>
+        <th class="num">Postos</th>
+        <th class="num">Volume (L)</th>
+        <th class="num">Valor (R$)</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for c in carregamentos %}
+      <tr onclick="window.location='{{ url_for('logistica.acompanhar_carregamento', id_carregamento=c.id_carregamento) }}'">
+        <td><strong>{{ c.numero }}</strong></td>
+        <td class="col-sit" title="{{ 'Fechado' if c.situacao == 'FECHADO' else 'Aberto' }}">{{ '🔒' if c.situacao == 'FECHADO' }}</td>
+        <td onclick="event.stopPropagation()">
+          <select class="estagio e{{ c.estagio }}" data-id="{{ c.id_carregamento }}" data-numero="{{ c.numero }}"
+                  data-atual="{{ c.estagio }}" {% if c.situacao != 'FECHADO' %}disabled title="Aberto: só muda de estágio depois de fechado"{% endif %}>
+            {% for n, nome in estagios %}<option value="{{ n }}" {% if n == c.estagio %}selected{% endif %}>{{ n }} · {{ nome }}</option>{% endfor %}
+          </select>
+          <span class="quem">{% if c.estagio_em_br %}{{ c.estagio_em_br }}{% if c.nome_estagio %} · {{ c.nome_estagio }}{% endif %}{% endif %}</span>
+        </td>
+        <td>{{ c.data_pedido.strftime('%d/%m/%Y') }}</td>
+        <td>{{ c.data_carregamento.strftime('%d/%m/%Y') if c.data_carregamento else '—' }}</td>
+        <td>{{ c.distribuidora or '—' }}</td>
+        <td>{{ c.motorista or '—' }}</td>
+        <td>{{ c.placa_carreta or '—' }} / {{ c.placa_cavalo or '—' }}</td>
+        <td class="num">{{ c.qtd_postos }}</td>
+        <td class="num">{{ '{:,.0f}'.format(c.volume).replace(',', '.') }}</td>
+        <td class="num">{{ c.valor | br }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="9">TOTAL ({{ carregamentos|length }} carregamento{{ 's' if carregamentos|length > 1 }})</td>
+        <td class="num">{{ '{:,.0f}'.format(total_volume).replace(',', '.') }}</td>
+        <td class="num">{{ total_valor | br }}</td>
+      </tr>
+    </tfoot>
+  </table>
+  {% else %}
+    <div class="vazio">Nenhum carregamento em {{ nomes_meses[mes - 1] }}/{{ ano }}{% if estagio %} no estágio escolhido{% endif %}.</div>
+  {% endif %}
+</div>
+
+<script>
+document.querySelectorAll("select.estagio").forEach(sel => {
+  sel.addEventListener("change", async () => {
+    const erro = document.getElementById("erro-estagio");
+    erro.style.display = "none";
+    const nome = sel.options[sel.selectedIndex].text;
+    if (!await confirmarGlobal("Mudar o carregamento nº " + sel.dataset.numero + " para o estágio " + nome + "?")) {
+      sel.value = sel.dataset.atual;
+      return;
+    }
+    try {
+      const r = await fetch("{{ url_for('logistica.menu_logistica') }}api/carregamentos/" + sel.dataset.id + "/estagio", {
+        method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify({ estagio: Number(sel.value) }),
+      });
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.erro || "Não foi possível mudar o estágio.");
+      sel.dataset.atual = sel.value;
+      sel.className = "estagio e" + sel.value;
+      if (!d.sem_mudanca) sel.nextElementSibling.textContent = d.quando + (d.nome ? " · " + d.nome : "") + " ✔";
+    } catch (e) {
+      sel.value = sel.dataset.atual;
+      erro.textContent = e.message;
+      erro.style.display = "";
+    }
+  });
+});
+</script>
+
+{% endblock %}

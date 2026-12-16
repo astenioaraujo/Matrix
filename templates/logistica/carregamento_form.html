@@ -81,6 +81,25 @@
   .btn-excluir:disabled { opacity: .45; cursor: not-allowed; }
   .btn-imprimir { background: #1565c0; color: #fff; }
   .btn-excluir { background: #fff; color: #b00020; border: 1px solid #b00020; }
+  .painel-estagio { background: #faf5fd; border: 2px solid #6a1b9a; border-radius: 12px; padding: 12px 16px; margin-bottom: 14px; }
+  .pe-topo { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .pe-rotulo { font-weight: 800; color: #6a1b9a; font-size: 16px; }
+  .trilha { display: flex; gap: 6px; flex-wrap: wrap; }
+  .etapa { border: 1px solid #c9b3d6; background: #fff; color: #555; border-radius: 18px; padding: 7px 13px;
+           font-size: 14px; font-weight: 600; cursor: pointer; }
+  .etapa b { display: inline-block; min-width: 18px; }
+  .etapa.feita { background: #ede1f4; color: #4a148c; border-color: #b794cc; }
+  .etapa.atual { background: #6a1b9a; color: #fff; border-color: #6a1b9a; box-shadow: 0 2px 6px rgba(106,27,154,.35); }
+  .etapa:disabled { cursor: default; }
+  .etapa:not(:disabled):hover { filter: brightness(.95); }
+  .pe-dica { margin-top: 8px; font-size: 13px; color: #666; }
+  .pe-aviso { margin-top: 8px; font-size: 14px; color: #0d47a1; background: #e3f2fd; border-radius: 8px; padding: 7px 10px; }
+  #pe-erro { color: #9f2f2f; background: #fdeaea; }
+  .pe-historico { margin-top: 10px; font-size: 13px; }
+  .pe-historico summary { cursor: pointer; font-weight: 700; color: #6a1b9a; }
+  .pe-historico table { border-collapse: collapse; margin-top: 6px; }
+  .pe-historico td { border-bottom: 1px solid #e6dced; padding: 4px 14px 4px 0; }
+  .pe-historico tr.sem td { color: #777; }
   .acoes { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
 
   .resumo-topo { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 18px; margin-bottom: 14px; font-size: 15px; }
@@ -144,9 +163,43 @@
   {% endfor %}
 {% endwith %}
 
-{% if fechado %}
+{% set travado = fechado or somente_leitura %}
+{% set nome_estagio = (estagios | selectattr(0, 'equalto', cab.estagio) | map(attribute=1) | first) if cab else '' %}
+
+{% if somente_leitura %}
+<div class="painel-estagio">
+  <div class="pe-topo">
+    <span class="pe-rotulo">Estágio</span>
+    <div class="trilha">
+      {% for n, nome in estagios %}
+      <button type="button" class="etapa {% if n < cab.estagio %}feita{% elif n == cab.estagio %}atual{% endif %}"
+              data-estagio="{{ n }}" {% if not fechado or not pode_estagio %}disabled{% endif %}
+              onclick="mudarEstagio({{ n }})"><b>{{ n }}</b> {{ nome }}</button>
+      {% endfor %}
+    </div>
+  </div>
+  {% if not fechado %}
+  <div class="pe-aviso">✎ Este carregamento ainda está <strong>aberto</strong> (em montagem): o estágio só muda depois de fechado.</div>
+  {% elif pode_estagio %}
+  <div class="pe-dica">Clique no estágio para mudar. Dá para voltar, se marcou errado — fica tudo no histórico.</div>
+  {% endif %}
+  <div id="pe-erro" class="pe-aviso" style="display:none"></div>
+  <details class="pe-historico" {% if historico_estagios %}open{% endif %}>
+    <summary>Histórico ({{ historico_estagios | length }})</summary>
+    <table id="tab-historico">
+      <tbody>
+        {% for h in historico_estagios %}
+        <tr><td>{{ h.quando }}</td><td>{{ h.de }} → <strong>{{ h.para }}</strong></td><td>{{ h.nome }}</td></tr>
+        {% else %}
+        <tr class="sem"><td colspan="3">Nenhuma mudança ainda — nasce em Lançado.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </details>
+</div>
+{% elif fechado %}
 <div class="faixa-situacao fechado">
-  <span>🔒 Carregamento <strong>fechado</strong>{% if cab.fechado_em_br %} em {{ cab.fechado_em_br }}{% endif %}{% if cab.nome_fechamento %} por {{ cab.nome_fechamento }}{% endif %} — nada se altera.</span>
+  <span>🔒 Carregamento <strong>fechado</strong>{% if cab.fechado_em_br %} em {{ cab.fechado_em_br }}{% endif %}{% if cab.nome_fechamento %} por {{ cab.nome_fechamento }}{% endif %} — nada se altera. Estágio: <strong>{{ cab.estagio }} · {{ nome_estagio }}</strong>.</span>
   <form method="post" action="{{ url_for('logistica.reabrir_carregamento', id_carregamento=cab.id_carregamento) }}"
         onsubmit="return confirmarEnvio(this, 'Reabrir o carregamento nº {{ cab.numero }}? Ele volta a ser alterado e precisa ser fechado de novo.');">
     <button type="submit" class="btn-reabrir">Reabrir carregamento</button>
@@ -160,7 +213,7 @@
 
 <div class="status-rascunho" id="status-rascunho"></div>
 
-<form method="post" id="form-carga" novalidate{% if fechado %} class="fechado"{% endif %}>
+<form method="post" id="form-carga" novalidate{% if travado %} class="fechado"{% endif %}>
 
   <div id="caixa-erros" class="caixa-erros" style="display:none"></div>
 
@@ -262,7 +315,7 @@
   </div>
 
   <div class="acoes">
-    {% if not fechado %}
+    {% if not travado %}
     <button type="button" class="btn btn-salvar" onclick="fecharCarregamento()">🔒 Fechar carregamento</button>
     {% endif %}
     <button type="button" class="btn btn-imprimir" onclick="imprimirCarregamento()">🖨 Imprimir carregamento</button>
@@ -290,7 +343,7 @@
   <div id="alerta-capacidade"></div>
 </div>
 
-{% if not fechado %}
+{% if not travado %}
 <form method="post" id="form-excluir" action="{{ url_for('logistica.excluir_carregamento', id_carregamento=cab.id_carregamento) if cab else '' }}"
       {% if not cab %}style="display:none"{% endif %}
       onsubmit="return confirmarEnvio(this, 'Excluir o carregamento nº ' + NUMERO_CARREGAMENTO + '?');">
@@ -316,6 +369,9 @@ const ERROS_SERVIDOR = {{ erros | tojson }};
 let tentouSalvar = ERROS_SERVIDOR.length > 0;
 const URL_SALVAR = "{{ url_for('logistica.api_salvar_carregamento') }}";
 const FECHADO = {{ fechado | tojson }};
+// Acompanhar Carregamentos: a mesma tela, só leitura (não grava, tudo desabilitado)
+const SO_LEITURA = {{ somente_leitura | tojson }};
+const TRAVADO = FECHADO || SO_LEITURA;
 let ID_CARREGAMENTO = {{ id_carregamento | tojson }};
 // Conjunto carreta × cavalo × motorista do carregamento mais recente de cada um
 const CONJUNTOS = {{ conjuntos | tojson }};
@@ -390,7 +446,7 @@ function novaLinha(item) {
     tr.remove(); recalcular(); agendarSalvar();
     if (tentouSalvar) mostrarErros(validarCarga());
   });
-  if (FECHADO || !document.getElementById("id_fornecedor").value)
+  if (TRAVADO || !document.getElementById("id_fornecedor").value)
     tr.querySelectorAll("input, select, button").forEach(el => { el.disabled = true; });
 
   // aberto: o preço é sempre o do dia do pedido; fechado: o que foi gravado ao fechar
@@ -418,7 +474,7 @@ function sugerirCodigo(tr) {
 
 // Sem distribuidora a composição não começa: o preço e o código do posto dependem dela.
 function travarComposicao() {
-  if (FECHADO) return;
+  if (TRAVADO) return;
   const semDist = !document.getElementById("id_fornecedor").value;
   corpo.querySelectorAll("input, select, button").forEach(el => { el.disabled = semDist; });
   document.getElementById("btn-add-linha").disabled = semDist;
@@ -759,7 +815,7 @@ function statusRascunho(classe, texto) {
 }
 
 function agendarSalvar() {
-  if (enviando || FECHADO) return;
+  if (enviando || TRAVADO) return;
   pendente = true;
   atualizarExcluir();
   clearTimeout(timerSalvar);
@@ -769,7 +825,7 @@ function agendarSalvar() {
 // devolve true se o que está na tela ficou gravado
 async function gravar(sair) {
   clearTimeout(timerSalvar);
-  if (!pendente || enviando || FECHADO) return !pendente;
+  if (!pendente || enviando || TRAVADO) return !pendente;
   if (gravando) { timerSalvar = setTimeout(gravar, 400); return false; }
   gravando = true;
   pendente = false;  // o que mudar durante esta gravação vai na próxima
@@ -865,6 +921,50 @@ document.getElementById("data_pedido").addEventListener("change", async function
   if (tentouSalvar) mostrarErros(validarCarga());
 });
 
+{% if somente_leitura and fechado and pode_estagio %}
+const URL_ESTAGIO = "{{ url_for('logistica.mudar_estagio_carregamento', id_carregamento=cab.id_carregamento) }}";
+const NOMES_ESTAGIO = {{ estagios | tojson }};
+let estagioAtual = {{ cab.estagio }};
+async function mudarEstagio(n) {
+  if (n === estagioAtual) return;
+  const nome = NOMES_ESTAGIO.find(e => e[0] === n)[1];
+  const atras = n < estagioAtual ? " (voltando)" : "";
+  if (!await confirmarGlobal("Mudar o carregamento nº {{ cab.numero }} para o estágio " + n + " · " + nome + atras + "?")) return;
+  const erro = document.getElementById("pe-erro");
+  erro.style.display = "none";
+  try {
+    const r = await fetch(URL_ESTAGIO, {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+      body: JSON.stringify({ estagio: n }),
+    });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.erro || "Não foi possível mudar o estágio.");
+    estagioAtual = n;
+    document.querySelectorAll(".etapa").forEach(b => {
+      const e = Number(b.dataset.estagio);
+      b.className = "etapa" + (e < n ? " feita" : e === n ? " atual" : "");
+    });
+    if (d.sem_mudanca) return;
+    const corpoH = document.querySelector("#tab-historico tbody");
+    corpoH.querySelector("tr.sem")?.remove();
+    const tr = document.createElement("tr");
+    [d.quando, null, d.nome].forEach((t, i) => {
+      const td = document.createElement("td");
+      if (i === 1) { td.append(d.anterior + " → "); const b = document.createElement("strong"); b.textContent = d.nome_estagio; td.append(b); }
+      else td.textContent = t;
+      tr.append(td);
+    });
+    corpoH.prepend(tr);
+    const det = document.querySelector(".pe-historico");
+    det.open = true;
+    det.querySelector("summary").textContent = "Histórico (" + corpoH.querySelectorAll("tr").length + ")";
+  } catch (e) {
+    erro.textContent = e.message;
+    erro.style.display = "";
+  }
+}
+{% endif %}
+
 // Enter num campo não envia nada: gravar é automático, fechar é o botão
 document.getElementById("form-carga").addEventListener("submit", ev => ev.preventDefault());
 
@@ -873,7 +973,7 @@ if (!ITENS.length && document.getElementById("id_fornecedor").value) novaLinha()
 travarComposicao();
 recalcular();
 if (ERROS_SERVIDOR.length) mostrarErros(ERROS_SERVIDOR);
-if (FECHADO) document.querySelectorAll("#form-carga input, #form-carga select, #form-carga button.btn-add").forEach(el => { el.disabled = true; });
+if (TRAVADO) document.querySelectorAll("#form-carga input, #form-carga select, #form-carga button.btn-add").forEach(el => { el.disabled = true; });
 atualizarExcluir();
 // voltou de /fechar com erro: o endereço canônico é o da tela
 if (ID_CARREGAMENTO && /\/fechar$/.test(location.pathname))

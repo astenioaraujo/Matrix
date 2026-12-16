@@ -20,8 +20,8 @@
     text-align: center; padding: 0 10px; box-sizing: border-box;
   }
   .menu-botoes a:hover { transform: translateY(-2px); filter: brightness(0.95); }
-  /* Mostarda: escuro o bastante para a letra branca ler bem. */
   .btn-carregamentos { background: #0e7490; }
+  .btn-acompanhar { background: #6a1b9a; }
   .btn-preco { background: #1565c0; }
 </style>
 
@@ -41,6 +41,10 @@
   <div class="menu-botoes">
     {% if pode.CARREGAMENTOS %}
     <a class="btn-carregamentos" href="{{ url_for('logistica.carregamentos') }}">Montar Carregamentos</a>
+    {% endif %}
+
+    {% if pode.ACOMPANHAR %}
+    <a class="btn-acompanhar" href="{{ url_for('logistica.acompanhar_carregamentos') }}">Acompanhar Carregamentos</a>
     {% endif %}
 
     {% if pode.PRECO_COMPRA %}

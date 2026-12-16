@@ -76,7 +76,8 @@ def menu_logistica():
     pode = {
         "DESPESAS": _pode_despesas_algum(),
         # botão Carregamentos: abre com Montar Carregamentos ou Informar Preço de Compra
-        "CARREGAMENTOS": _pode("CARREGAMENTOS") or _pode_preco_compra(),
+        "CARREGAMENTOS": (_pode("CARREGAMENTOS") or _pode("ACOMPANHAR_CARREGAMENTOS")
+                          or _pode_preco_compra()),
         "CONFIGURACOES": _pode("CONFIGURACOES"),
     }
     return render_template(
@@ -97,9 +98,11 @@ def _pode_preco_compra():
 @logistica_bp.route("/carregamentos/menu")
 @permissao_obrigatoria("LOGISTICA", "MENU")
 def menu_carregamentos():
-    """Submenu Carregamentos: Montar Carregamentos e Informar Preço de Compra.
-    Sem permissão nova: abre com qualquer uma das duas."""
-    pode = {"CARREGAMENTOS": _pode("CARREGAMENTOS"), "PRECO_COMPRA": _pode_preco_compra()}
+    """Submenu Carregamentos: Montar, Acompanhar e Informar Preço de Compra.
+    Abre com qualquer uma das três."""
+    pode = {"CARREGAMENTOS": _pode("CARREGAMENTOS"),
+            "ACOMPANHAR": _pode("ACOMPANHAR_CARREGAMENTOS"),
+            "PRECO_COMPRA": _pode_preco_compra()}
     if not any(pode.values()):
         flash("Você não tem acesso a Carregamentos.", "error")
         return redirect(url_for("logistica.menu_logistica"))
@@ -577,7 +580,7 @@ def carregamento_form(id_carregamento=None):
     return _tela_carregamento(id_carregamento)
 
 
-def _tela_carregamento(id_carregamento, erros=None):
+def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False):
     cod_empresa = _empresa()
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -591,7 +594,8 @@ def _tela_carregamento(id_carregamento, erros=None):
             cabecalho = cur.fetchone()
             if not cabecalho:
                 flash("Carregamento não encontrado.", "error")
-                return redirect(url_for("logistica.carregamentos"))
+                return redirect(url_for("logistica.acompanhar_carregamentos" if somente_leitura
+                                        else "logistica.carregamentos"))
             itens = _itens_do_carregamento(cur, id_carregamento)
             if cabecalho.get("fechado_em"):
                 cabecalho["fechado_em_br"] = _utc_para_br(cabecalho["fechado_em"]).strftime("%d/%m/%Y às %H:%M")
@@ -658,6 +662,7 @@ def _tela_carregamento(id_carregamento, erros=None):
         precos = _precos_na_data(cur, cod_empresa, data_pedido)
         codigos_postos = _codigos_postos(cur, cod_empresa)
         conjuntos = _conjuntos_veiculo_motorista(cur, cod_empresa)
+        historico = _historico_estagios(cur, id_carregamento) if id_carregamento else []
 
     finally:
         cur.close()
@@ -681,7 +686,12 @@ def _tela_carregamento(id_carregamento, erros=None):
         conjuntos=conjuntos,
         erros=erros or [],
         id_carregamento=id_carregamento,
-        url_voltar=url_for("logistica.carregamentos"),
+        somente_leitura=somente_leitura,
+        estagios=ESTAGIOS_CARREGAMENTO,
+        historico_estagios=historico,
+        pode_estagio=somente_leitura and _pode("ACOMPANHAR_CARREGAMENTOS"),
+        url_voltar=url_for("logistica.acompanhar_carregamentos" if somente_leitura
+                           else "logistica.carregamentos"),
     )
 
 
@@ -1013,6 +1023,176 @@ def excluir_carregamento(id_carregamento):
         cur.close()
         conn.close()
     return redirect(url_for("logistica.carregamentos"))
+
+
+# ------------------------------------------------------------------
+# ACOMPANHAR CARREGAMENTOS — consulta + estágio
+# ------------------------------------------------------------------
+
+# O estágio é por onde a carga anda depois de montada; não é a situação
+# (ABERTO/FECHADO), que é da montagem. Só carregamento fechado muda de estágio.
+ESTAGIOS_CARREGAMENTO = [
+    (1, "Lançado"), (2, "Pago"), (3, "Liberado"), (4, "Carregando"),
+    (5, "Em trânsito"), (6, "Entregue"), (7, "Finalizado"),
+]
+NOMES_ESTAGIO = dict(ESTAGIOS_CARREGAMENTO)
+
+
+def _historico_estagios(cur, id_carregamento):
+    cur.execute("""
+        SELECT estagio_anterior, estagio, nome_usuario, criado_em
+        FROM logistica_carregamentos_estagios
+        WHERE id_carregamento = %s
+        ORDER BY criado_em DESC, id_carregamento_estagio DESC
+    """, (id_carregamento,))
+    return [
+        {"de": NOMES_ESTAGIO.get(r["estagio_anterior"], "—"),
+         "para": NOMES_ESTAGIO.get(r["estagio"], "?"), "estagio": r["estagio"],
+         "nome": r["nome_usuario"] or "",
+         "quando": _utc_para_br(r["criado_em"]).strftime("%d/%m/%Y %H:%M")}
+        for r in cur.fetchall()
+    ]
+
+
+@logistica_bp.route("/carregamentos/acompanhar")
+@permissao_obrigatoria("LOGISTICA", "ACOMPANHAR_CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
+def acompanhar_carregamentos():
+    cod_empresa = _empresa()
+    hoje = _hoje_br()
+    try:
+        ano = int(request.args.get("ano") or hoje.year)
+        mes = int(request.args.get("mes") or hoje.month)
+    except ValueError:
+        ano, mes = hoje.year, hoje.month
+    estagio = _inteiro(request.args.get("estagio") or "")
+    if estagio not in NOMES_ESTAGIO:
+        estagio = None
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        filtro_estagio = "AND c.estagio = %s" if estagio else ""
+        params = [cod_empresa, ano, mes] + ([estagio] if estagio else [])
+        cur.execute(f"""
+            SELECT
+                c.id_carregamento, c.numero, c.data_pedido, c.data_carregamento, c.situacao,
+                c.estagio, c.estagio_em, c.nome_estagio,
+                m.nome AS motorista, f.nome_fornecedor AS distribuidora,
+                ca.placa AS placa_carreta, cv.placa AS placa_cavalo,
+                COALESCE(SUM(i.quantidade), 0) AS volume,
+                COALESCE(SUM(i.quantidade * i.preco_unitario), 0) AS valor,
+                COUNT(DISTINCT i.cod_filial) AS qtd_postos
+            FROM logistica_carregamentos c
+            LEFT JOIN logistica_motoristas m ON m.id_motorista = c.id_motorista
+            LEFT JOIN fornecedores_combustiveis f ON f.id_fornecedor = c.id_fornecedor
+            LEFT JOIN logistica_carretas ca ON ca.id_carreta = c.id_carreta
+            LEFT JOIN logistica_cavalos cv ON cv.id_cavalo = c.id_cavalo
+            LEFT JOIN logistica_carregamentos_itens i ON i.id_carregamento = c.id_carregamento
+            WHERE c.cod_empresa = %s
+              AND EXTRACT(YEAR FROM c.data_pedido) = %s
+              AND EXTRACT(MONTH FROM c.data_pedido) = %s
+              {filtro_estagio}
+            GROUP BY c.id_carregamento, m.nome, f.nome_fornecedor, ca.placa, cv.placa
+            ORDER BY c.data_pedido DESC, c.numero DESC
+        """, params)
+        lista = cur.fetchall() or []
+        for c in lista:
+            c["estagio_em_br"] = (_utc_para_br(c["estagio_em"]).strftime("%d/%m/%Y %H:%M")
+                                  if c["estagio_em"] else "")
+
+        # carregamentos fechados ainda não finalizados, de qualquer mês, por estágio
+        cur.execute("""
+            SELECT estagio, COUNT(*) AS qtd
+            FROM logistica_carregamentos
+            WHERE cod_empresa = %s AND situacao = 'FECHADO' AND estagio < 7
+            GROUP BY estagio
+        """, (cod_empresa,))
+        em_andamento = {r["estagio"]: r["qtd"] for r in cur.fetchall()}
+    finally:
+        cur.close()
+        conn.close()
+
+    return render_template(
+        "logistica/acompanhar_carregamentos.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        carregamentos=lista,
+        em_andamento=em_andamento,
+        estagios=ESTAGIOS_CARREGAMENTO,
+        estagio=estagio,
+        ano=ano,
+        mes=mes,
+        anos=list(range(hoje.year - 2, hoje.year + 2)),
+        total_volume=sum(float(c["volume"]) for c in lista),
+        total_valor=sum(float(c["valor"] or 0) for c in lista),
+        url_voltar=url_for("logistica.menu_carregamentos"),
+    )
+
+
+@logistica_bp.route("/carregamentos/acompanhar/<int:id_carregamento>")
+@permissao_obrigatoria("LOGISTICA", "ACOMPANHAR_CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
+def acompanhar_carregamento(id_carregamento):
+    """A mesma tela de Montar, só leitura, com o estágio."""
+    return _tela_carregamento(id_carregamento, somente_leitura=True)
+
+
+@logistica_bp.route("/api/carregamentos/<int:id_carregamento>/estagio", methods=["POST"])
+@permissao_obrigatoria("LOGISTICA", "ACOMPANHAR_CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
+def mudar_estagio_carregamento(id_carregamento):
+    """Muda o estágio (para a frente ou para trás, para corrigir) e grava o
+    histórico. Só carregamento fechado: aberto ainda está sendo montado."""
+    dados = request.get_json(silent=True) or {}
+    novo = _inteiro(str(dados.get("estagio") or ""))
+    if novo not in NOMES_ESTAGIO:
+        return {"ok": False, "erro": "Estágio inválido."}, 400
+
+    cod_empresa = _empresa()
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("""
+            SELECT numero, situacao, estagio FROM logistica_carregamentos
+            WHERE id_carregamento = %s AND cod_empresa = %s
+            FOR UPDATE
+        """, (id_carregamento, cod_empresa))
+        cab = cur.fetchone()
+        if not cab:
+            conn.rollback()
+            return {"ok": False, "erro": "Carregamento não encontrado."}, 404
+        if cab["situacao"] != "FECHADO":
+            conn.rollback()
+            return {"ok": False, "erro": f"O carregamento nº {cab['numero']} ainda está aberto: "
+                                         "só muda de estágio depois de fechado."}, 409
+        if cab["estagio"] == novo:
+            conn.rollback()
+            return {"ok": True, "estagio": novo, "sem_mudanca": True}
+
+        nome = session.get("nome_usuario", "")
+        cur.execute("""
+            UPDATE logistica_carregamentos
+            SET estagio = %s, estagio_em = NOW(), id_usuario_estagio = %s,
+                nome_estagio = %s, atualizado_em = NOW()
+            WHERE id_carregamento = %s
+            RETURNING estagio_em
+        """, (novo, session.get("id_usuario"), nome, id_carregamento))
+        quando = cur.fetchone()["estagio_em"]
+        cur.execute("""
+            INSERT INTO logistica_carregamentos_estagios
+                (cod_empresa, id_carregamento, estagio_anterior, estagio, id_usuario, nome_usuario)
+            VALUES (%s, %s, %s, %s, %s, %s)
+        """, (cod_empresa, id_carregamento, cab["estagio"], novo, session.get("id_usuario"), nome))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+    return {
+        "ok": True, "estagio": novo, "nome_estagio": NOMES_ESTAGIO[novo],
+        "anterior": NOMES_ESTAGIO.get(cab["estagio"], ""),
+        "quando": _utc_para_br(quando).strftime("%d/%m/%Y %H:%M"), "nome": nome,
+    }
 
 
 @logistica_bp.route("/api/precos-compra")

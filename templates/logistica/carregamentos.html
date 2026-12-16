@@ -22,6 +22,7 @@
   th, td { border: 1px solid #dcdcdc; padding: 8px 10px; white-space: nowrap; }
   th { background: #e0f2f1; text-align: left; }
   .num { text-align: right; }
+  th.col-sit, td.col-sit { width: 1%; padding: 8px 4px; text-align: center; font-size: 13px; }
   tbody tr:hover td { background: #f5fbfb; cursor: pointer; }
   tfoot td { font-weight: 800; background: #fff8c5; }
   .vazio { color: #666; padding: 20px; text-align: center; }
@@ -72,7 +73,7 @@
     <thead>
       <tr>
         <th>Nº</th>
-        <th>Situação</th>
+        <th class="col-sit" title="Situação: 🔒 fechado · vazio = aberto">🔒</th>
         <th>Data do pedido</th>
         <th>Carregamento</th>
         <th>Distribuidora</th>
@@ -87,7 +88,7 @@
       {% for c in carregamentos %}
       <tr onclick="window.location='{{ url_for('logistica.carregamento_form', id_carregamento=c.id_carregamento) }}'">
         <td><strong>{{ c.numero }}</strong></td>
-        <td><span class="sit {{ c.situacao }}">{{ '🔒 Fechado' if c.situacao == 'FECHADO' else 'Aberto' }}</span></td>
+        <td class="col-sit" title="{{ 'Fechado' if c.situacao == 'FECHADO' else 'Aberto' }}">{{ '🔒' if c.situacao == 'FECHADO' }}</td>
         <td>{{ c.data_pedido.strftime('%d/%m/%Y') }}</td>
         <td>{{ c.data_carregamento.strftime('%d/%m/%Y') if c.data_carregamento else '—' }}</td>
         <td>{{ c.distribuidora or '—' }}</td>
