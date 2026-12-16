@@ -30,13 +30,55 @@
   .grade .cnpj { color: #444; white-space: nowrap; font-size: 13px; }
   .grade .total-linha { font-weight: 700; white-space: nowrap; }
   .grade .origem-preco { font-size: 11px; color: #777; display: block; text-align: right; }
-  .grade .manual { background: #fff8e1; }
+  .grade input.preco-dia { background: #f3f6f9; border-color: #e1e6eb; color: #222; cursor: default; }
+  .grade .origem-preco.sem-preco { color: #c62828; font-weight: 700; }
   .grade tfoot td { font-weight: 800; background: #fff8c5; }
   .btn-rem { border: none; background: none; color: #b00020; font-size: 20px; cursor: pointer; }
+  /* campo errado: barra a gravação até ser corrigido ou a linha ser removida */
+  .grade .com-erro, .campo .com-erro { border: 2px solid #c62828 !important; background: #fdeaea !important; }
+  .grade tr.linha-erro td.idx { background: #c62828; color: #fff; font-weight: 800; }
+  .grade select:disabled, .grade input:disabled { background: #f3f3f3; color: #999; }
+  .btn-add:disabled { opacity: .4; cursor: not-allowed; }
+  .aviso-dist {
+    background: #fff8e1; border: 1px solid #f0c36d; color: #7a5300; border-radius: 8px;
+    padding: 10px 14px; margin-bottom: 12px; font-weight: 600;
+  }
+  .caixa-erros {
+    background: #fdeaea; color: #9f2f2f; border: 2px solid #c62828; border-radius: 10px;
+    padding: 12px 16px; margin-bottom: 18px; font-size: 14px;
+  }
+  /* conjunto sugerido: livre para alterar */
+  .campo select.sugerido { background: #eef7ee; border-color: #81c784; }
+  .dica-conjunto {
+    grid-column: 1 / -1; font-size: 13px; color: #2e7d32; background: #eef7ee;
+    border: 1px dashed #81c784; border-radius: 8px; padding: 6px 10px;
+  }
+  .faixa-situacao {
+    border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 14px;
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  }
+  .faixa-situacao.aberto { background: #e3f2fd; border: 1px solid #90caf9; color: #0d47a1; }
+  .faixa-situacao.fechado { background: #e6f4ea; border: 2px solid #2d7d46; color: #1e6b34; font-weight: 600; }
+  .btn-reabrir {
+    padding: 6px 14px; border-radius: 8px; border: 1px solid #b26a00; background: #fff;
+    color: #b26a00; font-weight: 700; cursor: pointer;
+  }
+  form.fechado .btn-rem, form.fechado .btn-add, form.fechado .origem-preco { display: none; }
+  form.fechado input:disabled, form.fechado select:disabled { background: #f7f7f7; color: #222; opacity: 1; }
+  .status-rascunho {
+    position: fixed; right: 18px; bottom: 18px; z-index: 50; padding: 8px 14px; border-radius: 10px;
+    font-size: 13px; font-weight: 700; box-shadow: 0 3px 10px rgba(0,0,0,.15); display: none;
+  }
+  .status-rascunho.salvando { display: block; background: #fff8e1; color: #7a5300; border: 1px solid #f0c36d; }
+  .status-rascunho.salvo { display: block; background: #e6f4ea; color: #1e6b34; border: 1px solid #b7dfc2; }
+  .status-rascunho.erro { display: block; background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; }
+  .caixa-erros strong { display: block; font-size: 16px; margin-bottom: 6px; }
+  .caixa-erros ul { margin: 0; padding-left: 20px; }
 
   .btn { padding: 10px 18px; border-radius: 10px; border: none; font-weight: 700; cursor: pointer; font-size: 15px; }
   .btn-add { background: #e0f2f1; color: #0e7490; border: 1px solid #0e7490; margin-top: 10px; }
   .btn-salvar { background: #2d7d46; color: #fff; }
+  .btn-excluir:disabled { opacity: .45; cursor: not-allowed; }
   .btn-imprimir { background: #1565c0; color: #fff; }
   .btn-excluir { background: #fff; color: #b00020; border: 1px solid #b00020; }
   .acoes { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
@@ -56,15 +98,44 @@
   .flash-success { background: #e6f4ea; color: #1e6b34; border: 1px solid #b7dfc2; }
   .flash-error { background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; }
 
+  /* ---------- folha de impressão (montada por montarImpressao) ---------- */
+  #folha-impressao { display: none; }
+  @page { size: A4 landscape; margin: 10mm; }
   @media print {
-    body * { visibility: hidden; }
-    #bloco-resumo, #bloco-resumo * { visibility: visible; }
-    #bloco-resumo { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none; border: none; }
-    #alerta-capacidade { display: none; }
+    /* a folha é filha direta do body (montarImpressao a move para lá):
+       todo o resto some e não ocupa páginas */
+    body > *:not(#folha-impressao) { display: none !important; }
+    #folha-impressao { display: block; }
+    html, body { background: #fff !important; margin: 0 !important; padding: 0 !important; }
   }
+  #folha-impressao { font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 11px;
+                     -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .fi-topo { display: flex; justify-content: space-between; align-items: flex-end;
+             border-bottom: 3px solid #0e7490; padding-bottom: 6px; margin-bottom: 10px; }
+  .fi-titulo { font-size: 22px; font-weight: 800; color: #0e7490; }
+  .fi-empresa { font-size: 13px; font-weight: 700; }
+  .fi-rascunho { color: #c62828; font-weight: 800; font-size: 13px; border: 2px solid #c62828;
+                 padding: 3px 8px; border-radius: 6px; }
+  .fi-cab { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 14px; margin-bottom: 12px;
+            border: 1px solid #cfd8dc; border-radius: 6px; padding: 8px 10px; background: #f7fafb; }
+  .fi-cab div span { display: block; font-size: 9px; text-transform: uppercase; color: #607d8b; font-weight: 700; }
+  .fi-cab div strong { font-size: 12px; }
+  .fi-secao { font-size: 13px; font-weight: 800; color: #0e7490; margin: 10px 0 4px; }
+  #folha-impressao table { border-collapse: collapse; width: 100%; }
+  #folha-impressao th, #folha-impressao td { border: 1px solid #b0bec5; padding: 4px 6px; }
+  #folha-impressao th { background: #e0f2f1; text-align: left; font-size: 10px; }
+  #folha-impressao td.n, #folha-impressao th.n { text-align: right; white-space: nowrap; }
+  #folha-impressao tfoot td { font-weight: 800; background: #fff8c5; }
+  #folha-impressao tr { page-break-inside: avoid; }
+  .fi-duas { display: grid; grid-template-columns: 3fr 2fr; gap: 14px; align-items: start; }
+  .fi-alerta { margin-top: 6px; font-weight: 700; }
+  .fi-alerta.erro { color: #c62828; }
+  .fi-assinaturas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 30px; margin-top: 36px; }
+  .fi-assinaturas div { border-top: 1px solid #333; text-align: center; padding-top: 4px; font-size: 10px; }
+  .fi-rodape { margin-top: 14px; font-size: 9px; color: #777; text-align: right; }
 </style>
 
-<div class="pagina-titulo">{% if cab %}Carregamento nº {{ cab.numero }}{% else %}Novo Carregamento{% endif %}</div>
+<div class="pagina-titulo">{% if cab and cab.numero %}Carregamento nº {{ cab.numero }}{% else %}Novo Carregamento{% endif %}</div>
 <div class="empresa"><strong>Empresa:</strong> {{ nome_empresa }}</div>
 
 {% with messages = get_flashed_messages(with_categories=true) %}
@@ -73,19 +144,37 @@
   {% endfor %}
 {% endwith %}
 
-<form method="post" id="form-carga">
+{% if fechado %}
+<div class="faixa-situacao fechado">
+  <span>🔒 Carregamento <strong>fechado</strong>{% if cab.fechado_em_br %} em {{ cab.fechado_em_br }}{% endif %}{% if cab.nome_fechamento %} por {{ cab.nome_fechamento }}{% endif %} — nada se altera.</span>
+  <form method="post" action="{{ url_for('logistica.reabrir_carregamento', id_carregamento=cab.id_carregamento) }}"
+        onsubmit="return confirmarEnvio(this, 'Reabrir o carregamento nº {{ cab.numero }}? Ele volta a ser alterado e precisa ser fechado de novo.');">
+    <button type="submit" class="btn-reabrir">Reabrir carregamento</button>
+  </form>
+</div>
+{% else %}
+<div class="faixa-situacao aberto">
+  <span>✎ Carregamento <strong>aberto</strong>: cada alteração é salva sozinha. Quando estiver tudo certo, use <strong>Fechar carregamento</strong>.</span>
+</div>
+{% endif %}
+
+<div class="status-rascunho" id="status-rascunho"></div>
+
+<form method="post" id="form-carga" novalidate{% if fechado %} class="fechado"{% endif %}>
+
+  <div id="caixa-erros" class="caixa-erros" style="display:none"></div>
 
   <div class="bloco">
     <h3>Cabeçalho</h3>
     <div class="cabecalho">
       <div class="campo">
         <label>Nº do carregamento</label>
-        <div class="numero-carga">{{ cab.numero if cab else 'gerado ao salvar' }}</div>
+        <div class="numero-carga">{{ cab.numero if cab and cab.numero else 'gerado ao começar a digitar' }}</div>
       </div>
       <div class="campo">
         <label>Data do pedido</label>
         <input type="date" name="data_pedido" id="data_pedido" value="{{ data_pedido }}" required>
-        <div class="dica">Define o preço de compra sugerido</div>
+        <div class="dica">O valor unitário é o preço de compra deste dia</div>
       </div>
       <div class="campo">
         <label>Data do carregamento</label>
@@ -132,6 +221,7 @@
           {% endfor %}
         </select>
       </div>
+      <div class="dica-conjunto" id="dica-conjunto" style="display:none"></div>
       <div class="campo" style="grid-column: span 2;">
         <label>Observação</label>
         <input type="text" name="observacao" value="{{ cab.observacao if cab and cab.observacao else '' }}">
@@ -141,6 +231,9 @@
 
   <div class="bloco">
     <h3>Composição do carregamento</h3>
+    <div id="aviso-distribuidora" class="aviso-dist" style="display:none">
+      Selecione a <strong>distribuidora</strong> no cabeçalho para começar a montar a composição.
+    </div>
     <div class="grade-wrap">
       <table class="grade">
         <colgroup>
@@ -165,17 +258,19 @@
         </tfoot>
       </table>
     </div>
-    <button type="button" class="btn btn-add" onclick="novaLinha()">+ Linha</button>
+    <button type="button" class="btn btn-add" id="btn-add-linha" onclick="novaLinha(); agendarSalvar()">+ Linha</button>
   </div>
 
   <div class="acoes">
-    <button type="submit" class="btn btn-salvar">Salvar carregamento</button>
-    <button type="button" class="btn btn-imprimir" onclick="window.print()">Imprimir resumo</button>
+    {% if not fechado %}
+    <button type="button" class="btn btn-salvar" onclick="fecharCarregamento()">🔒 Fechar carregamento</button>
+    {% endif %}
+    <button type="button" class="btn btn-imprimir" onclick="imprimirCarregamento()">🖨 Imprimir carregamento</button>
   </div>
 </form>
 
 <div class="bloco" id="bloco-resumo">
-  <h3>Resumo da carga{% if cab %} — nº {{ cab.numero }}{% endif %}</h3>
+  <h3>Resumo da carga{% if cab and cab.numero %} — nº {{ cab.numero }}{% endif %}</h3>
   <div class="resumo-topo">
     <div><span>Distribuidora:</span> <strong id="r-distribuidora">—</strong></div>
     <div><span>Motorista:</span> <strong id="r-motorista">—</strong></div>
@@ -195,12 +290,17 @@
   <div id="alerta-capacidade"></div>
 </div>
 
-{% if cab %}
-<form method="post" action="{{ url_for('logistica.excluir_carregamento', id_carregamento=cab.id_carregamento) }}"
-      onsubmit="return confirmarEnvio(this, 'Excluir o carregamento nº {{ cab.numero }}?');">
-  <button type="submit" class="btn btn-excluir">Excluir carregamento</button>
+{% if not fechado %}
+<form method="post" id="form-excluir" action="{{ url_for('logistica.excluir_carregamento', id_carregamento=cab.id_carregamento) if cab else '' }}"
+      {% if not cab %}style="display:none"{% endif %}
+      onsubmit="return confirmarEnvio(this, 'Excluir o carregamento nº ' + NUMERO_CARREGAMENTO + '?');">
+  <button type="submit" class="btn btn-excluir" id="btn-excluir">Excluir carregamento</button>
+  <span class="dica" id="dica-excluir"></span>
 </form>
 {% endif %}
+<form method="post" id="form-fechar" style="display:none"></form>
+
+<div id="folha-impressao"></div>
 
 <script>
 const POSTOS = {{ postos | tojson }};
@@ -209,6 +309,16 @@ const CARRETAS = {{ carretas | tojson }};
 const ITENS = {{ itens | tojson }};
 const URL_PRECOS = "{{ url_for('logistica.api_precos_compra') }}";
 let PRECOS = {{ precos | tojson }};
+// {id_fornecedor: {cod_filial: codigo}} — Configurações → Códigos dos Postos
+const CODIGOS = {{ codigos_postos | tojson }};
+// Erros devolvidos pelo servidor ao recusar a gravação: {linha, campo, msg}
+const ERROS_SERVIDOR = {{ erros | tojson }};
+let tentouSalvar = ERROS_SERVIDOR.length > 0;
+const URL_SALVAR = "{{ url_for('logistica.api_salvar_carregamento') }}";
+const FECHADO = {{ fechado | tojson }};
+let ID_CARREGAMENTO = {{ id_carregamento | tojson }};
+// Conjunto carreta × cavalo × motorista do carregamento mais recente de cada um
+const CONJUNTOS = {{ conjuntos | tojson }};
 
 // ---------- números pt-BR ----------
 function paraNumero(texto) {
@@ -254,7 +364,7 @@ function novaLinha(item) {
     <td class="cnpj"></td>
     <td><select name="item_produto">${opcoes(PRODUTOS, item.cod_produto, p => p.nome)}</select></td>
     <td class="num"><input name="item_quantidade" inputmode="numeric" value="${item.quantidade ? fmt(item.quantidade, 0) : ""}"></td>
-    <td class="num"><input name="item_preco" inputmode="decimal" value="${item.preco_unitario != null ? fmtPreco(item.preco_unitario) : ""}">
+    <td class="num"><input name="item_preco" readonly tabindex="-1" class="preco-dia" title="Preço de compra do dia do pedido (Informar Preço de Compra)">
         <span class="origem-preco"></span></td>
     <td class="num total-linha"></td>
     <td><input name="item_codigo" value="${esc(item.codigo || "")}" style="text-transform:uppercase" placeholder="E99-16"></td>
@@ -266,38 +376,132 @@ function novaLinha(item) {
   const inQtd = tr.querySelector('[name="item_quantidade"]');
   const inPreco = tr.querySelector('[name="item_preco"]');
 
-  // Linha que já veio do banco tem preço escolhido: não é sobrescrita pela sugestão
-  if (item.preco_unitario != null) marcarManual(inPreco, true);
-
-  selPosto.addEventListener("change", recalcular);
+  const inCodigo = tr.querySelector('[name="item_codigo"]');
+  // Código que veio do banco e é igual ao do cadastro conta como sugerido (pode ser trocado sozinho)
+  if (inCodigo.value && inCodigo.value === codigoCadastrado(selPosto.value)) inCodigo.dataset.auto = inCodigo.value;
+  inCodigo.addEventListener("input", () => { inCodigo.dataset.auto = ""; });
+  selPosto.addEventListener("change", () => { sugerirCodigo(tr); recalcular(); });
   selProduto.addEventListener("change", () => { sugerirPreco(tr); recalcular(); });
   inQtd.addEventListener("input", () => {
     inQtd.value = inQtd.value.replace(/\D/g, "").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
     recalcular();
   });
-  inPreco.addEventListener("input", () => { marcarManual(inPreco, true); recalcular(); });
-  inPreco.addEventListener("blur", () => { if (inPreco.value.trim()) inPreco.value = fmtPreco(paraNumero(inPreco.value)); });
-  tr.querySelector(".btn-rem").addEventListener("click", () => { tr.remove(); recalcular(); });
+  tr.querySelector(".btn-rem").addEventListener("click", () => {
+    tr.remove(); recalcular(); agendarSalvar();
+    if (tentouSalvar) mostrarErros(validarCarga());
+  });
+  if (FECHADO || !document.getElementById("id_fornecedor").value)
+    tr.querySelectorAll("input, select, button").forEach(el => { el.disabled = true; });
 
-  if (item.preco_unitario == null) sugerirPreco(tr);
+  // aberto: o preço é sempre o do dia do pedido; fechado: o que foi gravado ao fechar
+  if (FECHADO) inPreco.value = item.preco_unitario ? fmtPreco(item.preco_unitario) : "";
+  else sugerirPreco(tr);
+  if (!item.codigo) sugerirCodigo(tr);
   recalcular();
   return tr;
 }
 
-function marcarManual(input, manual) {
-  input.dataset.manual = manual ? "1" : "";
-  input.classList.toggle("manual", manual && !!input.dataset.sugerido && paraNumero(input.value) !== Number(input.dataset.sugerido));
+function codigoCadastrado(codFilial) {
+  const dist = document.getElementById("id_fornecedor").value;
+  return ((CODIGOS[dist] || {})[codFilial]) || "";
 }
 
+// Preenche o código do posto na distribuidora escolhida. Não sobrescreve o que
+// foi digitado à mão: só troca campo vazio ou o que ele mesmo preencheu.
+function sugerirCodigo(tr) {
+  const inCodigo = tr.querySelector('[name="item_codigo"]');
+  if (inCodigo.value && inCodigo.value !== inCodigo.dataset.auto) return;
+  const cod = codigoCadastrado(tr.querySelector('[name="item_filial"]').value);
+  inCodigo.value = cod;
+  inCodigo.dataset.auto = cod;
+}
+
+// Sem distribuidora a composição não começa: o preço e o código do posto dependem dela.
+function travarComposicao() {
+  if (FECHADO) return;
+  const semDist = !document.getElementById("id_fornecedor").value;
+  corpo.querySelectorAll("input, select, button").forEach(el => { el.disabled = semDist; });
+  document.getElementById("btn-add-linha").disabled = semDist;
+  document.getElementById("aviso-distribuidora").style.display = semDist ? "" : "none";
+  if (!semDist && !corpo.querySelector("tr")) novaLinha();
+}
+
+// ---------- validação: a mesma regra de _validar_fechamento ----------
+const CAMPO_LINHA = {
+  posto: '[name="item_filial"]', produto: '[name="item_produto"]',
+  quantidade: '[name="item_quantidade"]', preco: '[name="item_preco"]', codigo: '[name="item_codigo"]',
+};
+
+function nomeProduto(cod) {
+  const p = PRODUTOS.find(x => String(x.cod) === String(cod));
+  return p ? p.nome : cod;
+}
+
+function validarCarga() {
+  const erros = [];
+  const erro = (msg, linha, campo) => erros.push({ linha, campo, msg });
+  const val = id => document.getElementById(id).value;
+  const dist = val("id_fornecedor");
+
+  if (!val("data_pedido")) erro("Informe a data do pedido.", null, "data_pedido");
+  if (!val("data_carregamento")) erro("Informe a data do carregamento.", null, "data_carregamento");
+  [["id_carreta", "a carreta"], ["id_cavalo", "o cavalo"], ["id_motorista", "o motorista"],
+   ["id_fornecedor", "a distribuidora"]].forEach(([id, rot]) => { if (!val(id)) erro("Escolha " + rot + ".", null, id); });
+
+  const linhas = [...corpo.querySelectorAll("tr")];
+  if (!linhas.length) erro("A composição não tem nenhuma linha.");
+  linhas.forEach((tr, i) => {
+    const n = i + 1;
+    const q = sel => tr.querySelector(sel).value.trim();
+    const posto = q(CAMPO_LINHA.posto);
+    if (!dist) erro(`Linha ${n}: escolha a distribuidora antes do posto.`, n, "posto");
+    else if (!posto) erro(`Linha ${n}: escolha o posto.`, n, "posto");
+    if (!q(CAMPO_LINHA.produto)) erro(`Linha ${n}: escolha o produto.`, n, "produto");
+    const qtd = paraNumero(q(CAMPO_LINHA.quantidade).replace(/\./g, ""));
+    if (!(qtd > 0)) erro(`Linha ${n}: informe a quantidade.`, n, "quantidade");
+    const produto = q(CAMPO_LINHA.produto);
+    if (produto && !PRECOS[produto]) erro(`Linha ${n}: não há preço de compra de ${nomeProduto(produto)} em ${dataBR(val("data_pedido"))} — informe em Carregamentos → Informar Preço de Compra.`, n, "preco");
+    if (dist && posto) {
+      const cadastrado = codigoCadastrado(posto);
+      const codigo = q(CAMPO_LINHA.codigo).toUpperCase();
+      if (!cadastrado) erro(`Linha ${n}: o posto não tem código cadastrado nesta distribuidora (Configurações de Logística → Códigos dos Postos).`, n, "codigo");
+      else if (codigo !== cadastrado) erro(`Linha ${n}: o código deste posto na distribuidora é ${cadastrado}.`, n, "codigo");
+    }
+  });
+  return erros;
+}
+
+function mostrarErros(erros) {
+  document.querySelectorAll(".com-erro").forEach(el => { el.classList.remove("com-erro"); el.title = ""; });
+  corpo.querySelectorAll("tr").forEach(tr => tr.classList.remove("linha-erro"));
+  const linhas = [...corpo.querySelectorAll("tr")];
+  erros.forEach(e => {
+    let el = null;
+    if (e.linha && linhas[e.linha - 1]) {
+      linhas[e.linha - 1].classList.add("linha-erro");
+      el = e.campo && linhas[e.linha - 1].querySelector(CAMPO_LINHA[e.campo]);
+    } else if (e.campo) {
+      el = document.getElementById(e.campo);
+    }
+    if (el) { el.classList.add("com-erro"); el.title = e.msg; }
+  });
+  const caixa = document.getElementById("caixa-erros");
+  if (!erros.length) { caixa.style.display = "none"; caixa.innerHTML = ""; return; }
+  caixa.innerHTML = `<strong>O carregamento não pode ser fechado: corrija o que está em vermelho ou remova a linha (×). O que foi digitado continua salvo.</strong>
+    <ul>${erros.map(e => "<li>" + esc(e.msg) + "</li>").join("")}</ul>`;
+  caixa.style.display = "";
+}
+
+// O valor unitário é obrigatoriamente o preço de compra do DIA do pedido
+// (Informar Preço de Compra). Não se digita nem se herda de dia anterior.
 function sugerirPreco(tr) {
   const cod = tr.querySelector('[name="item_produto"]').value;
   const inPreco = tr.querySelector('[name="item_preco"]');
   const origem = tr.querySelector(".origem-preco");
   const p = PRECOS[cod];
-  inPreco.dataset.sugerido = p ? p.preco : "";
-  origem.textContent = p ? "compra de " + p.data : (cod ? "sem preço cadastrado" : "");
-  if (inPreco.dataset.manual === "1") { marcarManual(inPreco, true); return; }
   inPreco.value = p ? fmtPreco(p.preco) : "";
+  origem.textContent = cod && !p ? "sem preço no dia" : "";
+  origem.classList.toggle("sem-preco", !!(cod && !p));
 }
 
 function recalcular() {
@@ -366,6 +570,283 @@ function montarResumo(porPosto, totQtd, totValor) {
   }
 }
 
+// ---------- impressão: a folha sai do jeito que a tela está ----------
+let NUMERO_CARREGAMENTO = {{ (cab.numero if cab and cab.numero else none) | tojson }};
+const NOME_EMPRESA = {{ nome_empresa | tojson }};
+const NOME_USUARIO = {{ session.get('nome_usuario', '') | tojson }};
+
+function montarImpressao() {
+  const val = id => document.getElementById(id).value;
+  const carreta = CARRETAS.find(c => String(c.id) === val("id_carreta"));
+  const selMot = document.getElementById("id_motorista");
+  const cpf = selMot.value ? selMot.options[selMot.selectedIndex].dataset.cpf : "";
+  const dist = textoSelecionado("id_fornecedor");
+  const naoSalvo = !FECHADO;
+
+  let totQtd = 0, totValor = 0;
+  const porPosto = {};
+  const linhas = [...corpo.querySelectorAll("tr")].map((tr, i) => {
+    const codPosto = tr.querySelector('[name="item_filial"]').value;
+    const posto = POSTOS.find(p => String(p.cod) === codPosto);
+    const selProd = tr.querySelector('[name="item_produto"]');
+    const qtd = paraNumero(tr.querySelector('[name="item_quantidade"]').value.replace(/\./g, ""));
+    const preco = paraNumero(tr.querySelector('[name="item_preco"]').value);
+    const valor = qtd * preco;
+    const codigo = tr.querySelector('[name="item_codigo"]').value.toUpperCase();
+    totQtd += qtd; totValor += valor;
+    if (posto) {
+      porPosto[codPosto] = porPosto[codPosto] || { posto, codigo, qtd: 0, valor: 0 };
+      porPosto[codPosto].qtd += qtd; porPosto[codPosto].valor += valor;
+    }
+    return `<tr><td class="n">${i + 1}</td>
+      <td>${posto ? esc(posto.cod + " - " + posto.nome) : "—"}</td>
+      <td>${posto ? esc(posto.cnpj || "sem CNPJ") : ""}</td>
+      <td>${selProd.value ? esc(selProd.options[selProd.selectedIndex].text) : "—"}</td>
+      <td class="n">${qtd ? fmt(qtd, 0) : ""}</td>
+      <td class="n">${preco ? fmtPreco(preco) : ""}</td>
+      <td class="n">${valor ? fmt(valor, 2) : ""}</td>
+      <td>${esc(codigo)}</td></tr>`;
+  }).join("");
+
+  const resumo = Object.values(porPosto).sort((a, b) => a.posto.cod - b.posto.cod).map(l =>
+    `<tr><td>${esc(l.posto.nome)}</td><td>${esc(l.posto.cnpj || "—")}</td><td>${esc(l.codigo)}</td>
+         <td class="n">${fmt(l.qtd, 0)}</td><td class="n">${fmt(l.valor, 2)}</td></tr>`).join("");
+
+  let alerta = "";
+  if (carreta && totQtd) {
+    const sobra = carreta.capacidade - totQtd;
+    alerta = sobra < 0
+      ? `<div class="fi-alerta erro">Carga de ${fmt(totQtd, 0)} L passa da capacidade da carreta (${fmt(carreta.capacidade, 0)} L) em ${fmt(-sobra, 0)} L.</div>`
+      : `<div class="fi-alerta">Carreta ${esc(carreta.placa)}: ${fmt(totQtd, 0)} de ${fmt(carreta.capacidade, 0)} L (sobram ${fmt(sobra, 0)} L).</div>`;
+  }
+
+  const agora = new Date();
+  const obs = document.querySelector('[name="observacao"]').value.trim();
+  const folha = document.getElementById("folha-impressao");
+  if (folha.parentElement !== document.body) document.body.appendChild(folha);
+  folha.innerHTML = `
+    <div class="fi-topo">
+      <div>
+        <div class="fi-titulo">Carregamento ${NUMERO_CARREGAMENTO ? "nº " + NUMERO_CARREGAMENTO : "(novo)"}</div>
+        <div class="fi-empresa">${esc(NOME_EMPRESA)}</div>
+      </div>
+      ${naoSalvo ? '<div class="fi-rascunho">CARREGAMENTO ABERTO — NÃO FECHADO</div>' : ""}
+    </div>
+    <div class="fi-cab">
+      <div><span>Distribuidora</span><strong>${esc(dist)}</strong></div>
+      <div><span>Data do pedido</span><strong>${dataBR(val("data_pedido"))}</strong></div>
+      <div><span>Data do carregamento</span><strong>${dataBR(val("data_carregamento"))}</strong></div>
+      <div><span>Motorista</span><strong>${esc(textoSelecionado("id_motorista"))}</strong>${cpf ? "<br>CPF " + esc(cpf) : ""}</div>
+      <div><span>Carreta</span><strong>${carreta ? esc(carreta.placa) + " — " + fmt(carreta.capacidade, 0) + " L" : "—"}</strong></div>
+      <div><span>Tanques da carreta</span><strong>${carreta ? carreta.tanques.map(t => fmt(t, 0)).join(" · ") : "—"}</strong></div>
+      <div><span>Cavalo</span><strong>${esc(textoSelecionado("id_cavalo"))}</strong></div>
+      <div><span>Observação</span><strong>${esc(obs || "—")}</strong></div>
+    </div>
+    <div class="fi-secao">Composição do carregamento</div>
+    <table>
+      <thead><tr><th class="n">#</th><th>Posto</th><th>CNPJ</th><th>Produto</th><th class="n">Quantidade (L)</th>
+        <th class="n">Valor unitário</th><th class="n">Valor total (R$)</th><th>Código</th></tr></thead>
+      <tbody>${linhas || '<tr><td colspan="8">Nenhuma linha.</td></tr>'}</tbody>
+      <tfoot><tr><td colspan="4">TOTAL</td><td class="n">${fmt(totQtd, 0)}</td><td></td>
+        <td class="n">${fmt(totValor, 2)}</td><td></td></tr></tfoot>
+    </table>
+    <div class="fi-duas">
+      <div>
+        <div class="fi-secao">Resumo por posto — valor a pagar</div>
+        <table>
+          <thead><tr><th>Posto</th><th>CNPJ</th><th>Código</th><th class="n">Volume (L)</th><th class="n">Valor (R$)</th></tr></thead>
+          <tbody>${resumo || '<tr><td colspan="5">—</td></tr>'}</tbody>
+          <tfoot><tr><td colspan="3">TOTAL</td><td class="n">${fmt(totQtd, 0)}</td><td class="n">${fmt(totValor, 2)}</td></tr></tfoot>
+        </table>
+        ${alerta}
+      </div>
+      <div class="fi-assinaturas" style="grid-template-columns: 1fr; gap: 34px; margin-top: 40px;">
+        <div>Responsável pelo pedido</div>
+        <div>Motorista${cpf ? " — CPF " + esc(cpf) : ""}</div>
+      </div>
+    </div>
+    <div class="fi-rodape">Impresso em ${agora.toLocaleDateString("pt-BR")} às ${agora.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}${NOME_USUARIO ? " por " + esc(NOME_USUARIO) : ""} · MATRIX</div>`;
+}
+
+function imprimirCarregamento() {
+  montarImpressao();
+  const titulo = document.title;
+  // nome sugerido do PDF
+  document.title = "Carregamento " + (NUMERO_CARREGAMENTO ? "n" + NUMERO_CARREGAMENTO : "novo") + " - " + dataBR(document.getElementById("data_pedido").value).replace(/\//g, "-");
+  window.print();
+  document.title = titulo;
+}
+
+// ---------- conjunto carreta × cavalo × motorista ----------
+// Escolher um dos três sugere os outros dois pelo último carregamento em que ele
+// apareceu. Só preenche campo vazio ou o que a própria sugestão preencheu:
+// escolha feita à mão nunca é trocada.
+const CAMPOS_CONJUNTO = { carreta: "id_carreta", cavalo: "id_cavalo", motorista: "id_motorista" };
+
+function temOpcao(sel, valor) {
+  return [...sel.options].some(o => o.value === String(valor));
+}
+
+function sugerirConjunto(origem) {
+  const selOrigem = document.getElementById(CAMPOS_CONJUNTO[origem]);
+  selOrigem.dataset.auto = "";            // escolhido à mão
+  selOrigem.classList.remove("sugerido");
+  const conj = selOrigem.value ? (CONJUNTOS[origem] || {})[selOrigem.value] : null;
+  const preenchidos = [];
+  Object.entries(CAMPOS_CONJUNTO).forEach(([nome, id]) => {
+    if (nome === origem) return;
+    const sel = document.getElementById(id);
+    const automatico = !sel.value || (sel.dataset.auto && sel.dataset.auto === sel.value);
+    if (!automatico) return;
+    const valor = conj && conj[id] && temOpcao(sel, conj[id]) ? String(conj[id]) : "";
+    if (valor) {
+      sel.value = valor;
+      sel.dataset.auto = valor;
+      sel.classList.add("sugerido");
+      preenchidos.push(nome);
+    } else if (sel.dataset.auto) {
+      // a sugestão anterior era de outro conjunto: não fica valendo
+      sel.value = ""; sel.dataset.auto = ""; sel.classList.remove("sugerido");
+    }
+  });
+  const dica = document.getElementById("dica-conjunto");
+  if (preenchidos.length) {
+    dica.textContent = `↺ ${preenchidos.join(" e ")} sugerido${preenchidos.length > 1 ? "s" : ""} pelo conjunto do carregamento nº ${conj.numero} — pode alterar.`;
+    dica.style.display = "";
+  } else if (!document.querySelector(".campo select.sugerido")) {
+    dica.style.display = "none";
+  }
+  recalcular();
+}
+
+Object.keys(CAMPOS_CONJUNTO).forEach(nome =>
+  document.getElementById(CAMPOS_CONJUNTO[nome]).addEventListener("change", () => sugerirConjunto(nome)));
+
+document.getElementById("id_fornecedor").addEventListener("change", () => {
+  travarComposicao();
+  corpo.querySelectorAll("tr").forEach(sugerirCodigo);
+});
+
+// Depois da primeira tentativa de fechar, o vermelho acompanha cada correção.
+// E toda alteração é gravada no próprio carregamento (Ajax), para nada se perder.
+["input", "change"].forEach(ev => document.getElementById("form-carga").addEventListener(ev, () => {
+  if (tentouSalvar) mostrarErros(validarCarga());
+  agendarSalvar();
+}));
+
+// ---------- salvamento automático: uma gravação de cada vez ----------
+let timerSalvar = null, gravando = false, pendente = false, enviando = false;
+
+function estadoDaTela() {
+  const val = id => document.getElementById(id).value;
+  const dados = {};
+  ["data_pedido", "data_carregamento", "id_carreta", "id_cavalo", "id_motorista", "id_fornecedor"]
+    .forEach(id => { dados[id] = val(id); });
+  dados.observacao = document.querySelector('[name="observacao"]').value;
+  dados.itens = [...corpo.querySelectorAll("tr")].map(tr => ({
+    cod_filial: tr.querySelector('[name="item_filial"]').value,
+    cod_produto: tr.querySelector('[name="item_produto"]').value,
+    quantidade: tr.querySelector('[name="item_quantidade"]').value.replace(/\./g, ""),
+    codigo: tr.querySelector('[name="item_codigo"]').value.toUpperCase(),
+  }));
+  return dados;
+}
+
+function statusRascunho(classe, texto) {
+  const el = document.getElementById("status-rascunho");
+  el.className = "status-rascunho " + classe;
+  el.textContent = texto;
+}
+
+function agendarSalvar() {
+  if (enviando || FECHADO) return;
+  pendente = true;
+  atualizarExcluir();
+  clearTimeout(timerSalvar);
+  timerSalvar = setTimeout(gravar, 800);
+}
+
+// devolve true se o que está na tela ficou gravado
+async function gravar(sair) {
+  clearTimeout(timerSalvar);
+  if (!pendente || enviando || FECHADO) return !pendente;
+  if (gravando) { timerSalvar = setTimeout(gravar, 400); return false; }
+  gravando = true;
+  pendente = false;  // o que mudar durante esta gravação vai na próxima
+  statusRascunho("salvando", "Salvando…");
+  try {
+    const r = await fetch(URL_SALVAR, {
+      method: "POST", keepalive: !!sair,
+      headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+      body: JSON.stringify({ id_carregamento: ID_CARREGAMENTO, dados: estadoDaTela() }),
+    });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.erro || "erro");
+    if (!ID_CARREGAMENTO) carregamentoCriado(d);
+    statusRascunho("salvo", "✓ Salvo às " + d.hora);
+    return !pendente;
+  } catch (e) {
+    pendente = true;
+    statusRascunho("erro", "Não foi possível salvar — tentando de novo…");
+    timerSalvar = setTimeout(gravar, 3000);
+    return false;
+  } finally {
+    gravando = false;
+  }
+}
+
+// primeira gravação de um carregamento novo: ele ganha número e endereço próprios
+function carregamentoCriado(d) {
+  ID_CARREGAMENTO = d.id_carregamento;
+  NUMERO_CARREGAMENTO = d.numero;
+  history.replaceState(null, "", "{{ url_for('logistica.carregamentos') }}/" + d.id_carregamento);
+  document.querySelector(".pagina-titulo").textContent = "Carregamento nº " + d.numero;
+  document.querySelector(".numero-carga").textContent = d.numero;
+  const fx = document.getElementById("form-excluir");
+  fx.action = "{{ url_for('logistica.carregamentos') }}/" + d.id_carregamento + "/excluir";
+  fx.style.display = "";
+}
+
+// espera a gravação em curso e grava o que faltar
+async function descarregar() {
+  for (let i = 0; i < 100 && gravando; i++) await new Promise(r => setTimeout(r, 100));
+  if (pendente) return await gravar();
+  return !!ID_CARREGAMENTO;
+}
+
+// saindo da tela com alteração ainda não gravada: manda antes de sair
+window.addEventListener("pagehide", () => { if (pendente && !enviando) gravar(true); });
+
+// Excluir só com a composição vazia (a trava real está no servidor)
+function atualizarExcluir() {
+  const btn = document.getElementById("btn-excluir");
+  if (!btn) return;
+  const temLinha = [...corpo.querySelectorAll("tr")].some(tr =>
+    [...tr.querySelectorAll("input:not([readonly]), select")].some(el => el.value.trim()));
+  btn.disabled = temLinha;
+  document.getElementById("dica-excluir").textContent =
+    temLinha ? "Para excluir, remova antes todas as linhas da composição (×)." : "";
+}
+
+async function fecharCarregamento() {
+  tentouSalvar = true;
+  const erros = validarCarga();
+  mostrarErros(erros);
+  if (erros.length) {
+    document.getElementById("caixa-erros").scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+  if (!await descarregar() || !ID_CARREGAMENTO) {
+    statusRascunho("erro", "Não foi possível salvar antes de fechar — tente de novo.");
+    return;
+  }
+  if (!await confirmarGlobal("Fechar o carregamento nº " + NUMERO_CARREGAMENTO + "? Depois de fechado, só reabrindo para alterar.")) return;
+  enviando = true;
+  const f = document.getElementById("form-fechar");
+  f.action = "{{ url_for('logistica.carregamentos') }}/" + ID_CARREGAMENTO + "/fechar";
+  f.submit();
+}
+
 ["id_carreta", "id_cavalo", "id_motorista", "id_fornecedor", "data_carregamento"].forEach(id =>
   document.getElementById(id).addEventListener("change", recalcular));
 
@@ -375,27 +856,28 @@ document.getElementById("data_pedido").addEventListener("change", async function
   try {
     const r = await fetch(URL_PRECOS + "?data=" + this.value, { headers: { "X-Requested-With": "XMLHttpRequest" } });
     const dados = await r.json();
-    if (dados.ok) {
-      PRECOS = dados.precos;
-      corpo.querySelectorAll("tr").forEach(sugerirPreco);
-    }
-  } catch (e) { /* mantém os preços que já estão na tela */ }
+    PRECOS = dados.ok ? dados.precos : {};
+  } catch (e) {
+    PRECOS = {};  // sem resposta não há preço do dia: melhor barrar que gravar o de outra data
+  }
+  corpo.querySelectorAll("tr").forEach(sugerirPreco);
   recalcular();
+  if (tentouSalvar) mostrarErros(validarCarga());
 });
 
-// Antes de enviar, números vão sem máscara ("30.000" → "30000", "5,89" → "5.89")
-document.getElementById("form-carga").addEventListener("submit", function () {
-  corpo.querySelectorAll("tr").forEach(tr => {
-    const q = tr.querySelector('[name="item_quantidade"]');
-    const p = tr.querySelector('[name="item_preco"]');
-    q.value = q.value ? String(paraNumero(q.value.replace(/\./g, ""))) : "";
-    p.value = p.value ? String(paraNumero(p.value)) : "";
-  });
-});
+// Enter num campo não envia nada: gravar é automático, fechar é o botão
+document.getElementById("form-carga").addEventListener("submit", ev => ev.preventDefault());
 
 ITENS.forEach(novaLinha);
-if (!ITENS.length) novaLinha();
+if (!ITENS.length && document.getElementById("id_fornecedor").value) novaLinha();
+travarComposicao();
 recalcular();
+if (ERROS_SERVIDOR.length) mostrarErros(ERROS_SERVIDOR);
+if (FECHADO) document.querySelectorAll("#form-carga input, #form-carga select, #form-carga button.btn-add").forEach(el => { el.disabled = true; });
+atualizarExcluir();
+// voltou de /fechar com erro: o endereço canônico é o da tela
+if (ID_CARREGAMENTO && /\/fechar$/.test(location.pathname))
+  history.replaceState(null, "", "{{ url_for('logistica.carregamentos') }}/" + ID_CARREGAMENTO);
 </script>
 
 {% endblock %}

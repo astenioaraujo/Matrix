@@ -3088,7 +3088,7 @@ def informar_preco_compra():
     cod_empresa = str(session["cod_empresa"]).strip()
     nome_empresa = session.get("nome_empresa", "")
     data_sel = (request.args.get("data") or "").strip()
-    # Logística abre esta mesma tela; o Voltar leva de volta para lá
+    # Logística (submenu Carregamentos) abre esta mesma tela; o Voltar leva de volta para lá
     origem = "logistica" if request.args.get("origem") == "logistica" else None
 
     if not data_sel:
@@ -3121,12 +3121,19 @@ def informar_preco_compra():
 
         bloqueada = data_bloqueada(cur, cod_empresa, data_sel)
 
+        historico = _historico_precos_compra(cur, cod_empresa, data_sel, produtos)
+
     finally:
         cur.close()
         conn.close()
 
+    data_ref = date.fromisoformat(data_sel)
     return render_template(
         "informar_preco_compra.html",
+        historico=historico,
+        dias_historico=DIAS_HISTORICO_PRECO_COMPRA,
+        data_anterior=(data_ref - timedelta(days=1)).isoformat(),
+        data_seguinte=(data_ref + timedelta(days=1)).isoformat(),
         cod_empresa=cod_empresa,
         nome_empresa=nome_empresa,
         data_sel=data_sel,
@@ -3135,7 +3142,7 @@ def informar_preco_compra():
         bloqueada=bloqueada,
         msg_bloqueio=msg_data_bloqueada(data_sel) if bloqueada else "",
         url_tela=url_for("operacoes.informar_preco_compra", origem=origem),
-        url_voltar=url_for("logistica.menu_logistica") if origem else url_for("operacoes.menu_compras"),
+        url_voltar=url_for("logistica.menu_carregamentos") if origem else url_for("operacoes.menu_compras"),
         texto_voltar="← Voltar",
     )
 
@@ -3143,6 +3150,52 @@ def informar_preco_compra():
 # --------------------------------
 # CONSULTAR PREÇOS DE COMPRA
 # --------------------------------
+
+DIAS_HISTORICO_PRECO_COMPRA = 92  # ~3 meses
+
+
+def _historico_precos_compra(cur, cod_empresa, data_sel, produtos):
+    """Grade dos preços dos ~3 meses até a data escolhida, da mais recente para
+    a mais antiga: só datas com algum preço > 0 e só produtos com algum preço
+    > 0 no período (zero é campo em branco, não preço). Mapa de calor de 51
+    faixas por coluna, invertido como a linha de Compra da Margem Unitária:
+    comprar barato é verde, caro é vermelho. Nada gravado."""
+    from routes.vendas_routes import cor_excel_51
+
+    data_ref = date.fromisoformat(data_sel)
+    cur.execute("""
+        SELECT data_preco, cod_produto, preco_compra
+        FROM precos_compra
+        WHERE cod_empresa = %s
+          AND data_preco BETWEEN %s AND %s
+          AND preco_compra > 0
+    """, (cod_empresa, data_ref - timedelta(days=DIAS_HISTORICO_PRECO_COMPRA), data_ref))
+    por_data = {}
+    for r in cur.fetchall() or []:
+        por_data.setdefault(r["data_preco"], {})[str(r["cod_produto"]).strip()] = float(r["preco_compra"])
+
+    colunas = [
+        {"cod": str(p["cod_produto"]).strip(), "nome": p["descricao"]}
+        for p in produtos
+        if any(str(p["cod_produto"]).strip() in v for v in por_data.values())
+    ]
+    for c in colunas:
+        valores = [v[c["cod"]] for v in por_data.values() if c["cod"] in v]
+        c["min"], c["max"] = min(valores), max(valores)
+
+    linhas = []
+    for d in sorted(por_data, reverse=True):
+        celulas = []
+        for c in colunas:
+            v = por_data[d].get(c["cod"])
+            celulas.append({
+                "valor": v,
+                # escala invertida: o preço alto vai para o vermelho
+                "cor": cor_excel_51(c["min"] + c["max"] - v, c["min"], c["max"]) if v else None,
+            })
+        linhas.append({"data": d, "celulas": celulas})
+    return {"colunas": colunas, "linhas": linhas}
+
 
 @operacoes_bp.route("/precos-compra/consultar")
 @permissao_obrigatoria(

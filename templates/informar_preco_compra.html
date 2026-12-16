@@ -38,6 +38,31 @@
   opacity: 0.95;
 }
 
+/* setas de data, as mesmas do matricial */
+.data-nav { display: flex; align-items: center; gap: 6px; }
+.data-nav input { flex: 1; }
+.btn-mes-nav {
+  width: 38px; height: 38px; flex: none; border: 1px solid #c7c7c7; border-radius: 9px;
+  background: #c8e6c9; color: #111; font-size: 18px; font-weight: 900; cursor: pointer; padding: 0;
+}
+.btn-mes-nav:hover { background: #a5d6a7; }
+.linha-topo { grid-template-columns: 320px 1fr; }
+
+/* histórico dos preços */
+.painel-historico { margin-top: 24px; max-width: 1100px; }
+.painel-historico h3 { margin: 0 0 4px; font-size: 20px; }
+.painel-historico .sub { color: #666; font-size: 13px; margin-bottom: 12px; }
+.grade-hist { width: auto; border-collapse: collapse; font-size: 14px; }
+.grade-hist th, .grade-hist td { border: 1px solid #d0d0d0; padding: 6px 12px; }
+.grade-hist th { background: #f1f1f1; text-align: center; white-space: normal; max-width: 130px; }
+.grade-hist td.data { white-space: nowrap; }
+.grade-hist td.data a { color: #1565c0; text-decoration: none; font-weight: 600; }
+.grade-hist td.data a:hover { text-decoration: underline; }
+.grade-hist td.dia { color: #666; font-size: 12px; }
+.grade-hist td.valor { text-align: right; min-width: 90px; font-variant-numeric: tabular-nums; }
+.grade-hist tr.atual td { font-weight: 800; }
+.grade-hist tr.atual td.data, .grade-hist tr.atual td.dia { background: #fff8c5; }
+
 </style>
 
 <div class="pagina-titulo">Informar Preço de Compra</div>
@@ -56,19 +81,23 @@
   <div class="linha-topo">
     <div class="campo">
       <label for="data_preco">Data</label>
-      <input
-        type="date"
-        id="data_preco"
-        value="{{ data_sel }}"
-        onchange="window.location='{{ url_tela }}' + ('{{ url_tela }}'.includes('?') ? '&' : '?') + 'data=' + this.value"
-      >
+      <div class="data-nav">
+        <button type="button" class="btn-mes-nav" title="Dia anterior" onclick="irParaData('{{ data_anterior }}')">←</button>
+        <input
+          type="date"
+          id="data_preco"
+          value="{{ data_sel }}"
+          onchange="irParaData(this.value)"
+        >
+        <button type="button" class="btn-mes-nav" title="Dia seguinte" onclick="irParaData('{{ data_seguinte }}')">→</button>
+      </div>
     </div>
   
     <div class="campo" style="display:flex; align-items:flex-end;">
       <button
         type="button"
         class="btn-carregar"
-        onclick="window.location='{{ url_tela }}' + ('{{ url_tela }}'.includes('?') ? '&' : '?') + 'data=' + document.getElementById('data_preco').value"
+        onclick="irParaData(document.getElementById('data_preco').value)"
       >
         Carregar
       </button>
@@ -105,7 +134,45 @@
   </table>
 </div>
 
+{% set dias_semana = ['Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'] %}
+<div class="painel-form painel-historico">
+  <h3>Preços dos últimos 3 meses</h3>
+  <div class="sub">Até {{ data_sel[8:10] }}/{{ data_sel[5:7] }}/{{ data_sel[0:4] }}, da data mais recente para a mais antiga, só os dias com preço informado.
+    Cor por produto: mais barato em verde, mais caro em vermelho. Clique na data para abri-la.</div>
+  {% if historico.linhas %}
+  <table class="grade-hist">
+    <thead>
+      <tr>
+        <th>Data</th><th>Dia</th>
+        {% for c in historico.colunas %}<th>{{ c.nome }}</th>{% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for l in historico.linhas %}
+      <tr class="{% if l.data.isoformat() == data_sel %}atual{% endif %}">
+        <td class="data"><a href="#" onclick="irParaData('{{ l.data.isoformat() }}'); return false;">{{ l.data.strftime('%d/%m/%Y') }}</a></td>
+        <td class="dia">{{ dias_semana[l.data.weekday()] }}</td>
+        {% for cel in l.celulas %}
+          <td class="valor" {% if cel.cor %}style="background:{{ cel.cor }}"{% endif %}>
+            {% if cel.valor %}{{ '{:,.2f}'.format(cel.valor).replace(',', 'X').replace('.', ',').replace('X', '.') }}{% endif %}
+          </td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="sub">Nenhum preço informado nos 3 meses até esta data.</div>
+  {% endif %}
+</div>
+
 <script>
+function irParaData(data) {
+  if (!data) return;
+  const base = '{{ url_tela }}';
+  window.location = base + (base.includes('?') ? '&' : '?') + 'data=' + data;
+}
+
 function formatarNumeroBR(valor) {
   if (!valor) return "";
   valor = valor.toString().replace(/\D/g, "");

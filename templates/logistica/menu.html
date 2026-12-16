@@ -23,7 +23,6 @@
   /* Mostarda: escuro o bastante para a letra branca ler bem. */
   .btn-despesas { background: #a67c00; text-shadow: 0 1px 1px rgba(0,0,0,0.25); }
   .btn-carregamentos { background: #0e7490; }
-  .btn-preco { background: #1565c0; }
   .btn-config { background: #37474f; }
 </style>
 
@@ -46,11 +45,7 @@
     {% endif %}
 
     {% if pode.CARREGAMENTOS %}
-    <a class="btn-carregamentos" href="{{ url_for('logistica.carregamentos') }}">Montar Carregamentos</a>
-    {% endif %}
-
-    {% if pode.PRECO_COMPRA %}
-    <a class="btn-preco" href="{{ url_for('operacoes.informar_preco_compra', origem='logistica') }}">Informar Preço de Compra</a>
+    <a class="btn-carregamentos" href="{{ url_for('logistica.menu_carregamentos') }}">Carregamentos</a>
     {% endif %}
 
     {% if pode.CONFIGURACOES %}

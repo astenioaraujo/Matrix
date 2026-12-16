@@ -73,20 +73,41 @@ def _inteiro(texto):
 @logistica_bp.route("/")
 @permissao_obrigatoria("LOGISTICA", "MENU")
 def menu_logistica():
-    superusuario = session.get("tipo_global") == "superusuario"
     pode = {
         "DESPESAS": _pode_despesas_algum(),
-        "CARREGAMENTOS": _pode("CARREGAMENTOS"),
+        # botão Carregamentos: abre com Montar Carregamentos ou Informar Preço de Compra
+        "CARREGAMENTOS": _pode("CARREGAMENTOS") or _pode_preco_compra(),
         "CONFIGURACOES": _pode("CONFIGURACOES"),
-        "PRECO_COMPRA": superusuario or usuario_tem_permissao(
-            session["id_usuario"], _empresa(), "OPERACOES", "INFORMAR_PRECO_COMPRA"
-        ),
     }
     return render_template(
         "logistica/menu.html",
         nome_empresa=session.get("nome_empresa", ""),
         pode=pode,
         url_voltar=url_for("sistema.selecionar_sistema"),
+    )
+
+
+def _pode_preco_compra():
+    """Informar Preço de Compra é a tela de Operações, com a permissão de lá."""
+    return session.get("tipo_global") == "superusuario" or usuario_tem_permissao(
+        session["id_usuario"], _empresa(), "OPERACOES", "INFORMAR_PRECO_COMPRA"
+    )
+
+
+@logistica_bp.route("/carregamentos/menu")
+@permissao_obrigatoria("LOGISTICA", "MENU")
+def menu_carregamentos():
+    """Submenu Carregamentos: Montar Carregamentos e Informar Preço de Compra.
+    Sem permissão nova: abre com qualquer uma das duas."""
+    pode = {"CARREGAMENTOS": _pode("CARREGAMENTOS"), "PRECO_COMPRA": _pode_preco_compra()}
+    if not any(pode.values()):
+        flash("Você não tem acesso a Carregamentos.", "error")
+        return redirect(url_for("logistica.menu_logistica"))
+    return render_template(
+        "logistica/menu_carregamentos.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        pode=pode,
+        url_voltar=url_for("logistica.menu_logistica"),
     )
 
 
@@ -326,19 +347,129 @@ def excluir_cadastro(cadastro, id_registro):
 
 
 # ------------------------------------------------------------------
+# CÓDIGOS DOS POSTOS NAS DISTRIBUIDORAS
+# ------------------------------------------------------------------
+
+def _codigos_postos(cur, cod_empresa):
+    """{id_fornecedor: {cod_filial: codigo}} — o que a composição do
+    carregamento preenche sozinha ao escolher o posto."""
+    cur.execute("""
+        SELECT id_fornecedor, cod_filial, codigo
+        FROM logistica_codigos_postos
+        WHERE cod_empresa = %s
+    """, (cod_empresa,))
+    mapa = {}
+    for r in cur.fetchall():
+        mapa.setdefault(str(r["id_fornecedor"]), {})[str(r["cod_filial"])] = r["codigo"]
+    return mapa
+
+
+@logistica_bp.route("/configuracoes/codigos-postos", methods=["GET", "POST"])
+@permissao_obrigatoria("LOGISTICA", "CONFIGURACOES", redirecionar_para="logistica.menu_logistica")
+def codigos_postos():
+    """Escolhe a distribuidora e digita o código de cada posto. O Salvar grava
+    a distribuidora inteira; campo vazio apaga o código daquele posto."""
+    cod_empresa = _empresa()
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("""
+            SELECT id_fornecedor AS id, nome_fornecedor AS nome
+            FROM fornecedores_combustiveis
+            WHERE cod_empresa = %s AND COALESCE(ativo, true)
+            ORDER BY nome_fornecedor
+        """, (cod_empresa,))
+        distribuidoras = cur.fetchall() or []
+        ids_validos = {d["id"] for d in distribuidoras}
+
+        cur.execute("""
+            SELECT cod_filial, nome_filial, cnpj
+            FROM filiais
+            WHERE cod_empresa = %s AND ativo
+            ORDER BY cod_filial
+        """, (cod_empresa,))
+        postos = cur.fetchall() or []
+
+        id_fornecedor = _inteiro(request.values.get("distribuidora"))
+        if id_fornecedor not in ids_validos:
+            id_fornecedor = None
+
+        if request.method == "POST":
+            if not id_fornecedor:
+                flash("Escolha a distribuidora.", "error")
+                return redirect(url_for("logistica.codigos_postos"))
+            gravados = apagados = 0
+            for p in postos:
+                campo = f"codigo_{p['cod_filial']}"
+                if campo not in request.form:
+                    continue  # posto que não veio no formulário fica como está
+                codigo = (request.form.get(campo) or "").strip().upper()
+                if codigo:
+                    cur.execute("""
+                        INSERT INTO logistica_codigos_postos
+                            (cod_empresa, id_fornecedor, cod_filial, codigo)
+                        VALUES (%s, %s, %s, %s)
+                        ON CONFLICT (cod_empresa, id_fornecedor, cod_filial)
+                        DO UPDATE SET codigo = EXCLUDED.codigo, atualizado_em = NOW()
+                        WHERE logistica_codigos_postos.codigo IS DISTINCT FROM EXCLUDED.codigo
+                    """, (cod_empresa, id_fornecedor, p["cod_filial"], codigo))
+                    gravados += cur.rowcount
+                else:
+                    cur.execute("""
+                        DELETE FROM logistica_codigos_postos
+                        WHERE cod_empresa = %s AND id_fornecedor = %s AND cod_filial = %s
+                    """, (cod_empresa, id_fornecedor, p["cod_filial"]))
+                    apagados += cur.rowcount
+            conn.commit()
+            partes = []
+            if gravados:
+                partes.append(f"{gravados} código(s) gravado(s)")
+            if apagados:
+                partes.append(f"{apagados} apagado(s)")
+            flash(", ".join(partes).capitalize() + "." if partes else "Nada mudou.", "success")
+            return redirect(url_for("logistica.codigos_postos", distribuidora=id_fornecedor))
+
+        codigos = _codigos_postos(cur, cod_empresa).get(str(id_fornecedor), {}) if id_fornecedor else {}
+    finally:
+        cur.close()
+        conn.close()
+
+    # mesmo código em dois postos da mesma distribuidora: quase sempre erro de digitação
+    contagem = {}
+    for c in codigos.values():
+        contagem[c] = contagem.get(c, 0) + 1
+    repetidos = {c for c, n in contagem.items() if n > 1}
+
+    linhas = [{
+        "cod": p["cod_filial"], "nome": p["nome_filial"], "cnpj": p["cnpj"] or "",
+        "codigo": codigos.get(str(p["cod_filial"]), ""),
+    } for p in postos]
+
+    return render_template(
+        "logistica/codigos_postos.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        distribuidoras=distribuidoras,
+        id_fornecedor=id_fornecedor,
+        linhas=linhas,
+        repetidos=repetidos,
+        qtd_com_codigo=sum(1 for l in linhas if l["codigo"]),
+        url_voltar=url_for("logistica.configuracoes"),
+    )
+
+
+# ------------------------------------------------------------------
 # CARREGAMENTOS
 # ------------------------------------------------------------------
 
 def _precos_na_data(cur, cod_empresa, data_ref):
-    """Último preço de compra de cada produto até a data (inclusive).
-    O preço é informado por dia; dia sem preço usa o mais recente antes dele.
-    Preço zero conta como não informado (a tela de Operações grava zero
-    quando o campo é apagado)."""
+    """Preço de compra de cada produto NO dia do pedido (Informar Preço de
+    Compra). Não herda de dia anterior: produto sem preço no dia não pode
+    entrar no carregamento (decisão do cliente, 16/12/2026). Preço zero conta
+    como não informado (a tela de Operações grava zero quando o campo é apagado)."""
     cur.execute("""
-        SELECT DISTINCT ON (cod_produto) cod_produto, preco_compra, data_preco
+        SELECT cod_produto, preco_compra, data_preco
         FROM precos_compra
-        WHERE cod_empresa = %s AND data_preco <= %s AND preco_compra > 0
-        ORDER BY cod_produto, data_preco DESC
+        WHERE cod_empresa = %s AND data_preco = %s AND preco_compra > 0
     """, (cod_empresa, data_ref))
     return {
         str(r["cod_produto"]).strip(): {
@@ -365,7 +496,7 @@ def carregamentos():
     try:
         cur.execute("""
             SELECT
-                c.id_carregamento, c.numero, c.data_pedido, c.data_carregamento,
+                c.id_carregamento, c.numero, c.data_pedido, c.data_carregamento, c.situacao,
                 m.nome AS motorista, f.nome_fornecedor AS distribuidora,
                 ca.placa AS placa_carreta, cv.placa AS placa_cavalo,
                 COALESCE(SUM(i.quantidade), 0) AS volume,
@@ -384,6 +515,15 @@ def carregamentos():
             ORDER BY c.data_pedido DESC, c.numero DESC
         """, (cod_empresa, ano, mes))
         lista = cur.fetchall() or []
+
+        # carregamentos ainda abertos em qualquer mês (não se perdem fora do filtro)
+        cur.execute("""
+            SELECT id_carregamento, numero, data_pedido
+            FROM logistica_carregamentos
+            WHERE cod_empresa = %s AND situacao = 'ABERTO'
+            ORDER BY numero
+        """, (cod_empresa,))
+        abertos = cur.fetchall() or []
     finally:
         cur.close()
         conn.close()
@@ -392,32 +532,56 @@ def carregamentos():
         "logistica/carregamentos.html",
         nome_empresa=session.get("nome_empresa", ""),
         carregamentos=lista,
+        abertos=abertos,
         ano=ano,
         mes=mes,
         anos=list(range(hoje.year - 2, hoje.year + 2)),
         total_volume=sum(float(c["volume"]) for c in lista),
-        total_valor=sum(float(c["valor"]) for c in lista),
-        url_voltar=url_for("logistica.menu_logistica"),
+        total_valor=sum(float(c["valor"] or 0) for c in lista),
+        url_voltar=url_for("logistica.menu_carregamentos"),
     )
 
 
-@logistica_bp.route("/carregamentos/novo", methods=["GET", "POST"])
-@logistica_bp.route("/carregamentos/<int:id_carregamento>", methods=["GET", "POST"])
+def _data_iso(texto):
+    try:
+        return date.fromisoformat((texto or "").strip())
+    except (ValueError, AttributeError):
+        return None
+
+
+def _itens_do_carregamento(cur, id_carregamento):
+    """Linhas gravadas, na ordem da tela. Carregamento aberto pode ter linha
+    incompleta (campos nulos): ela é guardada para não se perder."""
+    cur.execute("""
+        SELECT cod_filial, cod_produto, quantidade, preco_unitario, codigo
+        FROM logistica_carregamentos_itens
+        WHERE id_carregamento = %s
+        ORDER BY ordem, id_carregamento_item
+    """, (id_carregamento,))
+    return [
+        {
+            "cod_filial": r["cod_filial"] or "",
+            "cod_produto": str(r["cod_produto"] or "").strip(),
+            "quantidade": float(r["quantidade"]) if r["quantidade"] is not None else None,
+            "preco_unitario": float(r["preco_unitario"]) if r["preco_unitario"] is not None else None,
+            "codigo": r["codigo"] or "",
+        }
+        for r in cur.fetchall()
+    ]
+
+
+@logistica_bp.route("/carregamentos/novo")
+@logistica_bp.route("/carregamentos/<int:id_carregamento>")
 @permissao_obrigatoria("LOGISTICA", "CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
 def carregamento_form(id_carregamento=None):
+    return _tela_carregamento(id_carregamento)
+
+
+def _tela_carregamento(id_carregamento, erros=None):
     cod_empresa = _empresa()
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
-
     try:
-        if request.method == "POST":
-            try:
-                return _salvar_carregamento(conn, cur, cod_empresa, id_carregamento)
-            except Exception as e:
-                conn.rollback()
-                flash(f"Erro ao salvar carregamento: {e}", "error")
-                return redirect(request.url)
-
         cabecalho, itens = None, []
         if id_carregamento:
             cur.execute("""
@@ -428,24 +592,11 @@ def carregamento_form(id_carregamento=None):
             if not cabecalho:
                 flash("Carregamento não encontrado.", "error")
                 return redirect(url_for("logistica.carregamentos"))
-            cur.execute("""
-                SELECT cod_filial, cod_produto, quantidade, preco_unitario, codigo
-                FROM logistica_carregamentos_itens
-                WHERE id_carregamento = %s
-                ORDER BY ordem, id_carregamento_item
-            """, (id_carregamento,))
-            itens = [
-                {
-                    "cod_filial": r["cod_filial"],
-                    "cod_produto": str(r["cod_produto"]).strip(),
-                    "quantidade": float(r["quantidade"]),
-                    "preco_unitario": float(r["preco_unitario"]),
-                    "codigo": r["codigo"] or "",
-                }
-                for r in cur.fetchall()
-            ]
+            itens = _itens_do_carregamento(cur, id_carregamento)
+            if cabecalho.get("fechado_em"):
+                cabecalho["fechado_em_br"] = _utc_para_br(cabecalho["fechado_em"]).strftime("%d/%m/%Y às %H:%M")
 
-        data_pedido = cabecalho["data_pedido"] if cabecalho else _hoje_br()
+        data_pedido = (cabecalho or {}).get("data_pedido") or _hoje_br()
 
         # Cadastro inativo some das opções, mas continua aparecendo no
         # carregamento antigo que o usou.
@@ -505,6 +656,8 @@ def carregamento_form(id_carregamento=None):
         ]
 
         precos = _precos_na_data(cur, cod_empresa, data_pedido)
+        codigos_postos = _codigos_postos(cur, cod_empresa)
+        conjuntos = _conjuntos_veiculo_motorista(cur, cod_empresa)
 
     finally:
         cur.close()
@@ -514,6 +667,7 @@ def carregamento_form(id_carregamento=None):
         "logistica/carregamento_form.html",
         nome_empresa=session.get("nome_empresa", ""),
         cab=cabecalho,
+        fechado=bool(cabecalho and cabecalho.get("situacao") == "FECHADO"),
         data_pedido=data_pedido.isoformat(),
         itens=itens,
         carretas=lista_carretas,
@@ -523,66 +677,68 @@ def carregamento_form(id_carregamento=None):
         postos=postos,
         produtos=produtos,
         precos=precos,
+        codigos_postos=codigos_postos,
+        conjuntos=conjuntos,
+        erros=erros or [],
+        id_carregamento=id_carregamento,
         url_voltar=url_for("logistica.carregamentos"),
     )
 
 
-def _salvar_carregamento(conn, cur, cod_empresa, id_carregamento):
-    """Grava cabeçalho e composição numa transação só. A composição é
-    reescrita inteira: a tela sempre manda todas as linhas."""
-    f = request.form
-    voltar = (url_for("logistica.carregamento_form", id_carregamento=id_carregamento)
-              if id_carregamento else url_for("logistica.carregamento_form"))
+# ------------------------------------------------------------------
+# SALVAMENTO AUTOMÁTICO (Ajax): grava o próprio carregamento, aberto
+# ------------------------------------------------------------------
 
-    data_pedido = (f.get("data_pedido") or "").strip()
-    data_carregamento = (f.get("data_carregamento") or "").strip() or None
-    if not data_pedido:
-        flash("Informe a data do pedido.", "error")
-        return redirect(voltar)
+MAX_LINHAS_CARREGAMENTO = 200
 
-    cabecalho = {
-        "id_carreta": _inteiro(f.get("id_carreta")),
-        "id_cavalo": _inteiro(f.get("id_cavalo")),
-        "id_motorista": _inteiro(f.get("id_motorista")),
-        "id_fornecedor": _inteiro(f.get("id_fornecedor")),
-    }
-    faltando = [rot for campo, rot in (
-        ("id_carreta", "carreta"), ("id_cavalo", "cavalo"),
-        ("id_motorista", "motorista"), ("id_fornecedor", "distribuidora"),
-    ) if not cabecalho[campo]]
-    if faltando:
-        flash("Escolha: " + ", ".join(faltando) + ".", "error")
-        return redirect(voltar)
 
-    # linhas da composição
+def _ler_estado(dados):
+    """Estado da tela (JSON) → cabeçalho e linhas normalizados. Linha
+    incompleta fica com os campos nulos: carregamento aberto aceita."""
+    dados = dados or {}
+    cab = {c: _inteiro(str(dados.get(c) or ""))
+           for c in ("id_carreta", "id_cavalo", "id_motorista", "id_fornecedor")}
+    cab["data_pedido"] = _data_iso(dados.get("data_pedido"))
+    cab["data_carregamento"] = _data_iso(dados.get("data_carregamento"))
+    cab["observacao"] = (str(dados.get("observacao") or "").strip()[:500]) or None
+    itens = []
+    for it in (dados.get("itens") or [])[:MAX_LINHAS_CARREGAMENTO]:
+        it = it or {}
+        qtd = _decimal_br(str(it.get("quantidade") or ""))
+        if not any(str(it.get(c) or "").strip() for c in ("cod_filial", "cod_produto", "codigo")) and not qtd:
+            continue  # linha em branco na tela não é linha do carregamento
+        itens.append({
+            "cod_filial": _inteiro(str(it.get("cod_filial") or "")),
+            "cod_produto": str(it.get("cod_produto") or "").strip()[:20] or None,
+            "quantidade": qtd if qtd else None,
+            "codigo": str(it.get("codigo") or "").strip().upper()[:30] or None,
+        })
+    return cab, itens
+
+
+def _gravar_carregamento(cur, cod_empresa, id_carregamento, cab, itens):
+    """Grava cabeçalho e reescreve a composição. Sem validação de negócio (é o
+    salvamento da digitação); só filtra o que não é da empresa, para não
+    quebrar em FK. O preço de cada linha é o do dia do pedido (nulo se não
+    houver). Devolve (id_carregamento, numero)."""
     cur.execute("SELECT cod_filial FROM filiais WHERE cod_empresa = %s", (cod_empresa,))
     postos_validos = {r["cod_filial"] for r in cur.fetchall()}
     cur.execute("SELECT cod_produto FROM combustiveis WHERE cod_empresa = %s", (cod_empresa,))
     produtos_validos = {str(r["cod_produto"]).strip() for r in cur.fetchall()}
+    for tabela, coluna, campo, extra in (
+        ("logistica_carretas", "id_carreta", "id_carreta", ""),
+        ("logistica_cavalos", "id_cavalo", "id_cavalo", ""),
+        ("logistica_motoristas", "id_motorista", "id_motorista", ""),
+        ("fornecedores_combustiveis", "id_fornecedor", "id_fornecedor", ""),
+    ):
+        if cab[campo]:
+            cur.execute(f"SELECT 1 FROM {tabela} WHERE {coluna} = %s AND cod_empresa = %s",
+                        (cab[campo], cod_empresa))
+            if not cur.fetchone():
+                cab[campo] = None
 
-    itens = []
-    for n, (filial, produto, qtd, preco, codigo) in enumerate(zip(
-        f.getlist("item_filial"), f.getlist("item_produto"), f.getlist("item_quantidade"),
-        f.getlist("item_preco"), f.getlist("item_codigo"),
-    ), start=1):
-        if not (filial or produto or qtd.strip()):
-            continue  # linha em branco
-        cod_filial = _inteiro(filial)
-        quantidade = _decimal_br(qtd)
-        preco_unitario = _decimal_br(preco)
-        if cod_filial not in postos_validos or produto not in produtos_validos:
-            flash(f"Linha {n}: escolha o posto e o produto.", "error")
-            return redirect(voltar)
-        if quantidade is None or quantidade <= 0:
-            flash(f"Linha {n}: quantidade inválida.", "error")
-            return redirect(voltar)
-        if preco_unitario is None or preco_unitario < 0:
-            flash(f"Linha {n}: valor unitário inválido.", "error")
-            return redirect(voltar)
-        itens.append((cod_filial, produto, quantidade, preco_unitario,
-                      (codigo or "").strip().upper() or None, n * 10))
-
-    observacao = (f.get("observacao") or "").strip() or None
+    data_pedido = cab["data_pedido"] or _hoje_br()
+    precos = _precos_na_data(cur, cod_empresa, data_pedido)
 
     if id_carregamento:
         cur.execute("""
@@ -591,53 +747,264 @@ def _salvar_carregamento(conn, cur, cod_empresa, id_carregamento):
                 id_carreta = %s, id_cavalo = %s, id_motorista = %s, id_fornecedor = %s,
                 observacao = %s, atualizado_em = NOW()
             WHERE id_carregamento = %s AND cod_empresa = %s
-        """, (data_pedido, data_carregamento, cabecalho["id_carreta"], cabecalho["id_cavalo"],
-              cabecalho["id_motorista"], cabecalho["id_fornecedor"], observacao,
+            RETURNING id_carregamento, numero
+        """, (data_pedido, cab["data_carregamento"], cab["id_carreta"], cab["id_cavalo"],
+              cab["id_motorista"], cab["id_fornecedor"], cab["observacao"],
               id_carregamento, cod_empresa))
-        if cur.rowcount == 0:
-            conn.rollback()
-            flash("Carregamento não encontrado.", "error")
-            return redirect(url_for("logistica.carregamentos"))
     else:
         cur.execute("""
             INSERT INTO logistica_carregamentos (
                 cod_empresa, numero, data_pedido, data_carregamento,
                 id_carreta, id_cavalo, id_motorista, id_fornecedor,
-                observacao, id_usuario_criacao
+                observacao, id_usuario_criacao, situacao
             )
-            SELECT %s, COALESCE(MAX(numero), 0) + 1, %s, %s, %s, %s, %s, %s, %s, %s
+            SELECT %s, COALESCE(MAX(numero), 0) + 1, %s, %s, %s, %s, %s, %s, %s, %s, 'ABERTO'
             FROM logistica_carregamentos WHERE cod_empresa = %s
             RETURNING id_carregamento, numero
-        """, (cod_empresa, data_pedido, data_carregamento, cabecalho["id_carreta"],
-              cabecalho["id_cavalo"], cabecalho["id_motorista"], cabecalho["id_fornecedor"],
-              observacao, session.get("id_usuario"), cod_empresa))
-        id_carregamento = cur.fetchone()["id_carregamento"]
+        """, (cod_empresa, data_pedido, cab["data_carregamento"], cab["id_carreta"],
+              cab["id_cavalo"], cab["id_motorista"], cab["id_fornecedor"],
+              cab["observacao"], session.get("id_usuario"), cod_empresa))
+    r = cur.fetchone()
+    id_carregamento, numero = r["id_carregamento"], r["numero"]
 
     cur.execute("DELETE FROM logistica_carregamentos_itens WHERE id_carregamento = %s",
                 (id_carregamento,))
-    for cod_filial, produto, quantidade, preco_unitario, codigo, ordem in itens:
+    for n, it in enumerate(itens, start=1):
+        cod_filial = it["cod_filial"] if it["cod_filial"] in postos_validos else None
+        produto = it["cod_produto"] if it["cod_produto"] in produtos_validos else None
+        preco = precos.get(produto, {}).get("preco") if produto else None
         cur.execute("""
             INSERT INTO logistica_carregamentos_itens (
                 cod_empresa, id_carregamento, cod_filial, cod_produto,
                 quantidade, preco_unitario, codigo, ordem
             ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         """, (cod_empresa, id_carregamento, cod_filial, produto,
-              quantidade, preco_unitario, codigo, ordem))
+              it["quantidade"], preco, it["codigo"], n * 10))
+    return id_carregamento, numero
 
-    conn.commit()
-    flash("Carregamento salvo.", "success")
+
+@logistica_bp.route("/api/carregamentos/salvar", methods=["POST"])
+@permissao_obrigatoria("LOGISTICA", "CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
+def api_salvar_carregamento():
+    """Salvamento automático da tela: grava o carregamento (cria no primeiro
+    envio). Só carregamento ABERTO: fechado é recusado (409)."""
+    cod_empresa = _empresa()
+    corpo = request.get_json(silent=True) or {}
+    id_carregamento = _inteiro(str(corpo.get("id_carregamento") or ""))
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        if id_carregamento:
+            cur.execute("""
+                SELECT situacao FROM logistica_carregamentos
+                WHERE id_carregamento = %s AND cod_empresa = %s
+                FOR UPDATE
+            """, (id_carregamento, cod_empresa))
+            r = cur.fetchone()
+            if not r:
+                return {"ok": False, "erro": "Carregamento não encontrado."}, 404
+            if r["situacao"] == "FECHADO":
+                return {"ok": False, "erro": "Carregamento fechado: reabra para alterar."}, 409
+        cab, itens = _ler_estado(corpo.get("dados"))
+        id_carregamento, numero = _gravar_carregamento(cur, cod_empresa, id_carregamento, cab, itens)
+        cur.execute("SELECT atualizado_em FROM logistica_carregamentos WHERE id_carregamento = %s",
+                    (id_carregamento,))
+        momento = cur.fetchone()["atualizado_em"]
+        conn.commit()
+        return {"ok": True, "id_carregamento": id_carregamento, "numero": numero,
+                "hora": _utc_para_br(momento).strftime("%H:%M:%S")}
+    except Exception as e:
+        conn.rollback()
+        return {"ok": False, "erro": str(e)}, 500
+    finally:
+        cur.close()
+        conn.close()
+
+
+# ------------------------------------------------------------------
+# FECHAR / REABRIR
+# ------------------------------------------------------------------
+
+def _validar_fechamento(cur, cod_empresa, cab, itens):
+    """Tudo o que um carregamento precisa para ser fechado. A mesma regra está
+    em validarCarga(), no template — mexer numa é mexer na outra.
+    Devolve [{"linha", "campo", "msg"}]; linha = posição na tela (1, 2...)."""
+    erros = []
+
+    def erro(msg, linha=None, campo=None):
+        erros.append({"linha": linha, "campo": campo, "msg": msg})
+
+    if not cab.get("data_pedido"):
+        erro("Informe a data do pedido.", campo="data_pedido")
+    if not cab.get("data_carregamento"):
+        erro("Informe a data do carregamento.", campo="data_carregamento")
+    for campo, rotulo in (("id_carreta", "a carreta"), ("id_cavalo", "o cavalo"),
+                          ("id_motorista", "o motorista"), ("id_fornecedor", "a distribuidora")):
+        if not cab.get(campo):
+            erro(f"Escolha {rotulo}.", campo=campo)
+
+    cur.execute("SELECT cod_filial FROM filiais WHERE cod_empresa = %s", (cod_empresa,))
+    postos_validos = {r["cod_filial"] for r in cur.fetchall()}
+    cur.execute("SELECT cod_produto, descricao FROM combustiveis WHERE cod_empresa = %s", (cod_empresa,))
+    nomes_produtos = {str(r["cod_produto"]).strip(): r["descricao"] for r in cur.fetchall()}
+    codigos_dist = _codigos_postos(cur, cod_empresa).get(str(cab.get("id_fornecedor")), {})
+    data_pedido = cab.get("data_pedido")
+    precos_dia = _precos_na_data(cur, cod_empresa, data_pedido) if data_pedido else {}
+
+    if not itens:
+        erro("A composição não tem nenhuma linha.")
+    for n, it in enumerate(itens, start=1):
+        cod_filial = it["cod_filial"] or None
+        produto = it["cod_produto"] or ""
+        if not cab.get("id_fornecedor"):
+            erro(f"Linha {n}: escolha a distribuidora antes do posto.", n, "posto")
+        elif cod_filial not in postos_validos:
+            erro(f"Linha {n}: escolha o posto.", n, "posto")
+        if produto not in nomes_produtos:
+            erro(f"Linha {n}: escolha o produto.", n, "produto")
+        if not it["quantidade"] or it["quantidade"] <= 0:
+            erro(f"Linha {n}: informe a quantidade.", n, "quantidade")
+        if produto in nomes_produtos and data_pedido and produto not in precos_dia:
+            erro(f"Linha {n}: não há preço de compra de {nomes_produtos[produto]} "
+                 f"em {data_pedido.strftime('%d/%m/%Y')} — informe em Carregamentos → "
+                 "Informar Preço de Compra.", n, "preco")
+        if cab.get("id_fornecedor") and cod_filial in postos_validos:
+            cadastrado = codigos_dist.get(str(cod_filial))
+            if not cadastrado:
+                erro(f"Linha {n}: o posto não tem código cadastrado nesta distribuidora "
+                     "(Configurações de Logística → Códigos dos Postos).", n, "codigo")
+            elif (it["codigo"] or "").strip().upper() != cadastrado:
+                erro(f"Linha {n}: o código deste posto na distribuidora é {cadastrado}.", n, "codigo")
+    return erros
+
+
+@logistica_bp.route("/carregamentos/<int:id_carregamento>/fechar", methods=["POST"])
+@permissao_obrigatoria("LOGISTICA", "CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
+def fechar_carregamento(id_carregamento):
+    """Confere o que está GRAVADO (a tela descarrega o salvamento automático
+    antes de pedir). Com erro, volta à tela com tudo marcado; sem erro, grava o
+    preço do dia em cada linha e fecha."""
+    cod_empresa = _empresa()
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("""
+            SELECT * FROM logistica_carregamentos
+            WHERE id_carregamento = %s AND cod_empresa = %s
+            FOR UPDATE
+        """, (id_carregamento, cod_empresa))
+        cab = cur.fetchone()
+        if not cab:
+            flash("Carregamento não encontrado.", "error")
+            return redirect(url_for("logistica.carregamentos"))
+        if cab["situacao"] == "FECHADO":
+            flash(f"O carregamento nº {cab['numero']} já está fechado.", "success")
+            return redirect(url_for("logistica.carregamento_form", id_carregamento=id_carregamento))
+
+        cur.execute("""
+            SELECT id_carregamento_item, cod_filial, cod_produto, quantidade, codigo
+            FROM logistica_carregamentos_itens
+            WHERE id_carregamento = %s ORDER BY ordem, id_carregamento_item
+        """, (id_carregamento,))
+        linhas = cur.fetchall()
+        itens = [{"cod_filial": r["cod_filial"], "cod_produto": str(r["cod_produto"] or "").strip(),
+                  "quantidade": r["quantidade"], "codigo": r["codigo"]} for r in linhas]
+
+        erros = _validar_fechamento(cur, cod_empresa, cab, itens)
+        if erros:
+            conn.rollback()
+        else:
+            precos = _precos_na_data(cur, cod_empresa, cab["data_pedido"])
+            for r, it in zip(linhas, itens):
+                cur.execute("""UPDATE logistica_carregamentos_itens
+                               SET preco_unitario = %s, atualizado_em = NOW()
+                               WHERE id_carregamento_item = %s""",
+                            (precos[it["cod_produto"]]["preco"], r["id_carregamento_item"]))
+            cur.execute("""
+                UPDATE logistica_carregamentos
+                SET situacao = 'FECHADO', fechado_em = NOW(),
+                    id_usuario_fechamento = %s, nome_fechamento = %s, atualizado_em = NOW()
+                WHERE id_carregamento = %s
+            """, (session.get("id_usuario"), session.get("nome_usuario"), id_carregamento))
+            conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
+    if erros:
+        return _tela_carregamento(id_carregamento, erros=erros)
+    flash(f"Carregamento nº {cab['numero']} fechado.", "success")
     return redirect(url_for("logistica.carregamento_form", id_carregamento=id_carregamento))
+
+
+@logistica_bp.route("/carregamentos/<int:id_carregamento>/reabrir", methods=["POST"])
+@permissao_obrigatoria("LOGISTICA", "CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
+def reabrir_carregamento(id_carregamento):
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("""
+            UPDATE logistica_carregamentos
+            SET situacao = 'ABERTO', fechado_em = NULL, id_usuario_fechamento = NULL,
+                nome_fechamento = NULL, atualizado_em = NOW()
+            WHERE id_carregamento = %s AND cod_empresa = %s AND situacao = 'FECHADO'
+            RETURNING numero
+        """, (id_carregamento, _empresa()))
+        r = cur.fetchone()
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+    if r:
+        flash(f"Carregamento nº {r['numero']} reaberto: as alterações voltam a ser salvas sozinhas.", "success")
+    return redirect(url_for("logistica.carregamento_form", id_carregamento=id_carregamento))
+
+
+# ------------------------------------------------------------------
+# CONJUNTO CARRETA × CAVALO × MOTORISTA — aprendido dos carregamentos
+# ------------------------------------------------------------------
+
+def _conjuntos_veiculo_motorista(cur, cod_empresa):
+    """Para cada carreta, cavalo e motorista, os outros dois do carregamento
+    FECHADO mais recente (data do pedido, depois número) em que ele apareceu.
+    É o "aprendizado": sem carregamento não há sugestão; o conjunto que se
+    desfaz é trocado pelo novo no próximo carregamento fechado. Aberto (em
+    digitação) não ensina. Nada gravado.
+    {"carreta": {"4": {"id_cavalo": 3, "id_motorista": 4, "numero": 9}}, ...}"""
+    resultado = {}
+    for chave, coluna in (("carreta", "id_carreta"), ("cavalo", "id_cavalo"),
+                          ("motorista", "id_motorista")):
+        cur.execute(f"""
+            SELECT DISTINCT ON ({coluna})
+                   {coluna} AS chave, id_carreta, id_cavalo, id_motorista, numero
+            FROM logistica_carregamentos
+            WHERE cod_empresa = %s AND {coluna} IS NOT NULL AND situacao = 'FECHADO'
+            ORDER BY {coluna}, data_pedido DESC, numero DESC
+        """, (cod_empresa,))
+        resultado[chave] = {
+            str(r["chave"]): {"id_carreta": r["id_carreta"], "id_cavalo": r["id_cavalo"],
+                              "id_motorista": r["id_motorista"], "numero": r["numero"]}
+            for r in cur.fetchall()
+        }
+    return resultado
 
 
 @logistica_bp.route("/carregamentos/<int:id_carregamento>/excluir", methods=["POST"])
 @permissao_obrigatoria("LOGISTICA", "CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
 def excluir_carregamento(id_carregamento):
+    """Só exclui carregamento sem nenhuma linha na composição (e, portanto,
+    aberto: fechado sempre tem linha). Para excluir, remove-se antes cada linha."""
     conn = get_connection()
     cur = conn.cursor()
     try:
+        cur.execute("""SELECT COUNT(*) FROM logistica_carregamentos_itens
+                       WHERE id_carregamento = %s""", (id_carregamento,))
+        if cur.fetchone()[0]:
+            flash("Este carregamento tem linhas na composição. Remova todas as linhas antes de excluir.", "error")
+            return redirect(url_for("logistica.carregamento_form", id_carregamento=id_carregamento))
         cur.execute("""
             DELETE FROM logistica_carregamentos
-            WHERE id_carregamento = %s AND cod_empresa = %s
+            WHERE id_carregamento = %s AND cod_empresa = %s AND situacao = 'ABERTO'
         """, (id_carregamento, _empresa()))
         conn.commit()
         flash("Carregamento excluído." if cur.rowcount else "Carregamento não encontrado.",
