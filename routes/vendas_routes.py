@@ -5064,3 +5064,6 @@ def vendas_extras_excluir(id_venda):
 
 # Eletropostos mora em arquivo próprio, nas mesmas rotas do blueprint de Vendas.
 from routes import eletropostos_routes  # noqa: E402,F401
+
+# Moda (faturamento da confecção) também mora em arquivo próprio.
+from routes import moda_routes  # noqa: E402,F401

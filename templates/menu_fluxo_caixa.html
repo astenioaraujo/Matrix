@@ -88,15 +88,9 @@
     </a>
   {% endif %}
 
-  {% if pode_matricial_detalhado %}
-    <a href="{{ url_for('financeiro.dados_detalhados') }}">
-      Matricial Detalhado
-    </a>
-  {% endif %}
-
   {% if pode_matricial_anual %}
     <a href="{{ url_for('financeiro.matricial_anual') }}">
-      Matricial Anual por Posto
+      Matricial Anual por Filial
     </a>
   {% endif %}
 

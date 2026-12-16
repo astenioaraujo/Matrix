@@ -37,6 +37,7 @@
 
   .btn-combustiveis { background: #2a8f4a; }
   .btn-eletropostos { background: #0277bd; }
+  .btn-moda { background: #ad1457; }
 </style>
 
 <div class="card">
@@ -59,9 +60,15 @@
       ⚡ Eletropostos
     </a>
     {% endif %}
+
+    {% if pode_moda %}
+    <a class="btn-moda" href="{{ url_for('vendas.menu_moda') }}">
+      👕 Moda
+    </a>
+    {% endif %}
   </div>
 
-  {% if not pode_combustiveis and not pode_eletropostos %}
+  {% if not pode_combustiveis and not pode_eletropostos and not pode_moda %}
   <p>Nenhuma opção de Vendas liberada para o seu usuário nesta empresa.</p>
   {% endif %}
 

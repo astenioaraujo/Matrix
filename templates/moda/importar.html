@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+{% include "moda/_estilo.html" %}
+
+<div class="card">
+  <div class="pagina-titulo">👕 Importar Faturamento — Moda</div>
+  <div class="pagina-subtitulo">{{ nome_empresa }}</div>
+  {% include "eletropostos/_flash.html" %}
+
+  <p>Relatório de faturamento do TOTVS em <strong>.csv</strong>, uma linha por item de nota
+     (<code>CLIENTE;NOTA;Ds. Produto;QTD FAT.;VLR. UNIT.;TOTAL;EMISSAO;ENTREGA;CLASSIFICACAO</code>).
+     Reimportar <strong>substitui os meses do arquivo</strong> na filial escolhida — não duplica.</p>
+
+  <form method="post" enctype="multipart/form-data" class="filtros">
+    <div>
+      <label>Filial</label>
+      <select name="filial">
+        {% for f in filiais %}<option value="{{ f.cod_filial }}" {% if f.cod_filial == filial %}selected{% endif %}>{{ f.cod_filial }} · {{ f.nome_filial }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label>Arquivo (.csv)</label>
+      <input type="file" name="arquivo" accept=".csv,text/csv" required>
+    </div>
+    <button class="btn btn-primario" type="submit">Importar</button>
+  </form>
+
+  {% if erro %}<div class="aviso aviso-erro" style="white-space:pre-line">{{ erro }}</div>{% endif %}
+
+  {% if resultado %}
+  <div class="bloco">
+    <div class="aviso aviso-ok">
+      Importação concluída na filial <strong>{{ resultado.filial }}</strong>:
+      <strong>{{ resultado.itens }}</strong> itens em <strong>{{ resultado.notas }}</strong> notas,
+      {{ fmt(resultado.pecas, 0) }} peças, <strong>R$ {{ fmt(resultado.valor) }}</strong>.
+      Emissões de {{ resultado.data_min.strftime('%d/%m/%Y') }} a {{ resultado.data_max.strftime('%d/%m/%Y') }}
+      ({{ resultado.meses|join(', ') }}{% if resultado.apagados %} — substituiu {{ resultado.apagados }} itens importados antes{% endif %}).
+      {% if resultado.conferido %}Fecha com o total do relatório.{% else %}<span class="vermelho">O arquivo não trouxe a linha de total para conferir.</span>{% endif %}
+    </div>
+
+    <table class="grade">
+      <tr><th class="esq">Tipo</th><th class="esq">Classificação</th><th>Notas</th><th>Itens</th><th>Peças</th><th>Valor (R$)</th></tr>
+      {% for c in resultado.classes %}
+      <tr><td class="esq">{{ c.tipo }}</td><td class="esq">{{ c.classificacao }}</td><td>{{ c.notas }}</td><td>{{ c.itens }}</td><td>{{ fmt(c.pecas, 0) }}</td><td>{{ fmt(c.valor) }}</td></tr>
+      {% endfor %}
+      <tr class="total"><td class="esq" colspan="2">TOTAL</td><td>{{ resultado.notas }}</td><td>{{ resultado.itens }}</td><td>{{ fmt(resultado.pecas, 0) }}</td><td>{{ fmt(resultado.valor) }}</td></tr>
+    </table>
+    {% if pode_consultar %}
+    <p><a class="btn" href="{{ url_for('vendas.moda_faturamento', ano=resultado.ano, mes=resultado.mes, filial=resultado.cod_filial) }}">Consultar o faturamento →</a></p>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

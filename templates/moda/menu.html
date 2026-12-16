@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 36px; font-weight: 700; margin-bottom: 10px; }
+  .empresa { font-size: 22px; margin-bottom: 30px; }
+  .menu-botoes { display: grid; grid-template-columns: repeat(auto-fill, 220px); gap: 14px; margin-bottom: 40px; }
+  .menu-botoes a {
+    display: flex; align-items: center; justify-content: center;
+    width: 220px; height: 60px; border-radius: 12px; text-decoration: none;
+    font-weight: 600; font-size: 16px; color: white; text-align: center;
+    padding: 0 10px; box-sizing: border-box;
+    box-shadow: 0 3px 8px rgba(0,0,0,0.15); transition: all 0.2s ease;
+  }
+  .menu-botoes a:hover { transform: translateY(-2px); filter: brightness(0.95); }
+  .btn-consultar { background: #ad1457; }
+  .btn-importar { background: #6a1b9a; }
+</style>
+
+<div class="card">
+  <div class="pagina-titulo">Vendas → 👕 Moda</div>
+  <div class="empresa"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+  <div class="menu-botoes">
+    {% if pode.CONSULTAR_MODA_FATURAMENTO %}
+    <a class="btn-consultar" href="{{ url_for('vendas.moda_faturamento') }}">Consultar Faturamento</a>
+    {% endif %}
+    {% if pode.IMPORTAR_MODA_FATURAMENTO %}
+    <a class="btn-importar" href="{{ url_for('vendas.moda_faturamento_importar') }}">Importar Faturamento</a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -154,6 +154,14 @@ OPCOES_VENDAS_ELETROPOSTOS = [
 ]
 
 
+# Moda (faturamento da confecção): o menu abre com qualquer uma destas.
+OPCOES_VENDAS_MODA = [
+    "MENU_MODA",
+    "CONSULTAR_MODA_FATURAMENTO",
+    "IMPORTAR_MODA_FATURAMENTO",
+]
+
+
 def _permissoes_vendas(opcoes):
     """{opcao: bool} numa consulta só (superusuário: tudo True)."""
     tipo_global = str(session.get("tipo_global") or "").strip().lower()
@@ -201,21 +209,26 @@ def menu_vendas():
     if barrar:
         return barrar
 
-    pode = _permissoes_vendas(OPCOES_VENDAS_COMBUSTIVEIS + OPCOES_VENDAS_ELETROPOSTOS)
+    pode = _permissoes_vendas(OPCOES_VENDAS_COMBUSTIVEIS + OPCOES_VENDAS_ELETROPOSTOS
+                              + OPCOES_VENDAS_MODA)
     pode_combustiveis = any(pode[o] for o in OPCOES_VENDAS_COMBUSTIVEIS)
     pode_eletropostos = any(pode[o] for o in OPCOES_VENDAS_ELETROPOSTOS)
+    pode_moda = any(pode[o] for o in OPCOES_VENDAS_MODA)
 
-    # Só uma das duas portas: entra direto nela, sem tela de um botão só.
-    if pode_combustiveis and not pode_eletropostos:
-        return redirect(url_for("sistema.menu_vendas_combustiveis"))
-    if pode_eletropostos and not pode_combustiveis:
-        return redirect(url_for("vendas.menu_eletropostos"))
+    # Só uma porta: entra direto nela, sem tela de um botão só.
+    portas = [(pode_combustiveis, "sistema.menu_vendas_combustiveis"),
+              (pode_eletropostos, "vendas.menu_eletropostos"),
+              (pode_moda, "vendas.menu_moda")]
+    abertas = [endpoint for liberada, endpoint in portas if liberada]
+    if len(abertas) == 1:
+        return redirect(url_for(abertas[0]))
 
     return render_template(
         "menu_vendas.html",
         nome_empresa=session.get("nome_empresa"),
         pode_combustiveis=pode_combustiveis,
         pode_eletropostos=pode_eletropostos,
+        pode_moda=pode_moda,
         url_voltar=url_for("sistema.selecionar_sistema")
     )
 
@@ -226,8 +239,9 @@ def menu_vendas_combustiveis():
     if barrar:
         return barrar
 
-    pode = _permissoes_vendas(OPCOES_VENDAS_COMBUSTIVEIS + OPCOES_VENDAS_ELETROPOSTOS)
-    tem_eletropostos = any(pode[o] for o in OPCOES_VENDAS_ELETROPOSTOS)
+    pode = _permissoes_vendas(OPCOES_VENDAS_COMBUSTIVEIS + OPCOES_VENDAS_ELETROPOSTOS
+                              + OPCOES_VENDAS_MODA)
+    tem_outras_portas = any(pode[o] for o in OPCOES_VENDAS_ELETROPOSTOS + OPCOES_VENDAS_MODA)
 
     return render_template(
         "menu_vendas_combustiveis.html",
@@ -236,7 +250,7 @@ def menu_vendas_combustiveis():
         pode_vendas=pode,
         # Quem só tem combustíveis entra direto aqui: o Voltar vai ao menu
         # principal, senão cairia de volta nesta mesma tela.
-        url_voltar=url_for("sistema.menu_vendas") if tem_eletropostos
+        url_voltar=url_for("sistema.menu_vendas") if tem_outras_portas
         else url_for("sistema.selecionar_sistema")
     )
 

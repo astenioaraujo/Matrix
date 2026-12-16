@@ -6475,6 +6475,12 @@ def consultar_perdas_sobras():
     if vis not in ("mes", "ano"):
         vis = "mes"
 
+    # Exibição: "grade" (filial × dia/mês) ou "blocos" (Perdas e Sobras, só o
+    # saldo de cada filial × produto, do maior para o menor, com mapa de calor).
+    exibicao = (request.args.get("exibicao") or "grade").strip().lower()
+    if exibicao not in ("grade", "blocos"):
+        exibicao = "grade"
+
     sel_mes = (request.args.get("sel_mes") or "").strip()
     sel_ano = (request.args.get("sel_ano") or "").strip()
 
@@ -7021,10 +7027,58 @@ def consultar_perdas_sobras():
     total_negativos = sum(l["saldo"] for l in linhas if l["saldo"] < 0)
     total_positivos = sum(l["saldo"] for l in linhas if l["saldo"] > 0)
 
+    # Blocos Perdas e Sobras: uma linha por filial × produto com o saldo do
+    # período, do maior para o menor (perda maior em módulo primeiro). O mapa
+    # de calor é de cada bloco: a maior perda no vermelho mais forte, a maior
+    # sobra no verde mais forte — e as menores clareando até quase branco.
+    def _cor_bloco(valor, maximo, rgb_forte):
+        if not maximo:
+            return ""
+        r = max(0.0, min(1.0, abs(valor) / maximo))
+        r = 0.12 + 0.88 * r
+        cor = [round(255 - (255 - c) * r) for c in rgb_forte]
+        return "#%02x%02x%02x" % tuple(cor)
+
+    def _texto_bloco(valor, maximo):
+        return "#fff" if maximo and abs(valor) / maximo > 0.55 else "#111"
+
+    bloco_perdas = sorted(
+        [l for l in linhas if round(l["saldo"], 2) < 0], key=lambda l: l["saldo"]
+    )
+    bloco_sobras = sorted(
+        [l for l in linhas if round(l["saldo"], 2) > 0], key=lambda l: -l["saldo"]
+    )
+    max_perda = max((abs(l["saldo"]) for l in bloco_perdas), default=0)
+    max_sobra = max((l["saldo"] for l in bloco_sobras), default=0)
+    blocos_perdas_sobras = [
+        {
+            "titulo": "PERDAS",
+            "classe": "bloco-perdas",
+            "total": sum(l["saldo"] for l in bloco_perdas),
+            "linhas": [
+                {**l, "cor": _cor_bloco(l["saldo"], max_perda, (198, 40, 40)),
+                 "cor_texto": _texto_bloco(l["saldo"], max_perda)}
+                for l in bloco_perdas
+            ],
+        },
+        {
+            "titulo": "SOBRAS",
+            "classe": "bloco-sobras",
+            "total": sum(l["saldo"] for l in bloco_sobras),
+            "linhas": [
+                {**l, "cor": _cor_bloco(l["saldo"], max_sobra, (46, 125, 50)),
+                 "cor_texto": _texto_bloco(l["saldo"], max_sobra)}
+                for l in bloco_sobras
+            ],
+        },
+    ]
+
     anos_disponiveis = sorted(set(range(hoje.year - 3, hoje.year + 1)) | {ano})
 
     def _url_navegacao(mes_dest, ano_dest):
         partes = [f"vis={vis}", f"sel_mes={mes_dest}", f"sel_ano={ano_dest}"]
+        if exibicao != "grade":
+            partes.append(f"exibicao={exibicao}")
         partes.append(f"dia_inicio={dia_inicio}")
         partes.append("flt=1")
         partes.append(f"filtro_tipo={filtro_tipo}")
@@ -7101,6 +7155,8 @@ def consultar_perdas_sobras():
         limite_negativo=limite_negativo,
         total_negativos=total_negativos,
         total_positivos=total_positivos,
+        exibicao=exibicao,
+        blocos_perdas_sobras=blocos_perdas_sobras,
         url_voltar=url_for("operacoes.menu_operacoes"),
         texto_voltar="← Voltar",
     )

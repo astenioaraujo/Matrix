@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+{% include "moda/_estilo.html" %}
+
+{% macro link(a, m) %}{{ url_for('vendas.moda_faturamento', ano=a, mes=m, filial=filial or None) }}{% endmacro %}
+{% macro pct(v) %}{% if v is none %}<span class="cinza">—</span>{% else %}{{ fmt(v, 1) }}%{% endif %}{% endmacro %}
+{% macro val(v) %}{% if v %}{{ fmt(v) }}{% else %}<span class="cinza">—</span>{% endif %}{% endmacro %}
+
+<style>
+  .cartoes { display: flex; gap: 14px; flex-wrap: wrap; margin: 14px 0 6px; }
+  .lado-a-lado { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; }
+  .nav-mes { display: flex; align-items: center; gap: 8px; margin: 14px 0 12px; font-size: 16px; font-weight: 800; }
+  .btn-mes-nav { width: 38px; height: 38px; border: 1px solid #c7c7c7; border-radius: 9px; background: #c8e6c9; color: #111;
+                 font-size: 18px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+  a.btn-mes-nav:hover { background: #a5d6a7; }
+  .btn-mes-nav.desligado { opacity: .35; }
+  .resumo-moda { width: max-content; border: 2px solid #2c2c2c; background: #fff; }
+  .rm-topo { display: grid; grid-template-columns: 200px 1fr; }
+  .rm-topo div { background: #f1ef43; color: #d61f1f; font-weight: 800; font-size: 18px; text-align: center;
+                 padding: 8px 10px; border-bottom: 2px solid #2c2c2c; white-space: nowrap; }
+  .rm-linha { display: grid; grid-template-columns: 200px 140px 90px 90px 70px; }
+  .rm-linha > div { font-weight: 800; font-size: 18px; padding: 6px 10px; border-bottom: 1px solid #cfcfcf; white-space: nowrap; }
+  .rm-linha .rotulo { text-align: center; border-right: 1px solid #cfcfcf; white-space: nowrap; }
+  .rm-linha .valor { background: #bfbfbf; text-align: right; }
+  .rm-linha .valor + .valor { border-left: 1px solid #d9d9d9; }
+  .rm-cab > div { font-size: 12px; text-align: center; color: #a6a6a6; padding: 4px 10px; border-bottom: none; }
+  /* Total fora do quadro, sem rótulo: impresso logo abaixo de cada coluna. */
+  .rm-fora { margin-left: 2px; }
+  .rm-fora > div { border-bottom: none; }
+  .rm-fora .valor { background: none; border-left: none !important; }
+  .rm-classe > div { font-size: 14px; font-weight: 600; }
+  .rm-atualizado { text-align: right; font-size: 10px; color: #9a9a9a; margin-top: 2px; padding-right: 8px; box-sizing: border-box; }
+  .rm-bloco { display: inline-block; }
+</style>
+
+<div class="card" style="width:max-content;min-width:100%">
+  <div class="pagina-titulo">👕 Faturamento — Moda</div>
+  <div class="pagina-subtitulo">{{ nome_empresa }}</div>
+  {% include "eletropostos/_flash.html" %}
+
+  <form method="get" class="filtros">
+    <div>
+      <label>Mês</label>
+      <select name="mes">{% for m in range(1, 13) %}<option value="{{ m }}" {% if m == mes %}selected{% endif %}>{{ meses[m] }}</option>{% endfor %}</select>
+    </div>
+    <div>
+      <label>Ano</label>
+      <input type="number" name="ano" value="{{ ano }}" style="width:90px">
+    </div>
+    {% if filiais|length > 1 %}
+    <div>
+      <label>Filial</label>
+      <select name="filial">
+        <option value="">Todas</option>
+        {% for f in filiais %}<option value="{{ f.cod_filial }}" {% if f.cod_filial == filial %}selected{% endif %}>{{ f.cod_filial }} · {{ f.nome_filial }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    <button class="btn btn-primario" type="submit">Filtrar</button>
+    {% if pode_importar %}<a class="btn" href="{{ url_for('vendas.moda_faturamento_importar') }}">Importar faturamento</a>{% endif %}
+  </form>
+
+  {# Quadro-resumo no desenho do de combustíveis (Consultar Vendas Sintéticas):
+     o nome da empresa no topo, porque o print circula. #}
+  <div class="nav-mes">
+    {% if anterior %}<a class="btn-mes-nav" title="Mês anterior" href="{{ link(anterior[0], anterior[1]) }}">←</a>{% else %}<span class="btn-mes-nav desligado">←</span>{% endif %}
+    <span>{{ resumo.periodo }}</span>
+    {% if seguinte %}<a class="btn-mes-nav" title="Mês seguinte" href="{{ link(seguinte[0], seguinte[1]) }}">→</a>{% else %}<span class="btn-mes-nav desligado">→</span>{% endif %}
+  </div>
+
+  {% if not notas %}
+  <div class="aviso aviso-amarelo">Nenhum faturamento importado em {{ nome_mes }}/{{ ano }}{% if filial %} nesta filial{% endif %}.</div>
+  {% else %}
+
+  {# Visual do quadro de combustíveis; conteúdo do antigo "Serviço × Produto".
+     Classificação nova (OUTROS) abre as suas linhas embaixo, em letra menor. #}
+  <div class="rm-bloco">
+  <div class="resumo-moda">
+    <div class="rm-topo">
+      <div>{{ nome_curto | upper }}</div>
+      <div class="rm-periodo">{{ resumo.periodo }}{% if resumo.parcial %} <span title="Mês em andamento">(parcial)</span>{% endif %}</div>
+    </div>
+    <div class="rm-linha rm-cab"><div></div><div>VALOR</div><div>PREÇO MÉD.</div><div>PEÇAS</div><div>ITENS</div></div>
+    {% for b in blocos_tipo %}
+    <div class="rm-linha"><div class="rotulo">{{ b.nome | upper }}</div><div class="valor">{{ fmt(b.total.valor) }}</div><div class="valor">{{ fmt(b.total.preco_medio) }}</div><div class="valor">{{ fmt(b.total.pecas, 0) }}</div><div class="valor">{{ fmt(b.total.itens, 0) }}</div></div>
+      {% if b.classes|length > 1 %}{% for c in b.classes %}
+      <div class="rm-linha rm-classe"><div class="rotulo">{{ c.nome }}</div><div class="valor">{{ fmt(c.valor) }}</div><div class="valor">{{ fmt(c.preco_medio) }}</div><div class="valor">{{ fmt(c.pecas, 0) }}</div><div class="valor">{{ fmt(c.itens, 0) }}</div></div>
+      {% endfor %}{% endif %}
+    {% endfor %}
+  </div>
+  <div class="rm-linha rm-fora"><div></div><div class="valor">{{ fmt(total.valor) }}</div><div class="valor">{{ fmt(total.preco_medio) }}</div><div class="valor">{{ fmt(total.pecas, 0) }}</div><div class="valor">{{ fmt(total.itens, 0) }}</div></div>
+
+  {% if importado_em %}<div class="rm-atualizado" title="Última importação de faturamento">{{ importado_em }}</div>{% endif %}
+  </div>
+  <div class="nota">Preço médio por peça; itens = linhas de nota (produto × cor × tamanho). Facção = serviço (a MUB costura a peça do cliente); Private Label = peça completa na marca do cliente; Produto Próprio = a marca própria (Colliman). Margem bruta ainda não calculada.</div>
+
+  <div class="lado-a-lado">
+    <div class="bloco">
+      <div class="bloco-titulo">Por cliente</div>
+      <table class="grade">
+        <tr><th>#</th><th class="esq">Cliente</th>{% for t, nome in tipos %}<th>{{ nome }}</th>{% endfor %}<th class="col-total">Total (R$)</th><th>Peças</th><th>Notas</th><th>%</th></tr>
+        {% for c in clientes %}
+        <tr>
+          <td>{{ loop.index }}</td>
+          <td class="esq">{{ c.nome }}</td>
+          {% for t, nome in tipos %}<td>{{ val(c[t]) }}</td>{% endfor %}
+          <td class="col-total" style="background:{{ c.cor }}">{{ fmt(c.total.valor) }}</td>
+          <td>{{ fmt(c.total.pecas, 0) }}</td><td>{{ c.total.notas }}</td><td>{{ pct(c.total.pct) }}</td>
+        </tr>
+        {% endfor %}
+        <tr class="total"><td></td><td class="esq">TOTAL</td>{% for b in blocos_tipo %}<td>{{ fmt(b.total.valor) }}</td>{% endfor %}<td class="col-total">{{ fmt(total.valor) }}</td><td>{{ fmt(total.pecas, 0) }}</td><td>{{ total.notas }}</td><td>100,0%</td></tr>
+      </table>
+    </div>
+
+    <div class="bloco">
+      <div class="bloco-titulo">Por dia de emissão</div>
+      <table class="grade">
+        <tr><th class="esq">Dia</th>{% for t, nome in tipos %}<th>{{ nome }}</th>{% endfor %}<th class="col-total">Total (R$)</th><th>Peças</th><th>Notas</th></tr>
+        {% for d in dias %}
+        <tr>
+          <td class="esq">{{ d.data.strftime('%d/%m') }} {{ ['seg','ter','qua','qui','sex','sáb','dom'][d.data.weekday()] }}</td>
+          {% for t, nome in tipos %}<td>{{ val(d[t]) }}</td>{% endfor %}
+          <td class="col-total" style="background:{{ d.cor }}">{{ fmt(d.total.valor) }}</td>
+          <td>{{ fmt(d.total.pecas, 0) }}</td><td>{{ d.total.notas }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+    </div>
+  </div>
+
+  <div class="bloco">
+    <div class="bloco-titulo">Notas fiscais <span class="nota">(clique na nota para ver os itens)</span></div>
+    <table class="grade">
+      <tr><th>Nota</th><th class="esq">Emissão</th>{% if not filial %}<th class="esq">Filial</th>{% endif %}<th class="esq">Cliente</th><th class="esq">Classificação</th><th>Itens</th><th>Peças</th><th>Valor (R$)</th></tr>
+      {% for n in notas %}
+      <tr class="clicavel" onclick="alternarNota('{{ n.cod_filial }}-{{ n.nota }}')">
+        <td>{{ n.nota }}</td>
+        <td class="esq">{{ n.emissao.strftime('%d/%m/%Y') }}</td>
+        {% if not filial %}<td class="esq">{{ nomes_filiais.get(n.cod_filial, n.cod_filial) }}</td>{% endif %}
+        <td class="esq">{{ n.cliente }}</td>
+        <td class="esq">{{ n.classificacoes }}</td>
+        <td>{{ n.itens|length }}</td><td>{{ fmt(n.pecas, 0) }}</td><td>{{ fmt(n.valor) }}</td>
+      </tr>
+      {% for i in n.itens %}
+      <tr class="item nota-{{ n.cod_filial }}-{{ n.nota }}" style="display:none">
+        <td></td>
+        <td class="esq" colspan="{{ 3 if not filial else 2 }}">{{ i.produto }}</td>
+        <td class="esq">R$ {{ fmt(i.valor_unitario) }} / peça</td>
+        <td></td><td>{{ fmt(i.quantidade, 0) }}</td><td>{{ fmt(i.valor_total) }}</td>
+      </tr>
+      {% endfor %}
+      {% endfor %}
+      <tr class="total"><td></td><td class="esq" colspan="{{ 4 if not filial else 3 }}">TOTAL — {{ notas|length }} notas</td><td>{{ total.itens }}</td><td>{{ fmt(total.pecas, 0) }}</td><td>{{ fmt(total.valor) }}</td></tr>
+    </table>
+  </div>
+  {% endif %}
+</div>
+
+<script>
+  function alternarNota(chave) {
+    document.querySelectorAll('.nota-' + chave).forEach(function (tr) {
+      tr.style.display = tr.style.display === 'none' ? '' : 'none';
+    });
+  }
+</script>
+{% endblock %}

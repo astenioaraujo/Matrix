@@ -229,6 +229,14 @@ td {
     background: #eef3f8;
     font-weight: 700;
   }
+  tfoot .linha-total td {
+    background: #e9e9e9;
+    font-weight: 700;
+    border-top: 3px solid #555 !important;
+  }
+  tfoot .linha-total td.col-total {
+    background: #f3eebb;
+  }
   .quebra-ano td {
   border-top: 3px solid #555 !important;
 }
@@ -343,13 +351,34 @@ td {
                 <td class="col-mes">
                     {{ linha.mes_nome }}/{{ (linha.ano|string)[-2:] }}
                 </td>
-                <td class="col-total">
+                {# TOTAL do mes: abre o grupo inteiro (todas as contas) no mes da linha #}
+                <td class="col-total{% if linha.total_mes != 0 %} celula-detalhavel{% endif %}"
+                    {% if linha.total_mes != 0 %}
+                    data-grupo="{{ grupo.cod_grupo }}" data-descricao="{{ grupo.nome_grupo }}"
+                    data-ano="{{ linha.ano }}" data-mes="{{ linha.mes_num }}"
+                    {% if filial_sel %}data-filial="{{ filial_sel }}" data-nome-filial="{{ nome_filial_sel }}"{% endif %}
+                    title="Detalhar todas as contas do grupo em {{ linha.mes_nome }}/{{ linha.ano }}"
+                    onclick="abrirDetalhamentoLargo(this, 'grupo')"{% endif %}>
                   {% if linha.total_mes != 0 %}
                     {{ formatar_numero_br(linha.total_mes) }}
                   {% endif %}
                 </td>
                 {% for valor in linha.valores %}
-                <td class="col-valor num" data-tipo="valor">
+                {% set conta = grupo.contas[loop.index0] %}
+                {# Com filial escolhida, a celula e daquela filial (escopo celula);
+                   sem filial, o numero e a soma de todas: abre a conta em grade
+                   por filial (escopo conta), como no Fluxo de Caixa Projetado. #}
+                <td class="col-valor num{% if valor != 0 %} celula-detalhavel{% endif %}" data-tipo="valor"
+                    {% if valor != 0 %}
+                    data-grupo="{{ grupo.cod_grupo }}" data-conta="{{ conta.cod_conta }}"
+                    data-descricao="{{ conta.descricao }}"
+                    data-ano="{{ linha.ano }}" data-mes="{{ linha.mes_num }}"
+                    {% if filial_sel %}
+                    data-filial="{{ filial_sel }}" data-nome-filial="{{ nome_filial_sel }}"
+                    onclick="abrirDetalhamento(this)"
+                    {% else %}
+                    onclick="abrirDetalhamentoLargo(this, 'conta')"
+                    {% endif %}{% endif %}>
                   {% if valor != 0 %}
                     {{ formatar_numero_br(valor) }}
                   {% endif %}
@@ -360,6 +389,17 @@ td {
             {% endfor %}
 
           </tbody>
+
+          {# Total do periodo da tela: soma dos meses, calculada na rota #}
+          <tfoot>
+            <tr class="linha-total">
+              <td class="col-mes">TOTAL</td>
+              <td class="col-total">{% if grupo.total_geral != 0 %}{{ formatar_numero_br(grupo.total_geral) }}{% endif %}</td>
+              {% for t in grupo.totais_contas %}
+                <td class="col-valor num">{% if t != 0 %}{{ formatar_numero_br(t) }}{% endif %}</td>
+              {% endfor %}
+            </tr>
+          </tfoot>
 
         </table>
 
@@ -437,4 +477,9 @@ td {
       });
     });
     </script>
+
+{# Janela de detalhamento: o mes vem de cada celula (data-ano/data-mes) #}
+{% set det_ano = "" %}
+{% set det_mes = "" %}
+{% include "components/detalhamento_fluxo.html" %}
 {% endblock %}

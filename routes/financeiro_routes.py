@@ -2114,6 +2114,14 @@ def variacoes():
 
     cod_empresa = str(session["cod_empresa"]).strip()
 
+    # Permissão própria; quem tem o Matricial recebe esta junto
+    # (migrations/variacoes_acompanha_matricial.sql).
+    if str(session.get("tipo_global") or "").strip().lower() != "superusuario" and not usuario_tem_permissao(
+        session["id_usuario"], cod_empresa, "FINANCEIRO", "VARIACOES"
+    ):
+        flash("Você não tem permissão para acessar Variações.", "danger")
+        return redirect(url_for("financeiro.menu_fluxo_caixa"))
+
     ano_sel = (request.args.get("ano") or "").strip()
     filial_sel = (request.args.get("filial") or "").strip()
 
@@ -2269,12 +2277,27 @@ def variacoes():
 
             linhas.append(linha)
 
+        # Linha de TOTAL do rodape: soma de cada conta (e do TOTAL) em todos
+        # os periodos da tela. Calculada aqui, nunca gravada.
+        totais_contas = [
+            sum(linha["valores"][i] for linha in linhas)
+            for i in range(len(info["contas"]))
+        ]
+
         grupos.append({
             "cod_grupo": grupo,
             "nome_grupo": info["nome_grupo"],
             "contas": info["contas"],
-            "linhas": linhas
+            "linhas": linhas,
+            "totais_contas": totais_contas,
+            "total_geral": sum(totais_contas),
         })
+
+    nome_filial_sel = ""
+    for f in filiais:
+        if str(f["cod_filial"]) == filial_sel:
+            nome_filial_sel = f["nome_filial"]
+
     def cor_excel(valor, vmin, vmax):
         if valor is None:
             return ""
@@ -2319,6 +2342,7 @@ def variacoes():
         ano_sel=ano_sel,
         filiais=filiais,
         filial_sel=filial_sel,
+        nome_filial_sel=nome_filial_sel,
         grupos=grupos,
         nome_empresa=session.get("nome_empresa", ""),
         empresa_ativa=session.get("cod_empresa", ""),

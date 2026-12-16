@@ -231,6 +231,15 @@
     background: #f1f1f1; color: #333; font-weight: 700; text-decoration: none;
     font-size: 13px; display: inline-block;
   }
+  .blocos-ps { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+  .bloco-ps .col-pos { width: 36px; text-align: center; color: #777; }
+  .bloco-ps .col-filial { width: 170px; }
+  .bloco-ps .titulo-bloco { font-size: 16px; letter-spacing: .5px; }
+  .bloco-ps .titulo-bloco span { font-weight: 600; font-size: 13px; opacity: .8; }
+  .bloco-perdas .titulo-bloco { background: #c62828; color: #fff; }
+  .bloco-sobras .titulo-bloco { background: #2e7d32; color: #fff; }
+  .bloco-perdas tfoot td { color: #c62828; }
+  .bloco-sobras tfoot td { color: #2e7d32; }
   .selo-periodo {
     background: #fff3cd; color: #7a5b00; border: 1px solid #e6c766;
     border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 700;
@@ -360,6 +369,7 @@
 
       <input type="hidden" name="flt" value="1">
       <input type="hidden" name="vis" id="input-vis" value="{{ vis }}">
+      <input type="hidden" name="exibicao" id="input-exibicao" value="{{ exibicao }}">
 
       {% if vis == "mes" %}
       <div>
@@ -407,9 +417,56 @@
         </div>
       </div>
 
+      <div style="align-self:flex-end;">
+        <label style="margin-bottom:6px;">Exibição</label>
+        <div class="vis-toggle">
+          <input type="radio" name="_exib_toggle" id="exib-grade" value="grade" {% if exibicao == "grade" %}checked{% endif %} onchange="trocarExibicao('grade')">
+          <label for="exib-grade">Grade</label>
+          <input type="radio" name="_exib_toggle" id="exib-blocos" value="blocos" {% if exibicao == "blocos" %}checked{% endif %} onchange="trocarExibicao('blocos')">
+          <label for="exib-blocos">Perdas e Sobras</label>
+        </div>
+      </div>
+
     </div>
   </form>
 
+  {% if exibicao == "blocos" %}
+  <div class="blocos-ps">
+    {% for b in blocos_perdas_sobras %}
+    <div class="bloco-ps {{ b.classe }}">
+      <table>
+        <thead>
+          <tr><th colspan="4" class="titulo-bloco">{{ b.titulo }} <span>({{ b.linhas | length }})</span></th></tr>
+          <tr>
+            <th class="col-pos">#</th>
+            <th class="col-filial">Filial</th>
+            <th class="col-produto">Produto</th>
+            <th class="col-total">Saldo</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for l in b.linhas %}
+          <tr>
+            <td class="col-pos">{{ loop.index }}</td>
+            <td class="col-filial">{{ l.cod_filial }} - {{ l.nome_filial }}</td>
+            <td class="col-produto">{{ l.cod_produto }} - {{ l.produto }}</td>
+            <td class="col-total" style="background:{{ l.cor }}; color:{{ l.cor_texto }}; font-weight:900;">{{ l.saldo | br }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" style="text-align:center; color:#888;">Nenhuma linha</td></tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr class="linha-total-geral">
+            <td colspan="3">TOTAL {{ b.titulo }}</td>
+            <td class="col-total">{{ b.total | br }}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
   <table>
     <thead>
       <tr>
@@ -562,9 +619,15 @@
       {% endif %}
     </tbody>
   </table>
+  {% endif %}
 </div>
 
 <script>
+function trocarExibicao(v) {
+  document.getElementById("input-exibicao").value = v;
+  document.querySelector("form").submit();
+}
+
 // Mexer numa das datas passa a valer o período (por cima do mês/ano)
 function ativarPeriodo() {
   var p = document.getElementById("input-periodo");
