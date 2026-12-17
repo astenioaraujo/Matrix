@@ -13,9 +13,10 @@
   .barra select { padding: 8px; border-radius: 8px; border: 1px solid #bbb; }
   .painel {
     background: #fff; border: 1px solid #d9d9d9; border-radius: 16px;
-    padding: 16px; box-shadow: 0 6px 20px rgba(0,0,0,0.06); overflow-x: auto;
+    padding: 16px; box-shadow: 0 6px 20px rgba(0,0,0,0.06); 
+    display: inline-block; min-width: 100%; box-sizing: border-box;
   }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table { min-width: 100%; border-collapse: collapse; font-size: 14px; }
   th, td { border: 1px solid #dcdcdc; padding: 8px 10px; white-space: nowrap; }
   th { background: #f3e9f8; text-align: left; }
   .num { text-align: right; }
@@ -43,9 +44,51 @@
   .flash-success { background: #e6f4ea; color: #1e6b34; border: 1px solid #b7dfc2; }
   .flash-error { background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; }
   #erro-estagio { display: none; }
+
+  /* QR Code */
+  td.col-qr { text-align: center; }
+  .btn-qr { border: 1px dashed #b794cc; background: #fff; color: #6a1b9a; border-radius: 8px;
+            padding: 4px 10px; font-size: 13px; font-weight: 700; cursor: pointer; }
+  .btn-qr.tem { border: 1px solid #8cc79f; background: #e6f4ea; color: #1e6b34; }
+  .qr-fundo { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none;
+              align-items: center; justify-content: center; z-index: 900; }
+  .qr-fundo.aberto { display: flex; }
+  .qr-janela { background: #fff; border-radius: 16px; padding: 20px 22px; width: 520px; max-width: 95vw;
+               max-height: 92vh; overflow-y: auto; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+  .qr-janela h3 { margin: 0 0 12px; color: #4a148c; }
+  .qr-colar { border: 2px dashed #b794cc; border-radius: 12px; padding: 22px 14px; text-align: center;
+              color: #6a1b9a; background: #faf5fd; outline: none; }
+  .qr-colar.ok { border-color: #8cc79f; background: #f2fbf5; color: #1e6b34; }
+  .qr-colar .grande { font-size: 18px; font-weight: 800; display: block; margin-bottom: 4px; }
+  .qr-colar button { margin-top: 10px; }
+  .qr-atual { margin-top: 14px; }
+  .qr-atual img { display: block; max-width: 100%; max-height: 340px; margin: 0 auto 10px;
+                  border: 1px solid #ddd; border-radius: 8px; }
+  .qr-atual textarea { width: 100%; box-sizing: border-box; height: 80px; font-family: monospace;
+                       font-size: 12px; border: 1px solid #ccc; border-radius: 8px; padding: 6px; resize: vertical; }
+  .qr-quem { font-size: 12px; color: #666; margin-top: 6px; }
+  .qr-botoes { display: flex; gap: 8px; justify-content: space-between; margin-top: 16px; }
+  .qr-botoes button, .qr-colar button, .qr-copiar { padding: 7px 14px; border-radius: 8px; border: 1px solid #bbb;
+                     background: #fff; cursor: pointer; font-weight: 700; }
+  .qr-remover { color: #9f2f2f; border-color: #efc2c2 !important; }
+  .qr-msg { margin-top: 10px; font-weight: 700; font-size: 13px; min-height: 18px; }
+  .qr-msg.erro { color: #9f2f2f; }
+  .qr-msg.ok { color: #1e6b34; }
+  .btn-qr:disabled { border: 1px solid #e5e5e5; background: #f7f7f7; color: #999; cursor: default; }
+  .btn-qr.forcado { border-color: #e0b84d; background: #fff8e1; color: #7a5a00; }
+  .qr-forcar { color: #7a5a00; border-color: #e0b84d !important; background: #fff8e1 !important; }
+  .qr-vazio { color: #777; text-align: center; padding: 10px; }
+  .qr-aviso-forcado { background: #fff8e1; border: 1px solid #e0b84d; color: #7a5a00; border-radius: 8px;
+                      padding: 10px; font-weight: 700; text-align: center; margin-bottom: 8px; }
+  .modo-pagar th { background: #e6f4ea; }
+  .modo-pagar tbody tr:hover td { background: #f2fbf5; }
+  .barra .checks { display: flex; gap: 14px; padding: 8px 0; }
+  .barra .checks label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; margin: 0; cursor: pointer; }
+  .estagio-txt { font-weight: 700; color: #4a148c; }
 </style>
 
-<div class="pagina-titulo">Acompanhar Carregamentos</div>
+{% set pagar = modo == 'pagar' %}
+<div class="pagina-titulo">{{ 'Pagar Carregamentos' if pagar else 'Acompanhar Carregamentos' }}</div>
 <div class="empresa"><strong>Empresa:</strong> {{ nome_empresa }}</div>
 
 {% with messages = get_flashed_messages(with_categories=true) %}
@@ -55,6 +98,7 @@
 {% endwith %}
 <div class="flash-msg flash-error" id="erro-estagio"></div>
 
+{% if not pagar %}
 <div class="andamento" title="Carregamentos fechados ainda não finalizados, de qualquer mês">
   <span class="tit">Em andamento:</span>
   {% for n, nome in estagios if n < 7 %}
@@ -62,11 +106,13 @@
   <span class="chip {% if not qtd %}zero{% endif %}">{{ n }} · {{ nome }}<strong>{{ qtd }}</strong></span>
   {% endfor %}
 </div>
+{% endif %}
 
 <form class="barra" method="get">
   <div>
     <label>Mês do pedido</label>
     <select name="mes" onchange="this.form.submit()">
+      {% if pagar %}<option value="" {% if not mes %}selected{% endif %}>Todos</option>{% endif %}
       {% for n in nomes_meses %}<option value="{{ loop.index }}" {% if loop.index == mes %}selected{% endif %}>{{ n }}</option>{% endfor %}
     </select>
   </div>
@@ -76,6 +122,16 @@
       {% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}
     </select>
   </div>
+  {% if pagar %}
+  <div>
+    <label>Mostrar</label>
+    <input type="hidden" name="f" value="1">
+    <div class="checks">
+      <label><input type="checkbox" name="abertos" value="1" {% if ver_abertos %}checked{% endif %} onchange="this.form.submit()"> Em aberto</label>
+      <label><input type="checkbox" name="pagos" value="1" {% if ver_pagos %}checked{% endif %} onchange="this.form.submit()"> Pagos</label>
+    </div>
+  </div>
+  {% else %}
   <div>
     <label>Estágio</label>
     <select name="estagio" onchange="this.form.submit()">
@@ -83,9 +139,10 @@
       {% for n, nome in estagios %}<option value="{{ n }}" {% if n == estagio %}selected{% endif %}>{{ n }} · {{ nome }}</option>{% endfor %}
     </select>
   </div>
+  {% endif %}
 </form>
 
-<div class="painel">
+<div class="painel {% if pagar %}modo-pagar{% endif %}">
   {% if carregamentos %}
   <table>
     <thead>
@@ -93,6 +150,8 @@
         <th>Nº</th>
         <th class="col-sit" title="Situação: 🔒 fechado · vazio = aberto">🔒</th>
         <th>Estágio</th>
+        <th title="QR Code do pedido: colado = pedido feito">QR Code</th>
+        <th title="Comprovante colado ou pagamento forçado = pago">Pagamento</th>
         <th>Data do pedido</th>
         <th>Carregamento</th>
         <th>Distribuidora</th>
@@ -105,15 +164,28 @@
     </thead>
     <tbody>
       {% for c in carregamentos %}
-      <tr onclick="window.location='{{ url_for('logistica.acompanhar_carregamento', id_carregamento=c.id_carregamento) }}'">
+      {% set url_ver = url_for('logistica.ver_carregamento_pagar' if pagar else 'logistica.acompanhar_carregamento', id_carregamento=c.id_carregamento) %}
+      <tr onclick="window.location='{{ url_ver }}'">
         <td><strong>{{ c.numero }}</strong></td>
         <td class="col-sit" title="{{ 'Fechado' if c.situacao == 'FECHADO' else 'Aberto' }}">{{ '🔒' if c.situacao == 'FECHADO' }}</td>
         <td onclick="event.stopPropagation()">
+          {% if pagar %}
+          <span class="estagio-txt" id="est-{{ c.id_carregamento }}">{{ c.estagio }} · {{ nomes_estagio[c.estagio] }}</span>
+          {% else %}
           <select class="estagio e{{ c.estagio }}" data-id="{{ c.id_carregamento }}" data-numero="{{ c.numero }}"
                   data-atual="{{ c.estagio }}" {% if c.situacao != 'FECHADO' %}disabled title="Aberto: só muda de estágio depois de fechado"{% endif %}>
             {% for n, nome in estagios %}<option value="{{ n }}" {% if n == c.estagio %}selected{% endif %}>{{ n }} · {{ nome }}</option>{% endfor %}
           </select>
+          {% endif %}
           <span class="quem">{% if c.estagio_em_br %}{{ c.estagio_em_br }}{% if c.nome_estagio %} · {{ c.nome_estagio }}{% endif %}{% endif %}</span>
+        </td>
+        <td class="col-qr" onclick="event.stopPropagation()">
+          <button type="button" class="btn-qr" data-tipo="qr" data-id="{{ c.id_carregamento }}"
+                  data-numero="{{ c.numero }}" data-fechado="{{ 1 if c.situacao == 'FECHADO' else 0 }}"></button>
+        </td>
+        <td class="col-qr" onclick="event.stopPropagation()">
+          <button type="button" class="btn-qr" data-tipo="pag" data-id="{{ c.id_carregamento }}"
+                  data-numero="{{ c.numero }}" data-fechado="{{ 1 if c.situacao == 'FECHADO' else 0 }}"></button>
         </td>
         <td>{{ c.data_pedido.strftime('%d/%m/%Y') }}</td>
         <td>{{ c.data_carregamento.strftime('%d/%m/%Y') if c.data_carregamento else '—' }}</td>
@@ -128,17 +200,21 @@
     </tbody>
     <tfoot>
       <tr>
-        <td colspan="9">TOTAL ({{ carregamentos|length }} carregamento{{ 's' if carregamentos|length > 1 }})</td>
+        <td colspan="11">TOTAL ({{ carregamentos|length }} carregamento{{ 's' if carregamentos|length > 1 }})</td>
         <td class="num">{{ '{:,.0f}'.format(total_volume).replace(',', '.') }}</td>
         <td class="num">{{ total_valor | br }}</td>
       </tr>
     </tfoot>
   </table>
   {% else %}
-    <div class="vazio">Nenhum carregamento em {{ nomes_meses[mes - 1] }}/{{ ano }}{% if estagio %} no estágio escolhido{% endif %}.</div>
+    <div class="vazio">
+      {% if pagar %}Nenhum carregamento {% if ver_abertos and not ver_pagos %}em aberto {% elif ver_pagos and not ver_abertos %}pago {% endif %}em {{ (nomes_meses[mes - 1] ~ '/') if mes }}{{ ano }}.
+      {% else %}Nenhum carregamento em {{ nomes_meses[mes - 1] }}/{{ ano }}{% if estagio %} no estágio escolhido{% endif %}.{% endif %}
+    </div>
   {% endif %}
 </div>
 
+{% if not pagar %}
 <script>
 document.querySelectorAll("select.estagio").forEach(sel => {
   sel.addEventListener("change", async () => {
@@ -165,6 +241,241 @@ document.querySelectorAll("select.estagio").forEach(sel => {
       erro.style.display = "";
     }
   });
+});
+</script>
+{% endif %}
+
+<div class="qr-fundo" id="qr-fundo">
+  <div class="qr-janela" role="dialog" aria-modal="true">
+    <h3 id="qr-titulo"></h3>
+    <div class="qr-colar" id="qr-colar" tabindex="0">
+      <span class="grande"></span>
+      <span id="qr-instrucao"></span>
+      <br><button type="button" id="qr-btn-colar">📋 Colar da área de transferência</button>
+    </div>
+    <div class="qr-msg" id="qr-msg"></div>
+    <div class="qr-atual" id="qr-atual"></div>
+    <div class="qr-botoes">
+      <button type="button" class="qr-remover" id="qr-remover"></button>
+      <button type="button" class="qr-forcar" id="qr-forcar">Forçar pagamento (sem comprovante)</button>
+      <button type="button" id="qr-fechar">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const MODO = "{{ modo }}";
+const DADOS = {{ dados | tojson }};
+const URL_API = "{{ url_for('logistica.menu_logistica') }}api/carregamentos/";
+// tipo de janela: qr = QR Code do pedido (cola-se em Acompanhar); pag = comprovante (cola-se em Pagar)
+const TIPOS = {
+  qr: {
+    titulo: "QR Code do carregamento nº ", rota: "/qrcode", texto: true, editavel: MODO === "acompanhar",
+    colar: "Copie o QR Code e cole aqui", instrucao: 'Imagem ou texto (o "copia e cola"): <strong>Ctrl+V</strong> / <strong>⌘V</strong>',
+    trocar: "✅ QR Code anexado — cole de novo para trocar", gravado: "QR Code gravado — pedido marcado como feito.",
+    remover: "Remover QR Code", vazio: "Nenhum QR Code colado neste carregamento.",
+  },
+  pag: {
+    titulo: "Pagamento do carregamento nº ", rota: "/pagamento", texto: false, editavel: MODO === "pagar",
+    colar: "Copie o comprovante e cole aqui", instrucao: "Imagem do comprovante: <strong>Ctrl+V</strong> / <strong>⌘V</strong>",
+    trocar: "✅ Pago — cole de novo para trocar o comprovante", gravado: "Comprovante gravado — carregamento pago.",
+    remover: "Desfazer pagamento", vazio: "Em aberto: nenhum comprovante.",
+  },
+};
+let janela = null;   // { tipo, id, numero, botao }
+let gravando = false;
+
+function rotuloBotao(b) {
+  const id = b.dataset.id, tipo = b.dataset.tipo, d = DADOS[id][tipo], fechado = b.dataset.fechado === "1";
+  b.className = "btn-qr";
+  b.disabled = false;
+  b.title = "";
+  if (tipo === "qr") {
+    if (d) { b.classList.add("tem"); b.textContent = MODO === "pagar" ? "👁 Ver QR" : "✅ Anexado"; }
+    else if (MODO === "acompanhar" && fechado) b.textContent = "📎 Anexar";
+    else if (MODO === "acompanhar") { b.textContent = "aberto"; b.disabled = true; b.title = "Feche o carregamento antes de anexar o QR Code"; }
+    else { b.textContent = "sem QR"; b.disabled = true; }
+  } else {
+    if (d) { b.classList.add(d.forcado ? "forcado" : "tem"); b.textContent = d.forcado ? "✅ Pago (forçado)" : "✅ Pago"; }
+    else if (MODO === "pagar" && fechado) b.textContent = "📎 Comprovante";
+    else if (MODO === "pagar") { b.textContent = "aberto"; b.disabled = true; b.title = "Feche o carregamento antes de pagar"; }
+    else { b.textContent = "em aberto"; b.disabled = true; }
+  }
+}
+document.querySelectorAll(".btn-qr").forEach(b => { rotuloBotao(b); b.addEventListener("click", () => abrir(b)); });
+
+function msg(texto, tipo) {
+  const m = document.getElementById("qr-msg");
+  m.textContent = texto || "";
+  m.className = "qr-msg" + (tipo ? " " + tipo : "");
+}
+
+function podeEditar(j) {
+  return TIPOS[j.tipo].editavel && j.botao.dataset.fechado === "1";
+}
+
+function desenhar() {
+  const cfg = Object.assign({}, TIPOS[janela.tipo], { editavel: podeEditar(janela) });
+  const d = DADOS[janela.id][janela.tipo];
+  const atual = document.getElementById("qr-atual"), zona = document.getElementById("qr-colar");
+  document.getElementById("qr-titulo").textContent = cfg.titulo + janela.numero;
+  zona.style.display = cfg.editavel ? "" : "none";
+  zona.classList.toggle("ok", !!d);
+  zona.querySelector(".grande").textContent = d ? cfg.trocar : cfg.colar;
+  document.getElementById("qr-instrucao").innerHTML = cfg.instrucao;
+  const rem = document.getElementById("qr-remover");
+  rem.textContent = cfg.remover;
+  rem.style.visibility = cfg.editavel && d ? "visible" : "hidden";
+  document.getElementById("qr-forcar").style.display =
+    janela.tipo === "pag" && cfg.editavel && !(d && d.forcado) && !(d && d.imagem) ? "" : "none";
+
+  atual.innerHTML = "";
+  if (!d) {
+    if (!cfg.editavel) atual.innerHTML = '<div class="qr-vazio">' + cfg.vazio + "</div>";
+    return;
+  }
+  if (d.forcado) {
+    const f = document.createElement("div");
+    f.className = "qr-aviso-forcado";
+    f.textContent = "Pago sem comprovante (pagamento forçado)" + (cfg.editavel ? " — cole o comprovante quando tiver" : "");
+    atual.appendChild(f);
+  }
+  if (d.imagem) {
+    const a = document.createElement("a");
+    a.href = d.imagem; a.target = "_blank"; a.title = "Abrir em tamanho real";
+    const img = document.createElement("img");
+    img.src = d.imagem; img.alt = janela.tipo === "qr" ? "QR Code" : "Comprovante";
+    a.appendChild(img); atual.appendChild(a);
+  }
+  if (d.texto) {
+    const ta = document.createElement("textarea");
+    ta.readOnly = true; ta.value = d.texto;
+    atual.appendChild(ta);
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "qr-copiar"; b.textContent = "Copiar texto";
+    b.onclick = async () => {
+      try { await navigator.clipboard.writeText(d.texto); }
+      catch (e) { ta.select(); document.execCommand("copy"); }
+      msg("Texto copiado — cole no sistema de pagamento.", "ok");
+    };
+    atual.appendChild(b);
+  }
+  const q = document.createElement("div");
+  q.className = "qr-quem";
+  q.textContent = (janela.tipo === "qr" ? "Colado" : "Pago") + (d.quando ? " em " + d.quando : "") + (d.nome ? " · " + d.nome : "");
+  atual.appendChild(q);
+}
+
+function abrir(botao) {
+  janela = { tipo: botao.dataset.tipo, id: botao.dataset.id, numero: botao.dataset.numero, botao };
+  msg("");
+  desenhar();
+  document.getElementById("qr-fundo").classList.add("aberto");
+  document.getElementById("qr-colar").focus();
+}
+
+function fechar() {
+  document.getElementById("qr-fundo").classList.remove("aberto");
+  janela = null;
+}
+
+async function chamar(alvo, metodo, corpo) {
+  const r = await fetch(URL_API + alvo.id + TIPOS[alvo.tipo].rota, {
+    method: metodo, body: corpo, headers: { "X-Requested-With": "XMLHttpRequest" },
+  });
+  const d = await r.json();
+  if (!d.ok) throw new Error(d.erro || "Não foi possível gravar.");
+  DADOS[alvo.id][alvo.tipo] = alvo.tipo === "qr" ? d.qr : d.pag;
+  if (d.estagio) {
+    const e = document.getElementById("est-" + alvo.id);
+    if (e) e.textContent = d.estagio + " · " + d.nome_estagio;
+  }
+  rotuloBotao(alvo.botao);
+  if (janela === alvo) desenhar();
+  return d;
+}
+
+async function enviar(imagem, texto) {
+  if (!janela || gravando || !podeEditar(janela)) return;
+  const cfg = TIPOS[janela.tipo];
+  texto = cfg.texto ? (texto || "").trim() : "";
+  if (!imagem && !texto) {
+    msg(cfg.texto ? "A área de transferência não tem imagem nem texto." : "A área de transferência não tem imagem: copie a imagem do comprovante.", "erro");
+    return;
+  }
+  const fd = new FormData();
+  if (imagem) fd.append("imagem", imagem, "colado");
+  if (texto) fd.append("texto", texto);
+  gravando = true;
+  msg("Gravando…");
+  const alvo = janela;
+  try {
+    await chamar(alvo, "POST", fd);
+    if (janela === alvo) msg(cfg.gravado, "ok");
+  } catch (e) {
+    if (janela === alvo) msg(e.message, "erro");
+  } finally {
+    gravando = false;
+  }
+}
+
+// Ctrl+V / ⌘V em qualquer lugar com a janela aberta
+document.addEventListener("paste", ev => {
+  if (!janela || !podeEditar(janela)) return;
+  ev.preventDefault();
+  const dados = ev.clipboardData;
+  let imagem = null;
+  for (const item of dados.items) {
+    if (item.kind === "file" && item.type.startsWith("image/")) { imagem = item.getAsFile(); break; }
+  }
+  enviar(imagem, dados.getData("text/plain"));
+});
+
+// botão: lê a área de transferência pela API do navegador
+document.getElementById("qr-btn-colar").addEventListener("click", async () => {
+  if (!navigator.clipboard) { msg("Este navegador não deixa ler a área de transferência pelo botão: use Ctrl+V / ⌘V.", "erro"); return; }
+  try {
+    let imagem = null, texto = "";
+    if (navigator.clipboard.read) {
+      for (const item of await navigator.clipboard.read()) {
+        const tipoImg = item.types.find(t => t.startsWith("image/"));
+        if (tipoImg && !imagem) imagem = await item.getType(tipoImg);
+        if (item.types.includes("text/plain") && !texto) texto = await (await item.getType("text/plain")).text();
+      }
+    } else {
+      texto = await navigator.clipboard.readText();
+    }
+    enviar(imagem, texto);
+  } catch (e) {
+    msg("O navegador não liberou a área de transferência: use Ctrl+V / ⌘V.", "erro");
+  }
+});
+
+document.getElementById("qr-forcar").addEventListener("click", async () => {
+  if (!janela) return;
+  const alvo = janela;
+  if (!await confirmarGlobal("Marcar o carregamento nº " + alvo.numero + " como pago, sem comprovante?")) return;
+  const fd = new FormData();
+  fd.append("forcar", "1");
+  try { await chamar(alvo, "POST", fd); if (janela === alvo) msg("Carregamento marcado como pago.", "ok"); }
+  catch (e) { if (janela === alvo) msg(e.message, "erro"); }
+});
+
+document.getElementById("qr-remover").addEventListener("click", async () => {
+  if (!janela) return;
+  const alvo = janela, cfg = TIPOS[alvo.tipo];
+  const pergunta = alvo.tipo === "qr" ? "Remover o QR Code do carregamento nº " + alvo.numero + "?"
+                                      : "Desfazer o pagamento do carregamento nº " + alvo.numero + "? Ele volta a ficar em aberto (o estágio não muda).";
+  if (!await confirmarGlobal(pergunta)) return;
+  try { await chamar(alvo, "DELETE", null); if (janela === alvo) msg(alvo.tipo === "qr" ? "QR Code removido." : "Pagamento desfeito.", "ok"); }
+  catch (e) { if (janela === alvo) msg(e.message, "erro"); }
+});
+
+document.getElementById("qr-fechar").addEventListener("click", fechar);
+document.getElementById("qr-fundo").addEventListener("click", ev => { if (ev.target.id === "qr-fundo") fechar(); });
+document.addEventListener("keydown", ev => {
+  const global = document.getElementById("modalConfirmacaoGlobal");
+  if (ev.key === "Escape" && janela && !(global && getComputedStyle(global).display !== "none")) fechar();
 });
 </script>
 

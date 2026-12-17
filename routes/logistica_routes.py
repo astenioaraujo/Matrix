@@ -5,6 +5,7 @@ A distribuidora é o cadastro de Operações (fornecedores_combustiveis) e o
 preço sugerido na composição sai de precos_compra — a mesma rotina de
 Operações → Informar Preço de Compra.
 """
+import io
 import os
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -77,7 +78,7 @@ def menu_logistica():
         "DESPESAS": _pode_despesas_algum(),
         # botão Carregamentos: abre com Montar Carregamentos ou Informar Preço de Compra
         "CARREGAMENTOS": (_pode("CARREGAMENTOS") or _pode("ACOMPANHAR_CARREGAMENTOS")
-                          or _pode_preco_compra()),
+                          or _pode("PAGAR_CARREGAMENTOS") or _pode_preco_compra()),
         "CONFIGURACOES": _pode("CONFIGURACOES"),
     }
     return render_template(
@@ -102,6 +103,7 @@ def menu_carregamentos():
     Abre com qualquer uma das três."""
     pode = {"CARREGAMENTOS": _pode("CARREGAMENTOS"),
             "ACOMPANHAR": _pode("ACOMPANHAR_CARREGAMENTOS"),
+            "PAGAR": _pode("PAGAR_CARREGAMENTOS"),
             "PRECO_COMPRA": _pode_preco_compra()}
     if not any(pode.values()):
         flash("Você não tem acesso a Carregamentos.", "error")
@@ -580,7 +582,7 @@ def carregamento_form(id_carregamento=None):
     return _tela_carregamento(id_carregamento)
 
 
-def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False):
+def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, voltar=None):
     cod_empresa = _empresa()
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -690,8 +692,8 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False):
         estagios=ESTAGIOS_CARREGAMENTO,
         historico_estagios=historico,
         pode_estagio=somente_leitura and _pode("ACOMPANHAR_CARREGAMENTOS"),
-        url_voltar=url_for("logistica.acompanhar_carregamentos" if somente_leitura
-                           else "logistica.carregamentos"),
+        url_voltar=url_for(voltar or ("logistica.acompanhar_carregamentos" if somente_leitura
+                                      else "logistica.carregamentos")),
     )
 
 
@@ -1054,6 +1056,68 @@ def _historico_estagios(cur, id_carregamento):
     ]
 
 
+# SQL do "pago": comprovante colado ou pagamento forçado (derivado, não é coluna)
+SQL_PAGO = "(c.comprovante_imagem IS NOT NULL OR c.pago_forcado)"
+
+
+def _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=None, pagos=None):
+    """Carregamentos do mês (ou do ano, com mes=None) para Acompanhar e Pagar.
+    pagos: None = todos, True = só pagos, False = só em aberto."""
+    filtros, params = [], [cod_empresa, ano]
+    if mes:
+        filtros.append("AND EXTRACT(MONTH FROM c.data_pedido) = %s")
+        params.append(mes)
+    if estagio:
+        filtros.append("AND c.estagio = %s")
+        params.append(estagio)
+    if pagos is True:
+        filtros.append(f"AND {SQL_PAGO}")
+    elif pagos is False:
+        filtros.append(f"AND NOT {SQL_PAGO}")
+    cur.execute(f"""
+        SELECT
+            c.id_carregamento, c.numero, c.data_pedido, c.data_carregamento, c.situacao,
+            c.estagio, c.estagio_em, c.nome_estagio,
+            c.qr_texto, c.qr_imagem, c.qr_em, c.nome_qr,
+            c.comprovante_imagem, c.pago_forcado, c.pago_em, c.nome_pago,
+            m.nome AS motorista, f.nome_fornecedor AS distribuidora,
+            ca.placa AS placa_carreta, cv.placa AS placa_cavalo,
+            COALESCE(SUM(i.quantidade), 0) AS volume,
+            COALESCE(SUM(i.quantidade * i.preco_unitario), 0) AS valor,
+            COUNT(DISTINCT i.cod_filial) AS qtd_postos
+        FROM logistica_carregamentos c
+        LEFT JOIN logistica_motoristas m ON m.id_motorista = c.id_motorista
+        LEFT JOIN fornecedores_combustiveis f ON f.id_fornecedor = c.id_fornecedor
+        LEFT JOIN logistica_carretas ca ON ca.id_carreta = c.id_carreta
+        LEFT JOIN logistica_cavalos cv ON cv.id_cavalo = c.id_cavalo
+        LEFT JOIN logistica_carregamentos_itens i ON i.id_carregamento = c.id_carregamento
+        WHERE c.cod_empresa = %s
+          AND EXTRACT(YEAR FROM c.data_pedido) = %s
+          {" ".join(filtros)}
+        GROUP BY c.id_carregamento, m.nome, f.nome_fornecedor, ca.placa, cv.placa
+        ORDER BY c.data_pedido DESC, c.numero DESC
+    """, params)
+    lista = cur.fetchall() or []
+    for c in lista:
+        c["estagio_em_br"] = (_utc_para_br(c["estagio_em"]).strftime("%d/%m/%Y %H:%M")
+                              if c["estagio_em"] else "")
+        c["qr"] = _qr_json(c)
+        c["pag"] = _pagamento_json(c)
+    return lista
+
+
+def _em_andamento(cur, cod_empresa):
+    """Carregamentos fechados ainda não finalizados, de qualquer mês, por estágio."""
+    cur.execute("""
+        SELECT estagio, COUNT(*) AS qtd
+        FROM logistica_carregamentos
+        WHERE cod_empresa = %s AND situacao = 'FECHADO' AND estagio < 7
+        GROUP BY estagio
+    """, (cod_empresa,))
+    return {r["estagio"]: r["qtd"] for r in cur.fetchall()}
+
+
+
 @logistica_bp.route("/carregamentos/acompanhar")
 @permissao_obrigatoria("LOGISTICA", "ACOMPANHAR_CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
 def acompanhar_carregamentos():
@@ -1071,43 +1135,8 @@ def acompanhar_carregamentos():
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        filtro_estagio = "AND c.estagio = %s" if estagio else ""
-        params = [cod_empresa, ano, mes] + ([estagio] if estagio else [])
-        cur.execute(f"""
-            SELECT
-                c.id_carregamento, c.numero, c.data_pedido, c.data_carregamento, c.situacao,
-                c.estagio, c.estagio_em, c.nome_estagio,
-                m.nome AS motorista, f.nome_fornecedor AS distribuidora,
-                ca.placa AS placa_carreta, cv.placa AS placa_cavalo,
-                COALESCE(SUM(i.quantidade), 0) AS volume,
-                COALESCE(SUM(i.quantidade * i.preco_unitario), 0) AS valor,
-                COUNT(DISTINCT i.cod_filial) AS qtd_postos
-            FROM logistica_carregamentos c
-            LEFT JOIN logistica_motoristas m ON m.id_motorista = c.id_motorista
-            LEFT JOIN fornecedores_combustiveis f ON f.id_fornecedor = c.id_fornecedor
-            LEFT JOIN logistica_carretas ca ON ca.id_carreta = c.id_carreta
-            LEFT JOIN logistica_cavalos cv ON cv.id_cavalo = c.id_cavalo
-            LEFT JOIN logistica_carregamentos_itens i ON i.id_carregamento = c.id_carregamento
-            WHERE c.cod_empresa = %s
-              AND EXTRACT(YEAR FROM c.data_pedido) = %s
-              AND EXTRACT(MONTH FROM c.data_pedido) = %s
-              {filtro_estagio}
-            GROUP BY c.id_carregamento, m.nome, f.nome_fornecedor, ca.placa, cv.placa
-            ORDER BY c.data_pedido DESC, c.numero DESC
-        """, params)
-        lista = cur.fetchall() or []
-        for c in lista:
-            c["estagio_em_br"] = (_utc_para_br(c["estagio_em"]).strftime("%d/%m/%Y %H:%M")
-                                  if c["estagio_em"] else "")
-
-        # carregamentos fechados ainda não finalizados, de qualquer mês, por estágio
-        cur.execute("""
-            SELECT estagio, COUNT(*) AS qtd
-            FROM logistica_carregamentos
-            WHERE cod_empresa = %s AND situacao = 'FECHADO' AND estagio < 7
-            GROUP BY estagio
-        """, (cod_empresa,))
-        em_andamento = {r["estagio"]: r["qtd"] for r in cur.fetchall()}
+        lista = _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=estagio)
+        em_andamento = _em_andamento(cur, cod_empresa)
     finally:
         cur.close()
         conn.close()
@@ -1116,6 +1145,7 @@ def acompanhar_carregamentos():
         "logistica/acompanhar_carregamentos.html",
         nome_empresa=session.get("nome_empresa", ""),
         carregamentos=lista,
+        dados={str(c["id_carregamento"]): {"qr": c["qr"], "pag": c["pag"]} for c in lista},
         em_andamento=em_andamento,
         estagios=ESTAGIOS_CARREGAMENTO,
         estagio=estagio,
@@ -1124,6 +1154,7 @@ def acompanhar_carregamentos():
         anos=list(range(hoje.year - 2, hoje.year + 2)),
         total_volume=sum(float(c["volume"]) for c in lista),
         total_valor=sum(float(c["valor"] or 0) for c in lista),
+        modo="acompanhar",
         url_voltar=url_for("logistica.menu_carregamentos"),
     )
 
@@ -1133,6 +1164,13 @@ def acompanhar_carregamentos():
 def acompanhar_carregamento(id_carregamento):
     """A mesma tela de Montar, só leitura, com o estágio."""
     return _tela_carregamento(id_carregamento, somente_leitura=True)
+
+
+@logistica_bp.route("/carregamentos/pagar/<int:id_carregamento>")
+@permissao_obrigatoria("LOGISTICA", "PAGAR_CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
+def ver_carregamento_pagar(id_carregamento):
+    """A mesma tela só leitura, aberta de Pagar (o financeiro pode não ter Acompanhar)."""
+    return _tela_carregamento(id_carregamento, somente_leitura=True, voltar="logistica.pagar_carregamentos")
 
 
 @logistica_bp.route("/api/carregamentos/<int:id_carregamento>/estagio", methods=["POST"])
@@ -1192,6 +1230,306 @@ def mudar_estagio_carregamento(id_carregamento):
         "ok": True, "estagio": novo, "nome_estagio": NOMES_ESTAGIO[novo],
         "anterior": NOMES_ESTAGIO.get(cab["estagio"], ""),
         "quando": _utc_para_br(quando).strftime("%d/%m/%Y %H:%M"), "nome": nome,
+    }
+
+
+# ------------------------------------------------------------------
+# QR CODE DO PEDIDO (17/12/2026)
+#
+# Quem acompanha cola, da área de transferência, a imagem do QR Code e/ou o
+# texto dele. Ter qualquer um dos dois marca o pedido como feito (derivado,
+# não é coluna). Cada colagem troca só a parte colada; a outra fica.
+# ------------------------------------------------------------------
+
+BUCKET_QRCODES = "logistica-qrcodes"
+TIPOS_IMAGEM_QR = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
+MAX_BYTES_IMAGEM_QR = 5 * 1024 * 1024
+MAX_CHARS_TEXTO_QR = 5000
+
+
+def _qr_json(c):
+    """O que a tela precisa do QR Code de um carregamento (ou None, sem QR)."""
+    if not (c.get("qr_texto") or c.get("qr_imagem")):
+        return None
+    return {
+        "texto": c.get("qr_texto") or "",
+        "imagem": storage_url(c["qr_imagem"], bucket=BUCKET_QRCODES) if c.get("qr_imagem") else "",
+        "quando": _utc_para_br(c["qr_em"]).strftime("%d/%m/%Y %H:%M") if c.get("qr_em") else "",
+        "nome": c.get("nome_qr") or "",
+    }
+
+
+@logistica_bp.route("/api/carregamentos/<int:id_carregamento>/qrcode", methods=["POST", "DELETE"])
+@permissao_obrigatoria("LOGISTICA", "ACOMPANHAR_CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
+def qrcode_carregamento(id_carregamento):
+    """POST: grava a imagem (arquivo `imagem`) e/ou o texto (`texto`) colados.
+    DELETE: tira o QR Code inteiro (imagem e texto)."""
+    cod_empresa = _empresa()
+    remover = request.method == "DELETE"
+    texto = None
+    arquivo = None
+    if not remover:
+        if "texto" in request.form:
+            texto = request.form.get("texto", "").strip()
+            if not texto:
+                return {"ok": False, "erro": "O texto colado está vazio."}, 400
+            if len(texto) > MAX_CHARS_TEXTO_QR:
+                return {"ok": False, "erro": "Texto grande demais para um QR Code."}, 400
+        arquivo = request.files.get("imagem")
+        if arquivo is not None:
+            extensao = TIPOS_IMAGEM_QR.get((arquivo.mimetype or "").lower())
+            if not extensao:
+                return {"ok": False, "erro": "O que foi colado não é uma imagem (PNG, JPG, WEBP ou GIF)."}, 400
+            dados = arquivo.read()
+            if not dados:
+                return {"ok": False, "erro": "A imagem colada está vazia."}, 400
+            if len(dados) > MAX_BYTES_IMAGEM_QR:
+                return {"ok": False, "erro": "Imagem grande demais (máximo 5 MB)."}, 400
+        if texto is None and arquivo is None:
+            return {"ok": False, "erro": "Cole a imagem ou o texto do QR Code."}, 400
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    caminho_novo = None
+    apagar_depois = None
+    try:
+        cur.execute("""
+            SELECT numero, situacao, qr_imagem FROM logistica_carregamentos
+            WHERE id_carregamento = %s AND cod_empresa = %s
+            FOR UPDATE
+        """, (id_carregamento, cod_empresa))
+        cab = cur.fetchone()
+        if not cab:
+            conn.rollback()
+            return {"ok": False, "erro": "Carregamento não encontrado."}, 404
+        if not remover and cab["situacao"] != "FECHADO":
+            conn.rollback()
+            return {"ok": False, "erro": f"O carregamento nº {cab['numero']} ainda está aberto: "
+                                         "feche-o em Montar Carregamentos antes de anexar o QR Code."}, 409
+
+        if remover:
+            cur.execute("""
+                UPDATE logistica_carregamentos
+                SET qr_texto = NULL, qr_imagem = NULL, qr_em = NULL,
+                    id_usuario_qr = NULL, nome_qr = NULL, atualizado_em = NOW()
+                WHERE id_carregamento = %s
+            """, (id_carregamento,))
+            apagar_depois = cab["qr_imagem"]
+        else:
+            if arquivo is not None:
+                caminho_novo = storage_upload(io.BytesIO(dados), f"qrcode{extensao}", cod_empresa,
+                                              bucket=BUCKET_QRCODES)
+                apagar_depois = cab["qr_imagem"]
+            cur.execute("""
+                UPDATE logistica_carregamentos
+                SET qr_texto = COALESCE(%s, qr_texto),
+                    qr_imagem = COALESCE(%s, qr_imagem),
+                    qr_em = NOW(), id_usuario_qr = %s, nome_qr = %s, atualizado_em = NOW()
+                WHERE id_carregamento = %s
+                RETURNING qr_texto, qr_imagem, qr_em, nome_qr
+            """, (texto, caminho_novo, session.get("id_usuario"), session.get("nome_usuario", ""),
+                  id_carregamento))
+            linha = cur.fetchone()
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        if caminho_novo:
+            storage_deletar(caminho_novo, bucket=BUCKET_QRCODES)
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+    # o arquivo antigo só sai depois do commit
+    if apagar_depois:
+        try:
+            storage_deletar(apagar_depois, bucket=BUCKET_QRCODES)
+        except Exception:
+            pass
+    return {"ok": True, "qr": None if remover else _qr_json(linha)}
+
+
+# ------------------------------------------------------------------
+# PAGAR CARREGAMENTOS (17/12/2026)
+#
+# O financeiro abre o QR Code do pedido (imagem ou texto), paga no sistema
+# do banco e cola aqui a imagem do comprovante. Comprovante = pago; sem ele,
+# "Forçar pagamento" marca pago do mesmo jeito. Só carregamento fechado se
+# paga, e pagar um carregamento ainda Lançado o leva ao estágio 2 (Pago).
+# ------------------------------------------------------------------
+
+BUCKET_COMPROVANTES = "logistica-comprovantes"
+ESTAGIO_PAGO = 2
+
+
+def _pagamento_json(c):
+    """Situação de pagamento de um carregamento (ou None, em aberto)."""
+    if not (c.get("comprovante_imagem") or c.get("pago_forcado")):
+        return None
+    return {
+        "imagem": (storage_url(c["comprovante_imagem"], bucket=BUCKET_COMPROVANTES)
+                   if c.get("comprovante_imagem") else ""),
+        "forcado": bool(c.get("pago_forcado")) and not c.get("comprovante_imagem"),
+        "quando": _utc_para_br(c["pago_em"]).strftime("%d/%m/%Y %H:%M") if c.get("pago_em") else "",
+        "nome": c.get("nome_pago") or "",
+    }
+
+
+@logistica_bp.route("/carregamentos/pagar")
+@permissao_obrigatoria("LOGISTICA", "PAGAR_CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
+def pagar_carregamentos():
+    cod_empresa = _empresa()
+    hoje = _hoje_br()
+    ano = _inteiro(request.args.get("ano") or "") or hoje.year
+    mes = _inteiro(request.args.get("mes") or "")      # vazio = o ano todo
+    if mes is not None and not 1 <= mes <= 12:
+        mes = None
+    # checkboxes: sem o formulário enviado (primeira abertura), só os em aberto
+    if request.args.get("f"):
+        ver_abertos = bool(request.args.get("abertos"))
+        ver_pagos = bool(request.args.get("pagos"))
+    else:
+        ver_abertos, ver_pagos = True, False
+    pagos = None if ver_abertos == ver_pagos else ver_pagos
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        lista = _lista_acompanhamento(cur, cod_empresa, ano, mes, pagos=pagos)
+        if not ver_abertos and not ver_pagos:
+            lista = []
+    finally:
+        cur.close()
+        conn.close()
+
+    return render_template(
+        "logistica/acompanhar_carregamentos.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        carregamentos=lista,
+        dados={str(c["id_carregamento"]): {"qr": c["qr"], "pag": c["pag"]} for c in lista},
+        estagios=ESTAGIOS_CARREGAMENTO,
+        nomes_estagio=NOMES_ESTAGIO,
+        ano=ano,
+        mes=mes,
+        ver_abertos=ver_abertos,
+        ver_pagos=ver_pagos,
+        anos=list(range(hoje.year - 2, hoje.year + 2)),
+        total_volume=sum(float(c["volume"]) for c in lista),
+        total_valor=sum(float(c["valor"] or 0) for c in lista),
+        modo="pagar",
+        url_voltar=url_for("logistica.menu_carregamentos"),
+    )
+
+
+@logistica_bp.route("/api/carregamentos/<int:id_carregamento>/pagamento", methods=["POST", "DELETE"])
+@permissao_obrigatoria("LOGISTICA", "PAGAR_CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
+def pagamento_carregamento(id_carregamento):
+    """POST com `imagem` (comprovante colado) ou `forcar=1` (pago sem comprovante).
+    DELETE: volta a em aberto (o estágio não volta sozinho)."""
+    cod_empresa = _empresa()
+    remover = request.method == "DELETE"
+    forcar = request.form.get("forcar") == "1"
+    arquivo = None if remover else request.files.get("imagem")
+    if not remover:
+        if arquivo is not None:
+            extensao = TIPOS_IMAGEM_QR.get((arquivo.mimetype or "").lower())
+            if not extensao:
+                return {"ok": False, "erro": "O que foi colado não é uma imagem (PNG, JPG, WEBP ou GIF)."}, 400
+            dados = arquivo.read()
+            if not dados:
+                return {"ok": False, "erro": "A imagem colada está vazia."}, 400
+            if len(dados) > MAX_BYTES_IMAGEM_QR:
+                return {"ok": False, "erro": "Imagem grande demais (máximo 5 MB)."}, 400
+        elif not forcar:
+            return {"ok": False, "erro": "Cole a imagem do comprovante ou force o pagamento."}, 400
+
+    nome = session.get("nome_usuario", "")
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    caminho_novo = None
+    apagar_depois = None
+    estagio_novo = None
+    try:
+        cur.execute("""
+            SELECT numero, situacao, estagio, comprovante_imagem FROM logistica_carregamentos
+            WHERE id_carregamento = %s AND cod_empresa = %s
+            FOR UPDATE
+        """, (id_carregamento, cod_empresa))
+        cab = cur.fetchone()
+        if not cab:
+            conn.rollback()
+            return {"ok": False, "erro": "Carregamento não encontrado."}, 404
+
+        if remover:
+            cur.execute("""
+                UPDATE logistica_carregamentos
+                SET comprovante_imagem = NULL, pago_forcado = false, pago_em = NULL,
+                    id_usuario_pago = NULL, nome_pago = NULL, atualizado_em = NOW()
+                WHERE id_carregamento = %s
+            """, (id_carregamento,))
+            apagar_depois = cab["comprovante_imagem"]
+            linha = None
+        else:
+            if cab["situacao"] != "FECHADO":
+                conn.rollback()
+                return {"ok": False, "erro": f"O carregamento nº {cab['numero']} ainda está aberto: "
+                                             "feche-o em Montar Carregamentos antes de pagar."}, 409
+            if arquivo is not None:
+                caminho_novo = storage_upload(io.BytesIO(dados), f"comprovante{extensao}", cod_empresa,
+                                              bucket=BUCKET_COMPROVANTES)
+                apagar_depois = cab["comprovante_imagem"]
+                cur.execute("""
+                    UPDATE logistica_carregamentos
+                    SET comprovante_imagem = %s, pago_forcado = false, pago_em = NOW(),
+                        id_usuario_pago = %s, nome_pago = %s, atualizado_em = NOW()
+                    WHERE id_carregamento = %s
+                    RETURNING comprovante_imagem, pago_forcado, pago_em, nome_pago
+                """, (caminho_novo, session.get("id_usuario"), nome, id_carregamento))
+            else:
+                # forçar não apaga um comprovante que já exista
+                cur.execute("""
+                    UPDATE logistica_carregamentos
+                    SET pago_forcado = true, pago_em = COALESCE(pago_em, NOW()),
+                        id_usuario_pago = COALESCE(id_usuario_pago, %s),
+                        nome_pago = COALESCE(nome_pago, %s), atualizado_em = NOW()
+                    WHERE id_carregamento = %s
+                    RETURNING comprovante_imagem, pago_forcado, pago_em, nome_pago
+                """, (session.get("id_usuario"), nome, id_carregamento))
+            linha = cur.fetchone()
+
+            if cab["estagio"] < ESTAGIO_PAGO:
+                estagio_novo = ESTAGIO_PAGO
+                cur.execute("""
+                    UPDATE logistica_carregamentos
+                    SET estagio = %s, estagio_em = NOW(), id_usuario_estagio = %s, nome_estagio = %s
+                    WHERE id_carregamento = %s
+                """, (ESTAGIO_PAGO, session.get("id_usuario"), nome, id_carregamento))
+                cur.execute("""
+                    INSERT INTO logistica_carregamentos_estagios
+                        (cod_empresa, id_carregamento, estagio_anterior, estagio, id_usuario, nome_usuario)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                """, (cod_empresa, id_carregamento, cab["estagio"], ESTAGIO_PAGO,
+                      session.get("id_usuario"), nome))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        if caminho_novo:
+            storage_deletar(caminho_novo, bucket=BUCKET_COMPROVANTES)
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+    if apagar_depois:
+        try:
+            storage_deletar(apagar_depois, bucket=BUCKET_COMPROVANTES)
+        except Exception:
+            pass
+    return {
+        "ok": True,
+        "pag": _pagamento_json(linha) if linha else None,
+        "estagio": estagio_novo,
+        "nome_estagio": NOMES_ESTAGIO.get(estagio_novo, ""),
     }
 
 

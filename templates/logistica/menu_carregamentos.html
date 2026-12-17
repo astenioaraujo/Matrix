@@ -22,6 +22,7 @@
   .menu-botoes a:hover { transform: translateY(-2px); filter: brightness(0.95); }
   .btn-carregamentos { background: #0e7490; }
   .btn-acompanhar { background: #6a1b9a; }
+  .btn-pagar { background: #1e7d3a; }
   .btn-preco { background: #1565c0; }
 </style>
 
@@ -45,6 +46,10 @@
 
     {% if pode.ACOMPANHAR %}
     <a class="btn-acompanhar" href="{{ url_for('logistica.acompanhar_carregamentos') }}">Acompanhar Carregamentos</a>
+    {% endif %}
+
+    {% if pode.PAGAR %}
+    <a class="btn-pagar" href="{{ url_for('logistica.pagar_carregamentos') }}">Pagar Carregamentos</a>
     {% endif %}
 
     {% if pode.PRECO_COMPRA %}
