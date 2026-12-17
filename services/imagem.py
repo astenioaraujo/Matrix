@@ -210,3 +210,49 @@ def preparar_foto_reduzida(file_obj, nome_original, data_aparelho=None, legenda=
                 os.remove(caminho)
             except OSError:
                 pass
+
+
+# ------------------------------------------------------------------
+# Imagem colada da área de transferência (Logística → QR Code do pedido e
+# comprovante de pagamento). Chega como PNG do tamanho da tela de quem
+# copiou — um QR Code de 1254 px pesava 655 KB. Reduz em memória (limite de
+# 5 MB na entrada) e devolve (bytes, extensão); se não ficar menor, devolve o
+# original.
+# ------------------------------------------------------------------
+
+LADO_MAXIMO_QRCODE = 700        # QR Code: PNG em tons de cinza, bordas nítidas
+LADO_MAXIMO_COMPROVANTE = 1400  # comprovante: JPEG, texto continua legível
+QUALIDADE_COMPROVANTE = 72
+
+
+def reduzir_imagem_colada(dados, extensao_original, tipo="comprovante"):
+    """tipo='qrcode' → PNG em tons de cinza (JPEG borra os quadradinhos);
+    tipo='comprovante' → JPEG. Sem perder a leitura: só encolhe o que passa
+    do lado máximo."""
+    try:
+        import io
+        from PIL import Image, ImageOps
+        imagem = Image.open(io.BytesIO(dados))
+        imagem = ImageOps.exif_transpose(imagem)
+        if imagem.mode in ("RGBA", "LA", "P"):
+            fundo = Image.new("RGB", imagem.size, "white")
+            imagem = imagem.convert("RGBA")
+            fundo.paste(imagem, mask=imagem.split()[-1])
+            imagem = fundo
+        saida = io.BytesIO()
+        if tipo == "qrcode":
+            imagem = imagem.convert("L")
+            imagem.thumbnail((LADO_MAXIMO_QRCODE, LADO_MAXIMO_QRCODE), Image.LANCZOS)
+            imagem.save(saida, "PNG", optimize=True)
+            extensao = ".png"
+        else:
+            imagem = imagem.convert("RGB")
+            imagem.thumbnail((LADO_MAXIMO_COMPROVANTE, LADO_MAXIMO_COMPROVANTE), Image.LANCZOS)
+            imagem.save(saida, "JPEG", quality=QUALIDADE_COMPROVANTE, optimize=True)
+            extensao = ".jpg"
+        reduzido = saida.getvalue()
+        if reduzido and len(reduzido) < len(dados):
+            return reduzido, extensao
+    except Exception:
+        pass
+    return dados, extensao_original

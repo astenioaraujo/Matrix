@@ -16,7 +16,7 @@ from psycopg2.extras import RealDictCursor
 
 from db import get_connection
 from security_helpers import permissao_obrigatoria, usuario_tem_permissao
-from services.imagem import preparar_foto_reduzida, preparar_imagem_para_upload
+from services.imagem import preparar_foto_reduzida, preparar_imagem_para_upload, reduzir_imagem_colada
 from services.pdf_reducao import preparar_pdf_reduzido
 from services.supabase_storage import (
     upload_arquivo as storage_upload,
@@ -1285,6 +1285,8 @@ def qrcode_carregamento(id_carregamento):
                 return {"ok": False, "erro": "A imagem colada está vazia."}, 400
             if len(dados) > MAX_BYTES_IMAGEM_QR:
                 return {"ok": False, "erro": "Imagem grande demais (máximo 5 MB)."}, 400
+            # sempre reduzida: a colagem chega no tamanho da tela de quem copiou
+            dados, extensao = reduzir_imagem_colada(dados, extensao, "qrcode")
         if texto is None and arquivo is None:
             return {"ok": False, "erro": "Cole a imagem ou o texto do QR Code."}, 400
 
@@ -1440,6 +1442,7 @@ def pagamento_carregamento(id_carregamento):
                 return {"ok": False, "erro": "A imagem colada está vazia."}, 400
             if len(dados) > MAX_BYTES_IMAGEM_QR:
                 return {"ok": False, "erro": "Imagem grande demais (máximo 5 MB)."}, 400
+            dados, extensao = reduzir_imagem_colada(dados, extensao, "comprovante")
         elif not forcar:
             return {"ok": False, "erro": "Cole a imagem do comprovante ou force o pagamento."}, 400
 
