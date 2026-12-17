@@ -117,7 +117,6 @@
 </div>
 {% endif %}
 
-{% if pagar %}
 {# setas do matricial: com mês escolhido andam mês a mês (o ano acompanha na virada); com "Todos", ano a ano #}
 {% if mes %}
   {% set nav_ant = {'ano': ano - 1 if mes == 1 else ano, 'mes': 12 if mes == 1 else mes - 1} %}
@@ -126,13 +125,16 @@
   {% set nav_ant = {'ano': ano - 1, 'mes': ''} %}
   {% set nav_prox = {'ano': ano + 1, 'mes': ''} %}
 {% endif %}
-{% set nav_filtro = {'f': 1, 'abertos': 1 if ver_abertos else '', 'pagos': 1 if ver_pagos else ''} %}
+{% if pagar %}
+  {% set nav_rota = 'logistica.pagar_carregamentos' %}
+  {% set nav_filtro = {'f': 1, 'abertos': 1 if ver_abertos else '', 'pagos': 1 if ver_pagos else ''} %}
+{% else %}
+  {% set nav_rota = 'logistica.acompanhar_carregamentos' %}
+  {% set nav_filtro = {'estagio': estagio or ''} %}
 {% endif %}
 <form class="barra" method="get">
-  {% if pagar %}
   <a class="btn-mes-nav" title="{{ 'Mês anterior' if mes else 'Ano anterior' }}"
-     href="{{ url_for('logistica.pagar_carregamentos', ano=nav_ant.ano, mes=nav_ant.mes, **nav_filtro) }}">←</a>
-  {% endif %}
+     href="{{ url_for(nav_rota, ano=nav_ant.ano, mes=nav_ant.mes, **nav_filtro) }}">←</a>
   <div>
     <label>Mês do pedido</label>
     <select name="mes" onchange="this.form.submit()">
@@ -146,10 +148,8 @@
       {% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}
     </select>
   </div>
-  {% if pagar %}
   <a class="btn-mes-nav" title="{{ 'Próximo mês' if mes else 'Próximo ano' }}"
-     href="{{ url_for('logistica.pagar_carregamentos', ano=nav_prox.ano, mes=nav_prox.mes, **nav_filtro) }}">→</a>
-  {% endif %}
+     href="{{ url_for(nav_rota, ano=nav_prox.ano, mes=nav_prox.mes, **nav_filtro) }}">→</a>
   {% if pagar %}
   <div>
     <label>Mostrar</label>

@@ -1151,7 +1151,7 @@ def acompanhar_carregamentos():
         estagio=estagio,
         ano=ano,
         mes=mes,
-        anos=list(range(hoje.year - 2, hoje.year + 2)),
+        anos=sorted(set(range(hoje.year - 2, hoje.year + 2)) | {ano}),
         total_volume=sum(float(c["volume"]) for c in lista),
         total_valor=sum(float(c["valor"] or 0) for c in lista),
         modo="acompanhar",
