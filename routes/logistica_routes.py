@@ -692,6 +692,7 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, volta
         estagios=ESTAGIOS_CARREGAMENTO,
         historico_estagios=historico,
         pode_estagio=somente_leitura and _pode("ACOMPANHAR_CARREGAMENTOS"),
+        motivo_nao_reabre=_motivo_nao_reabre(cabecalho) if cabecalho else None,
         url_voltar=url_for(voltar or ("logistica.acompanhar_carregamentos" if somente_leitura
                                       else "logistica.carregamentos")),
     )
@@ -956,20 +957,47 @@ def reabrir_carregamento(id_carregamento):
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cur.execute("""
-            UPDATE logistica_carregamentos
-            SET situacao = 'ABERTO', fechado_em = NULL, id_usuario_fechamento = NULL,
-                nome_fechamento = NULL, atualizado_em = NOW()
-            WHERE id_carregamento = %s AND cod_empresa = %s AND situacao = 'FECHADO'
-            RETURNING numero
+            SELECT * FROM logistica_carregamentos
+            WHERE id_carregamento = %s AND cod_empresa = %s
+            FOR UPDATE
         """, (id_carregamento, _empresa()))
-        r = cur.fetchone()
+        cab = cur.fetchone()
+        motivo = _motivo_nao_reabre(cab) if cab else None
+        r = None
+        if cab and cab["situacao"] == "FECHADO" and not motivo:
+            cur.execute("""
+                UPDATE logistica_carregamentos
+                SET situacao = 'ABERTO', fechado_em = NULL, id_usuario_fechamento = NULL,
+                    nome_fechamento = NULL, atualizado_em = NOW()
+                WHERE id_carregamento = %s
+                RETURNING numero
+            """, (id_carregamento,))
+            r = cur.fetchone()
         conn.commit()
     finally:
         cur.close()
         conn.close()
-    if r:
+    if motivo:
+        flash(f"O carregamento nº {cab['numero']} não pode ser reaberto: {motivo}.", "error")
+    elif r:
         flash(f"Carregamento nº {r['numero']} reaberto: as alterações voltam a ser salvas sozinhas.", "success")
     return redirect(url_for("logistica.carregamento_form", id_carregamento=id_carregamento))
+
+
+def _motivo_nao_reabre(cab):
+    """Carregamento que já andou depois de fechado não volta à montagem:
+    estágio além de Lançado, QR Code anexado ou pagamento (comprovante ou
+    marcado como pago). Devolve o motivo, ou None se pode reabrir."""
+    motivos = []
+    if (cab.get("estagio") or 1) > 1:
+        motivos.append(f"já está no estágio {cab['estagio']} · {NOMES_ESTAGIO.get(cab['estagio'], '')}")
+    if cab.get("qr_texto") or cab.get("qr_imagem"):
+        motivos.append("tem QR Code anexado")
+    if cab.get("comprovante_imagem"):
+        motivos.append("tem comprovante de pagamento")
+    elif cab.get("pago_forcado"):
+        motivos.append("está marcado como pago")
+    return ", ".join(motivos) or None
 
 
 # ------------------------------------------------------------------

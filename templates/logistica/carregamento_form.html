@@ -59,6 +59,8 @@
   }
   .faixa-situacao.aberto { background: #e3f2fd; border: 1px solid #90caf9; color: #0d47a1; }
   .faixa-situacao.fechado { background: #e6f4ea; border: 2px solid #2d7d46; color: #1e6b34; font-weight: 600; }
+  .btn-reabrir:disabled { opacity: .45; cursor: not-allowed; }
+  .nao-reabre { font-size: 13px; font-weight: 700; color: #9f2f2f; }
   .btn-reabrir {
     padding: 6px 14px; border-radius: 8px; border: 1px solid #b26a00; background: #fff;
     color: #b26a00; font-weight: 700; cursor: pointer;
@@ -200,10 +202,15 @@
 {% elif fechado %}
 <div class="faixa-situacao fechado">
   <span>🔒 Carregamento <strong>fechado</strong>{% if cab.fechado_em_br %} em {{ cab.fechado_em_br }}{% endif %}{% if cab.nome_fechamento %} por {{ cab.nome_fechamento }}{% endif %} — nada se altera. Estágio: <strong>{{ cab.estagio }} · {{ nome_estagio }}</strong>.</span>
+  {% if motivo_nao_reabre %}
+  <button type="button" class="btn-reabrir" disabled title="Não pode ser reaberto: {{ motivo_nao_reabre }}">Reabrir carregamento</button>
+  <span class="nao-reabre">Não reabre: {{ motivo_nao_reabre }}.</span>
+  {% else %}
   <form method="post" action="{{ url_for('logistica.reabrir_carregamento', id_carregamento=cab.id_carregamento) }}"
         onsubmit="return confirmarEnvio(this, 'Reabrir o carregamento nº {{ cab.numero }}? Ele volta a ser alterado e precisa ser fechado de novo.');">
     <button type="submit" class="btn-reabrir">Reabrir carregamento</button>
   </form>
+  {% endif %}
 </div>
 {% else %}
 <div class="faixa-situacao aberto">
