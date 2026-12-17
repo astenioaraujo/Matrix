@@ -307,6 +307,14 @@
     line-height: 1.6;
     background: #fafafa;
   }
+
+  .erros-custo.corrigidos { border-color: #b26a00; }
+  .erros-custo.corrigidos .erros-custo-cabecalho { background: #b26a00; }
+  .erros-custo.corrigidos .erros-custo-resumo { background: #fff4e0; border-bottom-color: #f0d08a; }
+  .erros-custo.corrigidos .erros-custo-numero { border-color: #f0d08a; }
+  .erros-custo.corrigidos .erros-custo-numero span { color: #7a4a00; }
+  .erros-custo.corrigidos .erros-custo-numero strong { color: #8a5a00; }
+  .erros-custo td.bom { color: #1e7d32; font-weight: 700; }
 </style>
 
 <div class="card">
@@ -363,8 +371,70 @@
     </div>
   </div>
 
-  {% if custos_suspeitos %}
   {% macro br(v, casas=2) %}{{ ("{:,.%df}" % casas).format(v).replace(",", "X").replace(".", ",").replace("X", ".") }}{% endmacro %}
+
+  {% if correcoes_custo %}
+  <div class="erros-custo corrigidos" id="custos-corrigidos">
+    <div class="erros-custo-cabecalho">
+      <div class="erros-custo-titulo">🛠 Custo corrigido automaticamente em {{ correcoes_custo|sum(attribute='linhas') }} linha(s)</div>
+      <div class="erros-custo-sub">
+        O WebPostos mandou nestes postos e dias um custo fora do normal (igual ou acima do preço de venda e
+        muito acima dos dias vizinhos). O Matrix gravou no lugar dele o custo dos dias vizinhos e
+        recalculou a margem bruta. <strong>O erro continua no banco de dados do WebPostos</strong>:
+        peça a correção lá. Enquanto não for corrigido, cada nova importação destes dias corrige de novo.
+      </div>
+    </div>
+
+    <div class="erros-custo-resumo">
+      <div class="erros-custo-numero"><span>Linhas corrigidas</span><strong>{{ correcoes_custo|sum(attribute='linhas') }}</strong></div>
+      <div class="erros-custo-numero"><span>Postos</span><strong>{{ correcoes_custo|map(attribute='filial')|unique|list|length }}</strong></div>
+      <div class="erros-custo-numero"><span>Margem com o custo do WebPostos</span><strong>{{ br(correcoes_custo|sum(attribute='margem_antes')) }}</strong></div>
+      <div class="erros-custo-numero"><span>Margem gravada</span><strong>{{ br(correcoes_custo|sum(attribute='margem_depois')) }}</strong></div>
+    </div>
+
+    <div class="erros-custo-rolagem">
+      <table>
+        <thead>
+          <tr>
+            <th class="esq">Posto</th>
+            <th class="esq">Data</th>
+            <th class="esq">Produto</th>
+            <th>Linhas</th>
+            <th>Quantidade</th>
+            <th>Custo do WebPostos (R$)</th>
+            <th>Custo gravado (R$)</th>
+            <th class="esq">Tirado de</th>
+            <th>Margem antes (R$)</th>
+            <th>Margem gravada (R$)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in correcoes_custo %}
+          <tr>
+            <td class="esq">{{ c.filial }}</td>
+            <td class="esq">{{ c.data.strftime("%d/%m/%Y") }}</td>
+            <td class="esq">{{ c.codigo }} · {{ c.descricao }}</td>
+            <td>{{ c.linhas }}</td>
+            <td>{{ br(c.quantidade, 3) }}</td>
+            <td class="ruim">{{ br(c.custo_original, 4) }}</td>
+            <td class="bom">{{ br(c.custo_corrigido, 4) }}</td>
+            <td class="esq">{% for d in c.referencias %}{{ d.strftime("%d/%m") }}{% if not loop.last %} e {% endif %}{% endfor %}</td>
+            <td class="ruim">{{ br(c.margem_antes) }}</td>
+            <td>{{ br(c.margem_depois) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="erros-custo-rodape">
+      O custo gravado é a média do custo do dia mais próximo antes e do mais próximo depois, no mesmo posto e produto.
+      Esta lista aparece só agora, ao fim da importação.
+    </div>
+  </div>
+  {% endif %}
+
+  {% if custos_suspeitos %}
   <div class="erros-custo" id="erros-custo">
     <div class="erros-custo-cabecalho">
       <div class="erros-custo-titulo">⚠ {{ resumo_suspeitos.linhas }} linha(s) importada(s) com erro de custo</div>

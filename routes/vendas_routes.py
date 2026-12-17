@@ -26,6 +26,7 @@ from services.vendas_produtos import (
 )
 from services import analise_vendas_service
 from services.vendas_extras_service import descarregos_das_vendas_extras
+from services.correcao_custo_vendas import corrigir_custos_irreais
 
 vendas_bp = Blueprint("vendas", __name__, url_prefix="/vendas")
 
@@ -2227,6 +2228,7 @@ def vendas_importar_diarias():
     wb = None
     job_id = None
     custos_suspeitos = []
+    correcoes_custo = []
 
     try:
         job_id = criar_job_importacao(cur, cod_empresa, "vendas_diarias")
@@ -2337,6 +2339,7 @@ def vendas_importar_diarias():
         data_fim = None
         linhas_lidas = 0
         nome_filial_atual = ""
+        nomes_filiais_arquivo = {}
 
         for row in ws.iter_rows(min_row=1, values_only=True):
             linhas_lidas += 1
@@ -2370,6 +2373,8 @@ def vendas_importar_diarias():
                     mapa_filiais
                 )
                 nome_filial_atual = nome_filial_planilha
+                if filial_atual is not None:
+                    nomes_filiais_arquivo.setdefault(filial_atual, nome_filial_planilha)
 
                 data_atual = None
                 dia_semana_atual = ""
@@ -2433,6 +2438,7 @@ def vendas_importar_diarias():
             if tipo_erro:
                 custos_suspeitos.append({
                     "filial": nome_filial_atual,
+                    "cod_filial": filial_atual,
                     "data": data_atual,
                     "codigo": codigo,
                     "descricao": descricao,
@@ -2495,6 +2501,21 @@ def vendas_importar_diarias():
                 nome_empresa=nome_empresa,
                 job_id=job_id
             )
+
+        # Custo irreal que o WebPostos mandou (ex.: o preço de bomba no lugar
+        # do custo) é trocado pelo custo dos dias vizinhos antes de gravar.
+        # A linha corrigida sai da lista vermelha e vai para a amarela.
+        correcoes_custo = corrigir_custos_irreais(cur, cod_empresa, dados, data_ini, data_fim)
+        if correcoes_custo:
+            corrigidos = {
+                (c["cod_filial"], str(c["codigo"]).strip(), c["data"]) for c in correcoes_custo
+            }
+            custos_suspeitos = [
+                l for l in custos_suspeitos
+                if (l["cod_filial"], str(l["codigo"]).strip(), l["data"]) not in corrigidos
+            ]
+            for c in correcoes_custo:
+                c["filial"] = nomes_filiais_arquivo.get(c["cod_filial"], str(c["cod_filial"]))
 
         atualizar_job_importacao(
             cur,
@@ -2563,6 +2584,15 @@ def vendas_importar_diarias():
 
         flash(msg, "success")
 
+        if correcoes_custo:
+            flash(
+                f"ATENÇÃO — o custo de {sum(c['linhas'] for c in correcoes_custo)} linha(s) "
+                f"veio fora do normal do WebPostos e foi corrigido automaticamente pelo custo "
+                "dos dias vizinhos. O erro continua no banco de dados do WebPostos: peça a "
+                "correção lá. Veja a lista no fim da página.",
+                "warning"
+            )
+
         if custos_suspeitos:
             flash(
                 f"ATENÇÃO — {len(custos_suspeitos)} linha(s) foram importadas com o custo "
@@ -2574,6 +2604,7 @@ def vendas_importar_diarias():
         conn.rollback()
         # Nada foi gravado: a lista falaria de linhas que não estão no banco.
         custos_suspeitos = []
+        correcoes_custo = []
 
         try:
             if job_id:
@@ -2610,6 +2641,7 @@ def vendas_importar_diarias():
         job_id=job_id,
         custos_suspeitos=custos_suspeitos,
         resumo_suspeitos=resumir_custos_suspeitos(custos_suspeitos),
+        correcoes_custo=correcoes_custo,
         url_voltar=url_for("sistema.menu_vendas_combustiveis"),
         texto_voltar="← Voltar"
     )
