@@ -85,7 +85,7 @@
   .barra .checks { display: flex; gap: 14px; padding: 8px 0; }
   .barra .checks label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; margin: 0; cursor: pointer; }
   .pago-chk { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 700;
-              color: #1e6b34; margin-right: 6px; cursor: pointer; }
+              color: #1e6b34; margin-left: 6px; cursor: pointer; }
   .pago-chk input { width: 16px; height: 16px; cursor: pointer; }
   .pago-chk input:disabled { cursor: default; }
   .estagio-txt { font-weight: 700; color: #4a148c; }
@@ -188,9 +188,9 @@
                   data-numero="{{ c.numero }}" data-fechado="{{ 1 if c.situacao == 'FECHADO' else 0 }}"></button>
         </td>
         <td class="col-qr" onclick="event.stopPropagation()">
-          <label class="pago-chk"><input type="checkbox" class="chk-pago" data-id="{{ c.id_carregamento }}"> Pago</label>
           <button type="button" class="btn-qr" data-tipo="pag" data-id="{{ c.id_carregamento }}"
                   data-numero="{{ c.numero }}" data-fechado="{{ 1 if c.situacao == 'FECHADO' else 0 }}"></button>
+          <label class="pago-chk"><input type="checkbox" class="chk-pago" data-id="{{ c.id_carregamento }}"> Pago</label>
         </td>
         <td>{{ c.data_pedido.strftime('%d/%m/%Y') }}</td>
         <td>{{ c.data_carregamento.strftime('%d/%m/%Y') if c.data_carregamento else '—' }}</td>
