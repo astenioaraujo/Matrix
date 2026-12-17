@@ -16,7 +16,7 @@ from psycopg2.extras import RealDictCursor
 
 from db import get_connection
 from security_helpers import permissao_obrigatoria, usuario_tem_permissao
-from services.imagem import preparar_foto_reduzida, preparar_imagem_para_upload, reduzir_imagem_colada
+from services.imagem import preparar_foto_reduzida, reduzir_imagem_colada
 from services.pdf_reducao import preparar_pdf_reduzido
 from services.supabase_storage import (
     upload_arquivo as storage_upload,
@@ -2110,7 +2110,6 @@ def salvar_despesa():
     id_descritivo = _inteiro(form.get("id_descritivo"))
     observacao = " ".join((form.get("observacao") or "").split())[:300] or None
     valor = _decimal_br(form.get("valor"))
-    reduzir = form.get("reduzir") == "1"
     remover = {int(x) for x in form.getlist("remover_arquivo") if str(x).isdigit()}
     # Onde foi feita: exatamente uma das três — posto, transportadora própria
     # ou fornecedor externo. A tela já desmarca as outras; aqui, mais de uma
@@ -2225,17 +2224,12 @@ def salvar_despesa():
         try:
             for a, tipo in classificados:
                 if tipo == "pdf":
-                    with preparar_pdf_reduzido(a, a.filename, reduzir) as (caminho, tamanho, tamanho_orig, _r):
+                    with preparar_pdf_reduzido(a, a.filename, True) as (caminho, tamanho, tamanho_orig, _r):
                         with open(caminho, "rb") as fh:
                             nome_storage = storage_upload(fh, a.filename, cod_empresa, bucket=BUCKET_DESPESAS)
                     uploads.append(("pdf", nome_storage, a.filename, tamanho, tamanho_orig))
                 else:
-                    preparar = (
-                        (lambda arq: preparar_foto_reduzida(arq, arq.filename, None, "", carimbar=False))
-                        if reduzir else
-                        (lambda arq: preparar_imagem_para_upload(arq, arq.filename))
-                    )
-                    with preparar(a) as resultado:
+                    with preparar_foto_reduzida(a, a.filename, None, "", carimbar=False) as resultado:
                         caminho, nome_arquivo = resultado[0], resultado[1]
                         tamanho = os.path.getsize(caminho)
                         with open(caminho, "rb") as fh:
