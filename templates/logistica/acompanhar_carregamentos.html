@@ -84,6 +84,10 @@
   .modo-pagar tbody tr:hover td { background: #f2fbf5; }
   .barra .checks { display: flex; gap: 14px; padding: 8px 0; }
   .barra .checks label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; margin: 0; cursor: pointer; }
+  .pago-chk { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 700;
+              color: #1e6b34; margin-right: 6px; cursor: pointer; }
+  .pago-chk input { width: 16px; height: 16px; cursor: pointer; }
+  .pago-chk input:disabled { cursor: default; }
   .estagio-txt { font-weight: 700; color: #4a148c; }
 </style>
 
@@ -184,6 +188,7 @@
                   data-numero="{{ c.numero }}" data-fechado="{{ 1 if c.situacao == 'FECHADO' else 0 }}"></button>
         </td>
         <td class="col-qr" onclick="event.stopPropagation()">
+          <label class="pago-chk"><input type="checkbox" class="chk-pago" data-id="{{ c.id_carregamento }}"> Pago</label>
           <button type="button" class="btn-qr" data-tipo="pag" data-id="{{ c.id_carregamento }}"
                   data-numero="{{ c.numero }}" data-fechado="{{ 1 if c.situacao == 'FECHADO' else 0 }}"></button>
         </td>
@@ -257,7 +262,6 @@ document.querySelectorAll("select.estagio").forEach(sel => {
     <div class="qr-atual" id="qr-atual"></div>
     <div class="qr-botoes">
       <button type="button" class="qr-remover" id="qr-remover"></button>
-      <button type="button" class="qr-forcar" id="qr-forcar">Forçar pagamento (sem comprovante)</button>
       <button type="button" id="qr-fechar">Fechar</button>
     </div>
   </div>
@@ -296,13 +300,48 @@ function rotuloBotao(b) {
     else if (MODO === "acompanhar") { b.textContent = "aberto"; b.disabled = true; b.title = "Feche o carregamento antes de anexar o QR Code"; }
     else { b.textContent = "sem QR"; b.disabled = true; }
   } else {
-    if (d) { b.classList.add(d.forcado ? "forcado" : "tem"); b.textContent = d.forcado ? "✅ Pago (forçado)" : "✅ Pago"; }
+    // botão = o comprovante; o checkbox ao lado é o "pago"
+    if (d && d.imagem) { b.classList.add("tem"); b.textContent = "🧾 Comprovante"; }
     else if (MODO === "pagar" && fechado) b.textContent = "📎 Comprovante";
     else if (MODO === "pagar") { b.textContent = "aberto"; b.disabled = true; b.title = "Feche o carregamento antes de pagar"; }
-    else { b.textContent = "em aberto"; b.disabled = true; }
+    else { b.textContent = "sem comprovante"; b.disabled = true; }
+    const chk = b.parentElement.querySelector(".chk-pago");
+    chk.checked = !!d;
+    chk.disabled = MODO !== "pagar" || !fechado || !!(d && d.imagem);
+    chk.title = d && d.imagem ? "Pago: tem comprovante (para desmarcar, desfaça o pagamento no comprovante)"
+              : MODO !== "pagar" ? (d ? "Pago" : "Em aberto")
+              : !fechado ? "Feche o carregamento antes de pagar"
+              : d ? "Marcado como pago sem comprovante — desmarque para voltar a em aberto"
+              : "Marque para considerar pago, mesmo sem comprovante";
   }
 }
 document.querySelectorAll(".btn-qr").forEach(b => { rotuloBotao(b); b.addEventListener("click", () => abrir(b)); });
+
+// checkbox Pago: marcar = pago sem comprovante; desmarcar = volta a em aberto
+document.querySelectorAll(".chk-pago").forEach(chk => chk.addEventListener("change", async () => {
+  const botao = chk.parentElement.parentElement.querySelector('.btn-qr[data-tipo="pag"]');
+  const alvo = { tipo: "pag", id: botao.dataset.id, numero: botao.dataset.numero, botao };
+  const erro = document.getElementById("erro-estagio");
+  erro.style.display = "none";
+  if (!chk.checked && !await confirmarGlobal("Desmarcar o pagamento do carregamento nº " + alvo.numero + "? Ele volta a ficar em aberto (o estágio não muda).")) {
+    chk.checked = true;
+    return;
+  }
+  chk.disabled = true;
+  try {
+    if (chk.checked) {
+      const fd = new FormData();
+      fd.append("forcar", "1");
+      await chamar(alvo, "POST", fd);
+    } else {
+      await chamar(alvo, "DELETE", null);
+    }
+  } catch (e) {
+    erro.textContent = e.message;
+    erro.style.display = "";
+  }
+  rotuloBotao(botao);
+}));
 
 function msg(texto, tipo) {
   const m = document.getElementById("qr-msg");
@@ -326,9 +365,6 @@ function desenhar() {
   const rem = document.getElementById("qr-remover");
   rem.textContent = cfg.remover;
   rem.style.visibility = cfg.editavel && d ? "visible" : "hidden";
-  document.getElementById("qr-forcar").style.display =
-    janela.tipo === "pag" && cfg.editavel && !(d && d.forcado) && !(d && d.imagem) ? "" : "none";
-
   atual.innerHTML = "";
   if (!d) {
     if (!cfg.editavel) atual.innerHTML = '<div class="qr-vazio">' + cfg.vazio + "</div>";
@@ -337,7 +373,7 @@ function desenhar() {
   if (d.forcado) {
     const f = document.createElement("div");
     f.className = "qr-aviso-forcado";
-    f.textContent = "Pago sem comprovante (pagamento forçado)" + (cfg.editavel ? " — cole o comprovante quando tiver" : "");
+    f.textContent = "Marcado como pago sem comprovante" + (cfg.editavel ? " — cole o comprovante quando tiver" : "");
     atual.appendChild(f);
   }
   if (d.imagem) {
@@ -449,16 +485,6 @@ document.getElementById("qr-btn-colar").addEventListener("click", async () => {
   } catch (e) {
     msg("O navegador não liberou a área de transferência: use Ctrl+V / ⌘V.", "erro");
   }
-});
-
-document.getElementById("qr-forcar").addEventListener("click", async () => {
-  if (!janela) return;
-  const alvo = janela;
-  if (!await confirmarGlobal("Marcar o carregamento nº " + alvo.numero + " como pago, sem comprovante?")) return;
-  const fd = new FormData();
-  fd.append("forcar", "1");
-  try { await chamar(alvo, "POST", fd); if (janela === alvo) msg("Carregamento marcado como pago.", "ok"); }
-  catch (e) { if (janela === alvo) msg(e.message, "erro"); }
 });
 
 document.getElementById("qr-remover").addEventListener("click", async () => {
