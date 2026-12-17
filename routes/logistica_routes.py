@@ -582,7 +582,7 @@ def carregamento_form(id_carregamento=None):
     return _tela_carregamento(id_carregamento)
 
 
-def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, voltar=None):
+def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, voltar=None, modo_qr=None):
     cod_empresa = _empresa()
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -665,6 +665,7 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, volta
         codigos_postos = _codigos_postos(cur, cod_empresa)
         conjuntos = _conjuntos_veiculo_motorista(cur, cod_empresa)
         historico = _historico_estagios(cur, id_carregamento) if id_carregamento else []
+        qrcodes = _qrcodes_por_filial(cur, id_carregamento) if id_carregamento else {}
 
     finally:
         cur.close()
@@ -692,7 +693,10 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, volta
         estagios=ESTAGIOS_CARREGAMENTO,
         historico_estagios=historico,
         pode_estagio=somente_leitura and _pode("ACOMPANHAR_CARREGAMENTOS"),
-        motivo_nao_reabre=_motivo_nao_reabre(cabecalho) if cabecalho else None,
+        motivo_nao_reabre=_motivo_nao_reabre(cabecalho, len(qrcodes)) if cabecalho else None,
+        # QR Code por posto, no resumo: 'anexar' (Acompanhar) ou 'ver' (Pagar)
+        modo_qr=modo_qr if cabecalho else None,
+        qrcodes=qrcodes,
         url_voltar=url_for(voltar or ("logistica.acompanhar_carregamentos" if somente_leitura
                                       else "logistica.carregamentos")),
     )
@@ -962,7 +966,12 @@ def reabrir_carregamento(id_carregamento):
             FOR UPDATE
         """, (id_carregamento, _empresa()))
         cab = cur.fetchone()
-        motivo = _motivo_nao_reabre(cab) if cab else None
+        qtd_qr = 0
+        if cab:
+            cur.execute("SELECT COUNT(*) AS n FROM logistica_carregamentos_qrcodes WHERE id_carregamento = %s",
+                        (id_carregamento,))
+            qtd_qr = cur.fetchone()["n"]
+        motivo = _motivo_nao_reabre(cab, qtd_qr) if cab else None
         r = None
         if cab and cab["situacao"] == "FECHADO" and not motivo:
             cur.execute("""
@@ -984,14 +993,14 @@ def reabrir_carregamento(id_carregamento):
     return redirect(url_for("logistica.carregamento_form", id_carregamento=id_carregamento))
 
 
-def _motivo_nao_reabre(cab):
+def _motivo_nao_reabre(cab, qtd_qr=0):
     """Carregamento que já andou depois de fechado não volta à montagem:
     estágio além de Lançado, QR Code anexado ou pagamento (comprovante ou
     marcado como pago). Devolve o motivo, ou None se pode reabrir."""
     motivos = []
     if (cab.get("estagio") or 1) > 1:
         motivos.append(f"já está no estágio {cab['estagio']} · {NOMES_ESTAGIO.get(cab['estagio'], '')}")
-    if cab.get("qr_texto") or cab.get("qr_imagem"):
+    if qtd_qr or cab.get("qr_texto") or cab.get("qr_imagem"):
         motivos.append("tem QR Code anexado")
     if cab.get("comprovante_imagem"):
         motivos.append("tem comprovante de pagamento")
@@ -1106,7 +1115,8 @@ def _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=None, pagos=None):
         SELECT
             c.id_carregamento, c.numero, c.data_pedido, c.data_carregamento, c.situacao,
             c.estagio, c.estagio_em, c.nome_estagio,
-            c.qr_texto, c.qr_imagem, c.qr_em, c.nome_qr,
+            (SELECT COUNT(*) FROM logistica_carregamentos_qrcodes q
+              WHERE q.id_carregamento = c.id_carregamento) AS qtd_qr,
             c.comprovante_imagem, c.pago_forcado, c.pago_em, c.nome_pago,
             m.nome AS motorista, f.nome_fornecedor AS distribuidora,
             ca.placa AS placa_carreta, cv.placa AS placa_cavalo,
@@ -1129,7 +1139,6 @@ def _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=None, pagos=None):
     for c in lista:
         c["estagio_em_br"] = (_utc_para_br(c["estagio_em"]).strftime("%d/%m/%Y %H:%M")
                               if c["estagio_em"] else "")
-        c["qr"] = _qr_json(c)
         c["pag"] = _pagamento_json(c)
     return lista
 
@@ -1173,7 +1182,7 @@ def acompanhar_carregamentos():
         "logistica/acompanhar_carregamentos.html",
         nome_empresa=session.get("nome_empresa", ""),
         carregamentos=lista,
-        dados={str(c["id_carregamento"]): {"qr": c["qr"], "pag": c["pag"]} for c in lista},
+        dados={str(c["id_carregamento"]): {"pag": c["pag"]} for c in lista},
         em_andamento=em_andamento,
         estagios=ESTAGIOS_CARREGAMENTO,
         estagio=estagio,
@@ -1191,14 +1200,15 @@ def acompanhar_carregamentos():
 @permissao_obrigatoria("LOGISTICA", "ACOMPANHAR_CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
 def acompanhar_carregamento(id_carregamento):
     """A mesma tela de Montar, só leitura, com o estágio."""
-    return _tela_carregamento(id_carregamento, somente_leitura=True)
+    return _tela_carregamento(id_carregamento, somente_leitura=True, modo_qr="anexar")
 
 
 @logistica_bp.route("/carregamentos/pagar/<int:id_carregamento>")
 @permissao_obrigatoria("LOGISTICA", "PAGAR_CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
 def ver_carregamento_pagar(id_carregamento):
     """A mesma tela só leitura, aberta de Pagar (o financeiro pode não ter Acompanhar)."""
-    return _tela_carregamento(id_carregamento, somente_leitura=True, voltar="logistica.pagar_carregamentos")
+    return _tela_carregamento(id_carregamento, somente_leitura=True, voltar="logistica.pagar_carregamentos",
+                              modo_qr="ver")
 
 
 @logistica_bp.route("/api/carregamentos/<int:id_carregamento>/estagio", methods=["POST"])
@@ -1275,27 +1285,35 @@ MAX_BYTES_IMAGEM_QR = 5 * 1024 * 1024
 MAX_CHARS_TEXTO_QR = 5000
 
 
-def _qr_json(c):
-    """O que a tela precisa do QR Code de um carregamento (ou None, sem QR)."""
-    if not (c.get("qr_texto") or c.get("qr_imagem")):
-        return None
+def _qrcodes_por_filial(cur, id_carregamento):
+    """{cod_filial (texto): {texto, imagem (url), quando, nome}} do carregamento."""
+    cur.execute("""
+        SELECT cod_filial, texto, imagem, atualizado_em, nome_usuario
+        FROM logistica_carregamentos_qrcodes
+        WHERE id_carregamento = %s
+    """, (id_carregamento,))
+    return {str(r["cod_filial"]): _qrcode_filial_json(r) for r in cur.fetchall()}
+
+
+def _qrcode_filial_json(r):
     return {
-        "texto": c.get("qr_texto") or "",
-        "imagem": storage_url(c["qr_imagem"], bucket=BUCKET_QRCODES) if c.get("qr_imagem") else "",
-        "quando": _utc_para_br(c["qr_em"]).strftime("%d/%m/%Y %H:%M") if c.get("qr_em") else "",
-        "nome": c.get("nome_qr") or "",
+        "texto": r.get("texto") or "",
+        "imagem": storage_url(r["imagem"], bucket=BUCKET_QRCODES) if r.get("imagem") else "",
+        "quando": _utc_para_br(r["atualizado_em"]).strftime("%d/%m/%Y %H:%M") if r.get("atualizado_em") else "",
+        "nome": r.get("nome_usuario") or "",
     }
 
 
-@logistica_bp.route("/api/carregamentos/<int:id_carregamento>/qrcode", methods=["POST", "DELETE"])
+@logistica_bp.route("/api/carregamentos/<int:id_carregamento>/qrcode/<int:cod_filial>", methods=["POST", "DELETE"])
 @permissao_obrigatoria("LOGISTICA", "ACOMPANHAR_CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
-def qrcode_carregamento(id_carregamento):
-    """POST: grava a imagem (arquivo `imagem`) e/ou o texto (`texto`) colados.
-    DELETE: tira o QR Code inteiro (imagem e texto)."""
+def qrcode_carregamento_filial(id_carregamento, cod_filial):
+    """POST: grava a imagem (arquivo `imagem`) e/ou o texto (`texto`) colados
+    para um posto do carregamento. DELETE: tira o QR Code desse posto."""
     cod_empresa = _empresa()
     remover = request.method == "DELETE"
     texto = None
-    arquivo = None
+    dados = None
+    extensao = None
     if not remover:
         if "texto" in request.form:
             texto = request.form.get("texto", "").strip()
@@ -1315,16 +1333,17 @@ def qrcode_carregamento(id_carregamento):
                 return {"ok": False, "erro": "Imagem grande demais (máximo 5 MB)."}, 400
             # sempre reduzida: a colagem chega no tamanho da tela de quem copiou
             dados, extensao = reduzir_imagem_colada(dados, extensao, "qrcode")
-        if texto is None and arquivo is None:
+        if texto is None and dados is None:
             return {"ok": False, "erro": "Cole a imagem ou o texto do QR Code."}, 400
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     caminho_novo = None
     apagar_depois = None
+    linha = None
     try:
         cur.execute("""
-            SELECT numero, situacao, qr_imagem FROM logistica_carregamentos
+            SELECT numero, situacao FROM logistica_carregamentos
             WHERE id_carregamento = %s AND cod_empresa = %s
             FOR UPDATE
         """, (id_carregamento, cod_empresa))
@@ -1332,33 +1351,47 @@ def qrcode_carregamento(id_carregamento):
         if not cab:
             conn.rollback()
             return {"ok": False, "erro": "Carregamento não encontrado."}, 404
-        if not remover and cab["situacao"] != "FECHADO":
-            conn.rollback()
-            return {"ok": False, "erro": f"O carregamento nº {cab['numero']} ainda está aberto: "
-                                         "feche-o em Montar Carregamentos antes de anexar o QR Code."}, 409
+        cur.execute("""
+            SELECT imagem FROM logistica_carregamentos_qrcodes
+            WHERE id_carregamento = %s AND cod_filial = %s
+        """, (id_carregamento, cod_filial))
+        atual = cur.fetchone()
 
         if remover:
-            cur.execute("""
-                UPDATE logistica_carregamentos
-                SET qr_texto = NULL, qr_imagem = NULL, qr_em = NULL,
-                    id_usuario_qr = NULL, nome_qr = NULL, atualizado_em = NOW()
-                WHERE id_carregamento = %s
-            """, (id_carregamento,))
-            apagar_depois = cab["qr_imagem"]
+            if atual:
+                cur.execute("""
+                    DELETE FROM logistica_carregamentos_qrcodes
+                    WHERE id_carregamento = %s AND cod_filial = %s
+                """, (id_carregamento, cod_filial))
+                apagar_depois = atual["imagem"]
         else:
-            if arquivo is not None:
+            if cab["situacao"] != "FECHADO":
+                conn.rollback()
+                return {"ok": False, "erro": f"O carregamento nº {cab['numero']} ainda está aberto: "
+                                             "feche-o em Montar Carregamentos antes de anexar o QR Code."}, 409
+            cur.execute("""
+                SELECT 1 FROM logistica_carregamentos_itens
+                WHERE id_carregamento = %s AND cod_filial = %s LIMIT 1
+            """, (id_carregamento, cod_filial))
+            if not cur.fetchone():
+                conn.rollback()
+                return {"ok": False, "erro": "Esse posto não está no carregamento."}, 400
+            if dados is not None:
                 caminho_novo = storage_upload(io.BytesIO(dados), f"qrcode{extensao}", cod_empresa,
                                               bucket=BUCKET_QRCODES)
-                apagar_depois = cab["qr_imagem"]
+                apagar_depois = atual["imagem"] if atual else None
             cur.execute("""
-                UPDATE logistica_carregamentos
-                SET qr_texto = COALESCE(%s, qr_texto),
-                    qr_imagem = COALESCE(%s, qr_imagem),
-                    qr_em = NOW(), id_usuario_qr = %s, nome_qr = %s, atualizado_em = NOW()
-                WHERE id_carregamento = %s
-                RETURNING qr_texto, qr_imagem, qr_em, nome_qr
-            """, (texto, caminho_novo, session.get("id_usuario"), session.get("nome_usuario", ""),
-                  id_carregamento))
+                INSERT INTO logistica_carregamentos_qrcodes
+                    (cod_empresa, id_carregamento, cod_filial, texto, imagem, id_usuario, nome_usuario)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (id_carregamento, cod_filial) DO UPDATE SET
+                    texto = COALESCE(EXCLUDED.texto, logistica_carregamentos_qrcodes.texto),
+                    imagem = COALESCE(EXCLUDED.imagem, logistica_carregamentos_qrcodes.imagem),
+                    id_usuario = EXCLUDED.id_usuario, nome_usuario = EXCLUDED.nome_usuario,
+                    atualizado_em = NOW()
+                RETURNING texto, imagem, atualizado_em, nome_usuario
+            """, (cod_empresa, id_carregamento, cod_filial, texto, caminho_novo,
+                  session.get("id_usuario"), session.get("nome_usuario", "")))
             linha = cur.fetchone()
         conn.commit()
     except Exception:
@@ -1376,7 +1409,7 @@ def qrcode_carregamento(id_carregamento):
             storage_deletar(apagar_depois, bucket=BUCKET_QRCODES)
         except Exception:
             pass
-    return {"ok": True, "qr": None if remover else _qr_json(linha)}
+    return {"ok": True, "qr": _qrcode_filial_json(linha) if linha else None}
 
 
 # ------------------------------------------------------------------
@@ -1436,7 +1469,7 @@ def pagar_carregamentos():
         "logistica/acompanhar_carregamentos.html",
         nome_empresa=session.get("nome_empresa", ""),
         carregamentos=lista,
-        dados={str(c["id_carregamento"]): {"qr": c["qr"], "pag": c["pag"]} for c in lista},
+        dados={str(c["id_carregamento"]): {"pag": c["pag"]} for c in lista},
         estagios=ESTAGIOS_CARREGAMENTO,
         nomes_estagio=NOMES_ESTAGIO,
         ano=ano,

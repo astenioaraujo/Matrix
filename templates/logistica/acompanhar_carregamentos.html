@@ -47,6 +47,9 @@
 
   /* QR Code */
   td.col-qr { text-align: center; }
+  .qr-conta { font-size: 13px; font-weight: 700; color: #999; }
+  .qr-conta.parcial { color: #b26a00; }
+  .qr-conta.completo { color: #1e6b34; }
   .btn-qr { border: 1px dashed #b794cc; background: #fff; color: #6a1b9a; border-radius: 8px;
             padding: 4px 10px; font-size: 13px; font-weight: 700; cursor: pointer; }
   .btn-qr.tem { border: 1px solid #8cc79f; background: #e6f4ea; color: #1e6b34; }
@@ -178,7 +181,7 @@
         <th>Nº</th>
         <th class="col-sit" title="Situação: 🔒 fechado · vazio = aberto">🔒</th>
         <th>Estágio</th>
-        <th title="QR Code do pedido: colado = pedido feito">QR Code</th>
+        <th title="Postos com QR Code / postos do carregamento">QR Code</th>
         <th title="Comprovante colado ou pagamento forçado = pago">Pagamento</th>
         <th>Data do pedido</th>
         <th>Carregamento</th>
@@ -207,9 +210,8 @@
           {% endif %}
           <span class="quem">{% if c.estagio_em_br %}{{ c.estagio_em_br }}{% if c.nome_estagio %} · {{ c.nome_estagio }}{% endif %}{% endif %}</span>
         </td>
-        <td class="col-qr" onclick="event.stopPropagation()">
-          <button type="button" class="btn-qr" data-tipo="qr" data-id="{{ c.id_carregamento }}"
-                  data-numero="{{ c.numero }}" data-fechado="{{ 1 if c.situacao == 'FECHADO' else 0 }}"></button>
+        <td class="col-qr" title="Postos com QR Code / postos do carregamento — anexe abrindo o carregamento">
+          <span class="qr-conta {% if c.qtd_postos and c.qtd_qr >= c.qtd_postos %}completo{% elif c.qtd_qr %}parcial{% endif %}">{{ c.qtd_qr }}/{{ c.qtd_postos }}</span>
         </td>
         <td class="col-qr" onclick="event.stopPropagation()">
           <button type="button" class="btn-qr" data-tipo="pag" data-id="{{ c.id_carregamento }}"
@@ -295,14 +297,8 @@ document.querySelectorAll("select.estagio").forEach(sel => {
 const MODO = "{{ modo }}";
 const DADOS = {{ dados | tojson }};
 const URL_API = "{{ url_for('logistica.menu_logistica') }}api/carregamentos/";
-// tipo de janela: qr = QR Code do pedido (cola-se em Acompanhar); pag = comprovante (cola-se em Pagar)
+// janela do comprovante de pagamento (cola-se em Pagar; o QR Code fica na tela do carregamento, por posto)
 const TIPOS = {
-  qr: {
-    titulo: "QR Code do carregamento nº ", rota: "/qrcode", texto: true, editavel: MODO === "acompanhar",
-    colar: "Copie o QR Code e cole aqui", instrucao: 'Imagem ou texto (o "copia e cola"): <strong>Ctrl+V</strong> / <strong>⌘V</strong>',
-    trocar: "✅ QR Code anexado — cole de novo para trocar", gravado: "QR Code gravado — pedido marcado como feito.",
-    remover: "Remover QR Code", vazio: "Nenhum QR Code colado neste carregamento.",
-  },
   pag: {
     titulo: "Pagamento do carregamento nº ", rota: "/pagamento", texto: false, editavel: MODO === "pagar",
     colar: "Copie o comprovante e cole aqui", instrucao: "Imagem do comprovante: <strong>Ctrl+V</strong> / <strong>⌘V</strong>",
@@ -318,13 +314,8 @@ function rotuloBotao(b) {
   b.className = "btn-qr";
   b.disabled = false;
   b.title = "";
-  if (tipo === "qr") {
-    if (d) { b.classList.add("tem"); b.textContent = MODO === "pagar" ? "👁 Ver QR" : "✅ Anexado"; }
-    else if (MODO === "acompanhar" && fechado) b.textContent = "📎 Anexar";
-    else if (MODO === "acompanhar") { b.textContent = "aberto"; b.disabled = true; b.title = "Feche o carregamento antes de anexar o QR Code"; }
-    else { b.textContent = "sem QR"; b.disabled = true; }
-  } else {
-    // botão = o comprovante; o checkbox ao lado é o "pago"
+  // botão = o comprovante; o checkbox ao lado é o "pago"
+  {
     if (d && d.imagem) { b.classList.add("tem"); b.textContent = "🧾 Comprovante"; }
     else if (MODO === "pagar" && fechado) b.textContent = "📎 Comprovante";
     else if (MODO === "pagar") { b.textContent = "aberto"; b.disabled = true; b.title = "Feche o carregamento antes de pagar"; }
@@ -404,7 +395,7 @@ function desenhar() {
     const a = document.createElement("a");
     a.href = d.imagem; a.target = "_blank"; a.title = "Abrir em tamanho real";
     const img = document.createElement("img");
-    img.src = d.imagem; img.alt = janela.tipo === "qr" ? "QR Code" : "Comprovante";
+    img.src = d.imagem; img.alt = "Comprovante";
     a.appendChild(img); atual.appendChild(a);
   }
   if (d.texto) {
@@ -422,7 +413,7 @@ function desenhar() {
   }
   const q = document.createElement("div");
   q.className = "qr-quem";
-  q.textContent = (janela.tipo === "qr" ? "Colado" : "Pago") + (d.quando ? " em " + d.quando : "") + (d.nome ? " · " + d.nome : "");
+  q.textContent = "Pago" + (d.quando ? " em " + d.quando : "") + (d.nome ? " · " + d.nome : "");
   atual.appendChild(q);
 }
 
@@ -445,7 +436,7 @@ async function chamar(alvo, metodo, corpo) {
   });
   const d = await r.json();
   if (!d.ok) throw new Error(d.erro || "Não foi possível gravar.");
-  DADOS[alvo.id][alvo.tipo] = alvo.tipo === "qr" ? d.qr : d.pag;
+  DADOS[alvo.id][alvo.tipo] = d.pag;
   if (d.estagio) {
     const e = document.getElementById("est-" + alvo.id);
     if (e) e.textContent = d.estagio + " · " + d.nome_estagio;
@@ -514,10 +505,9 @@ document.getElementById("qr-btn-colar").addEventListener("click", async () => {
 document.getElementById("qr-remover").addEventListener("click", async () => {
   if (!janela) return;
   const alvo = janela, cfg = TIPOS[alvo.tipo];
-  const pergunta = alvo.tipo === "qr" ? "Remover o QR Code do carregamento nº " + alvo.numero + "?"
-                                      : "Desfazer o pagamento do carregamento nº " + alvo.numero + "? Ele volta a ficar em aberto (o estágio não muda).";
+  const pergunta = "Desfazer o pagamento do carregamento nº " + alvo.numero + "? Ele volta a ficar em aberto (o estágio não muda).";
   if (!await confirmarGlobal(pergunta)) return;
-  try { await chamar(alvo, "DELETE", null); if (janela === alvo) msg(alvo.tipo === "qr" ? "QR Code removido." : "Pagamento desfeito.", "ok"); }
+  try { await chamar(alvo, "DELETE", null); if (janela === alvo) msg("Pagamento desfeito.", "ok"); }
   catch (e) { if (janela === alvo) msg(e.message, "erro"); }
 });
 

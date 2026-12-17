@@ -111,6 +111,47 @@
   .resumo th { background: #f1f1f1; text-align: left; }
   .resumo td.num, .resumo th.num { text-align: right; }
   .resumo tfoot td { font-weight: 800; background: #fff8c5; }
+
+  /* QR Code por posto (Acompanhar: anexar; Pagar: ver) */
+  .resumo td.col-qr { text-align: center; }
+  .btn-qr { border: 1px dashed #b794cc; background: #fff; color: #6a1b9a; border-radius: 8px;
+            padding: 3px 10px; font-size: 13px; font-weight: 700; cursor: pointer; }
+  .btn-qr.tem { border: 1px solid #8cc79f; background: #e6f4ea; color: #1e6b34; }
+  .btn-qr:disabled { border: 1px solid #e5e5e5; background: #f7f7f7; color: #999; cursor: default; }
+  .qr-miniaturas { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 16px; }
+  .qr-miniaturas .tit-mini { width: 100%; font-weight: 800; color: #4a148c; font-size: 14px; }
+  .qr-mini { width: 113px; cursor: pointer; text-align: center; }   /* ~3 cm */
+  .qr-mini .nome { font-size: 12px; font-weight: 700; color: #333; margin-bottom: 4px;
+                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .qr-mini .quadro { width: 113px; height: 113px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 8px;
+                     background: #fff; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .qr-mini .quadro img { width: 100%; height: 100%; object-fit: contain; }
+  .qr-mini .quadro .so-texto { font-size: 11px; color: #4a148c; font-weight: 700; padding: 6px; }
+  .qr-mini:hover .quadro { border-color: #6a1b9a; box-shadow: 0 2px 8px rgba(106,27,154,.25); }
+  .qr-fundo { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none;
+              align-items: center; justify-content: center; z-index: 900; }
+  .qr-fundo.aberto { display: flex; }
+  .qr-janela { background: #fff; border-radius: 16px; padding: 20px 22px; width: 520px; max-width: 95vw;
+               max-height: 92vh; overflow-y: auto; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+  .qr-janela h3 { margin: 0 0 12px; color: #4a148c; }
+  .qr-colar { border: 2px dashed #b794cc; border-radius: 12px; padding: 22px 14px; text-align: center;
+              color: #6a1b9a; background: #faf5fd; outline: none; }
+  .qr-colar.ok { border-color: #8cc79f; background: #f2fbf5; color: #1e6b34; }
+  .qr-colar .grande { font-size: 18px; font-weight: 800; display: block; margin-bottom: 4px; }
+  .qr-atual { margin-top: 14px; }
+  .qr-atual img { display: block; max-width: 100%; max-height: 340px; margin: 0 auto 10px;
+                  border: 1px solid #ddd; border-radius: 8px; }
+  .qr-atual textarea { width: 100%; box-sizing: border-box; height: 80px; font-family: monospace;
+                       font-size: 12px; border: 1px solid #ccc; border-radius: 8px; padding: 6px; resize: vertical; }
+  .qr-quem { font-size: 12px; color: #666; margin-top: 6px; }
+  .qr-botoes { display: flex; gap: 8px; justify-content: space-between; margin-top: 16px; }
+  .qr-botoes button, .qr-colar button, .qr-copiar { padding: 7px 14px; border-radius: 8px; border: 1px solid #bbb;
+                     background: #fff; cursor: pointer; font-weight: 700; }
+  .qr-colar button { margin-top: 10px; }
+  .qr-remover { color: #9f2f2f; border-color: #efc2c2 !important; }
+  .qr-msg { margin-top: 10px; font-weight: 700; font-size: 13px; min-height: 18px; }
+  .qr-msg.erro { color: #9f2f2f; }
+  .qr-msg.ok { color: #1e6b34; }
   .alerta { margin-top: 12px; padding: 10px 14px; border-radius: 8px; font-weight: 600; }
   .alerta-erro { background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; }
   .alerta-ok { background: #e6f4ea; color: #1e6b34; border: 1px solid #b7dfc2; }
@@ -340,14 +381,15 @@
   </div>
   <table class="resumo">
     <thead>
-      <tr><th>Posto</th><th>CNPJ</th><th class="num">Volume (L)</th><th class="num">Valor a pagar (R$)</th></tr>
+      <tr><th>Posto</th><th>CNPJ</th><th class="num">Volume (L)</th><th class="num">Valor a pagar (R$)</th>{% if modo_qr %}<th>QR Code</th>{% endif %}</tr>
     </thead>
     <tbody id="r-linhas"></tbody>
     <tfoot>
-      <tr><td colspan="2">TOTAL</td><td class="num" id="r-tot-qtd"></td><td class="num" id="r-tot-valor"></td></tr>
+      <tr><td colspan="2">TOTAL</td><td class="num" id="r-tot-qtd"></td><td class="num" id="r-tot-valor"></td>{% if modo_qr %}<td class="col-qr" id="r-tot-qr"></td>{% endif %}</tr>
     </tfoot>
   </table>
   <div id="alerta-capacidade"></div>
+  {% if modo_qr %}<div class="qr-miniaturas" id="qr-miniaturas"></div>{% endif %}
 </div>
 
 {% if not travado %}
@@ -361,6 +403,25 @@
 <form method="post" id="form-fechar" style="display:none"></form>
 
 <div id="folha-impressao"></div>
+
+{% if modo_qr %}
+<div class="qr-fundo" id="qr-fundo">
+  <div class="qr-janela" role="dialog" aria-modal="true">
+    <h3 id="qr-titulo"></h3>
+    <div class="qr-colar" id="qr-colar" tabindex="0">
+      <span class="grande"></span>
+      Imagem ou texto (o "copia e cola"): <strong>Ctrl+V</strong> / <strong>⌘V</strong>
+      <br><button type="button" id="qr-btn-colar">📋 Colar da área de transferência</button>
+    </div>
+    <div class="qr-msg" id="qr-msg"></div>
+    <div class="qr-atual" id="qr-atual"></div>
+    <div class="qr-botoes">
+      <button type="button" class="qr-remover" id="qr-remover">Remover QR Code</button>
+      <button type="button" id="qr-fechar">Fechar</button>
+    </div>
+  </div>
+</div>
+{% endif %}
 
 <script>
 const POSTOS = {{ postos | tojson }};
@@ -378,6 +439,13 @@ const URL_SALVAR = "{{ url_for('logistica.api_salvar_carregamento') }}";
 const FECHADO = {{ fechado | tojson }};
 // Acompanhar Carregamentos: a mesma tela, só leitura (não grava, tudo desabilitado)
 const SO_LEITURA = {{ somente_leitura | tojson }};
+// QR Code por posto: 'anexar' (Acompanhar) ou 'ver' (Pagar); null em Montar
+const MODO_QR = {{ (modo_qr or none) | tojson }};
+const QRS = {{ qrcodes | tojson }};
+let POSTOS_QR = [];   // postos do resumo, na ordem da tela
+let qrJanela = null, qrGravando = false;
+const URL_QR = "{{ url_for('logistica.menu_logistica') }}api/carregamentos/{{ cab.id_carregamento if cab else 0 }}/qrcode/";
+
 const TRAVADO = FECHADO || SO_LEITURA;
 let ID_CARREGAMENTO = {{ id_carregamento | tojson }};
 // Conjunto carreta × cavalo × motorista do carregamento mais recente de cada um
@@ -616,8 +684,9 @@ function montarResumo(porPosto, totQtd, totValor) {
   const linhas = Object.values(porPosto).sort((a, b) => a.posto.cod - b.posto.cod);
   document.getElementById("r-linhas").innerHTML = linhas.length ? linhas.map(l => `
     <tr><td>${esc(l.posto.nome)}</td><td>${esc(l.posto.cnpj || "—")}</td>
-        <td class="num">${fmt(l.qtd, 0)}</td><td class="num">${fmt(l.valor, 2)}</td></tr>`).join("")
+        <td class="num">${fmt(l.qtd, 0)}</td><td class="num">${fmt(l.valor, 2)}</td>${celulaQr(l.posto)}</tr>`).join("")
     : '<tr><td colspan="4" style="color:#777">Nenhuma linha na composição.</td></tr>';
+  if (MODO_QR) desenharQrs(linhas.map(l => l.posto));
   document.getElementById("r-tot-qtd").textContent = fmt(totQtd, 0);
   document.getElementById("r-tot-valor").textContent = fmt(totValor, 2);
 
@@ -985,6 +1054,153 @@ atualizarExcluir();
 // voltou de /fechar com erro: o endereço canônico é o da tela
 if (ID_CARREGAMENTO && /\/fechar$/.test(location.pathname))
   history.replaceState(null, "", "{{ url_for('logistica.carregamentos') }}/" + ID_CARREGAMENTO);
+
+// ---------- QR Code por posto ----------
+function celulaQr(posto) {
+  if (!MODO_QR) return "";
+  const cod = String(posto.cod), tem = !!QRS[cod], nome = esc(posto.nome);
+  let botao;
+  if (MODO_QR === "anexar") {
+    if (tem) botao = `<button type="button" class="btn-qr tem" onclick="abrirQr('${cod}')">✅ Anexado</button>`;
+    else if (FECHADO) botao = `<button type="button" class="btn-qr" onclick="abrirQr('${cod}')">📎 Anexar</button>`;
+    else botao = `<button type="button" class="btn-qr" disabled title="Feche o carregamento antes de anexar o QR Code">aberto</button>`;
+  } else {
+    botao = tem ? `<button type="button" class="btn-qr tem" onclick="abrirQr('${cod}')">👁 Ver</button>`
+                : `<button type="button" class="btn-qr" disabled>sem QR</button>`;
+  }
+  return `<td class="col-qr" data-posto="${cod}" data-nome="${nome}">${botao}</td>`;
+}
+
+function desenharQrs(postos) {
+  POSTOS_QR = postos;
+  const com = postos.filter(p => QRS[String(p.cod)]);
+  const tot = document.getElementById("r-tot-qr");
+  if (tot) tot.textContent = com.length + "/" + postos.length;
+  const caixa = document.getElementById("qr-miniaturas");
+  if (!caixa) return;
+  if (!com.length) { caixa.innerHTML = ""; return; }
+  caixa.innerHTML = '<div class="tit-mini">QR Codes por posto</div>' + com.map(p => {
+    const q = QRS[String(p.cod)];
+    const conteudo = q.imagem ? `<img src="${esc(q.imagem)}" alt="QR Code ${esc(p.nome)}">`
+                              : '<span class="so-texto">📋 só o texto<br>(copia e cola)</span>';
+    return `<div class="qr-mini" onclick="abrirQr('${p.cod}')" title="${esc(p.nome)} — clique para ampliar">
+              <div class="nome">${esc(p.nome)}</div><div class="quadro">${conteudo}</div></div>`;
+  }).join("");
+}
+
+function qrMsg(t, tipo) { const m = document.getElementById("qr-msg"); m.textContent = t || ""; m.className = "qr-msg" + (tipo ? " " + tipo : ""); }
+function nomePosto(cod) { const p = POSTOS_QR.find(x => String(x.cod) === cod); return p ? p.nome : cod; }
+function podeAnexar() { return MODO_QR === "anexar" && FECHADO; }
+
+function desenharJanelaQr() {
+  const cod = qrJanela, q = QRS[cod], editavel = podeAnexar();
+  document.getElementById("qr-titulo").textContent = "QR Code — " + nomePosto(cod);
+  const zona = document.getElementById("qr-colar");
+  zona.style.display = editavel ? "" : "none";
+  zona.classList.toggle("ok", !!q);
+  zona.querySelector(".grande").textContent = q ? "✅ QR Code anexado — cole de novo para trocar" : "Copie o QR Code deste posto e cole aqui";
+  document.getElementById("qr-remover").style.visibility = editavel && q ? "visible" : "hidden";
+  const atual = document.getElementById("qr-atual");
+  atual.innerHTML = "";
+  if (!q) return;
+  if (q.imagem) {
+    const a = document.createElement("a"); a.href = q.imagem; a.target = "_blank"; a.title = "Abrir em tamanho real";
+    const img = document.createElement("img"); img.src = q.imagem; img.alt = "QR Code";
+    a.appendChild(img); atual.appendChild(a);
+  }
+  if (q.texto) {
+    const ta = document.createElement("textarea"); ta.readOnly = true; ta.value = q.texto; atual.appendChild(ta);
+    const b = document.createElement("button"); b.type = "button"; b.className = "qr-copiar"; b.textContent = "Copiar texto";
+    b.onclick = async () => {
+      try { await navigator.clipboard.writeText(q.texto); } catch (e) { ta.select(); document.execCommand("copy"); }
+      qrMsg("Texto copiado — cole no sistema de pagamento.", "ok");
+    };
+    atual.appendChild(b);
+  }
+  const quem = document.createElement("div"); quem.className = "qr-quem";
+  quem.textContent = "Colado" + (q.quando ? " em " + q.quando : "") + (q.nome ? " · " + q.nome : "");
+  atual.appendChild(quem);
+}
+
+function abrirQr(cod) {
+  qrJanela = String(cod);
+  qrMsg("");
+  desenharJanelaQr();
+  document.getElementById("qr-fundo").classList.add("aberto");
+  document.getElementById("qr-colar").focus();
+}
+function fecharQr() { document.getElementById("qr-fundo").classList.remove("aberto"); qrJanela = null; }
+
+function redesenharResumoQr() {
+  document.querySelectorAll("#r-linhas td.col-qr").forEach(td => {
+    td.outerHTML = celulaQr({ cod: td.dataset.posto, nome: td.dataset.nome });
+  });
+  desenharQrs(POSTOS_QR);
+}
+
+async function enviarQr(imagem, texto) {
+  if (!qrJanela || qrGravando || !podeAnexar()) return;
+  texto = (texto || "").trim();
+  if (!imagem && !texto) { qrMsg("A área de transferência não tem imagem nem texto.", "erro"); return; }
+  const fd = new FormData();
+  if (imagem) fd.append("imagem", imagem, "colado");
+  if (texto) fd.append("texto", texto);
+  const cod = qrJanela;
+  qrGravando = true; qrMsg("Gravando…");
+  try {
+    const r = await fetch(URL_QR + cod, { method: "POST", body: fd, headers: { "X-Requested-With": "XMLHttpRequest" } });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.erro || "Não foi possível gravar o QR Code.");
+    QRS[cod] = d.qr;
+    redesenharResumoQr();
+    if (qrJanela === cod) { desenharJanelaQr(); qrMsg("QR Code gravado.", "ok"); }
+  } catch (e) { if (qrJanela === cod) qrMsg(e.message, "erro"); }
+  finally { qrGravando = false; }
+}
+
+if (MODO_QR) {
+  document.addEventListener("paste", ev => {
+    if (!qrJanela || !podeAnexar()) return;
+    ev.preventDefault();
+    let imagem = null;
+    for (const item of ev.clipboardData.items) {
+      if (item.kind === "file" && item.type.startsWith("image/")) { imagem = item.getAsFile(); break; }
+    }
+    enviarQr(imagem, ev.clipboardData.getData("text/plain"));
+  });
+  document.getElementById("qr-btn-colar").addEventListener("click", async () => {
+    if (!navigator.clipboard) { qrMsg("Este navegador não deixa ler a área de transferência pelo botão: use Ctrl+V / ⌘V.", "erro"); return; }
+    try {
+      let imagem = null, texto = "";
+      if (navigator.clipboard.read) {
+        for (const item of await navigator.clipboard.read()) {
+          const t = item.types.find(x => x.startsWith("image/"));
+          if (t && !imagem) imagem = await item.getType(t);
+          if (item.types.includes("text/plain") && !texto) texto = await (await item.getType("text/plain")).text();
+        }
+      } else { texto = await navigator.clipboard.readText(); }
+      enviarQr(imagem, texto);
+    } catch (e) { qrMsg("O navegador não liberou a área de transferência: use Ctrl+V / ⌘V.", "erro"); }
+  });
+  document.getElementById("qr-remover").addEventListener("click", async () => {
+    const cod = qrJanela;
+    if (!cod || !await confirmarGlobal("Remover o QR Code de " + nomePosto(cod) + "?")) return;
+    try {
+      const r = await fetch(URL_QR + cod, { method: "DELETE", headers: { "X-Requested-With": "XMLHttpRequest" } });
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.erro || "Não foi possível remover.");
+      delete QRS[cod];
+      redesenharResumoQr();
+      if (qrJanela === cod) { desenharJanelaQr(); qrMsg("QR Code removido.", "ok"); }
+    } catch (e) { qrMsg(e.message, "erro"); }
+  });
+  document.getElementById("qr-fechar").addEventListener("click", fecharQr);
+  document.getElementById("qr-fundo").addEventListener("click", ev => { if (ev.target.id === "qr-fundo") fecharQr(); });
+  document.addEventListener("keydown", ev => {
+    const g = document.getElementById("modalConfirmacaoGlobal");
+    if (ev.key === "Escape" && qrJanela && !(g && getComputedStyle(g).display !== "none")) fecharQr();
+  });
+}
 </script>
 
 {% endblock %}
