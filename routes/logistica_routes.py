@@ -1413,7 +1413,7 @@ def pagar_carregamentos():
         mes=mes,
         ver_abertos=ver_abertos,
         ver_pagos=ver_pagos,
-        anos=list(range(hoje.year - 2, hoje.year + 2)),
+        anos=sorted(set(range(hoje.year - 2, hoje.year + 2)) | {ano}),
         total_volume=sum(float(c["volume"]) for c in lista),
         total_valor=sum(float(c["valor"] or 0) for c in lista),
         modo="pagar",
