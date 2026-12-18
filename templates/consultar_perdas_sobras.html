@@ -384,6 +384,15 @@
       </div>
       {% endif %}
 
+      <div style="align-self:flex-end;">
+        <label for="incluir_hoje" style="display:inline-flex; align-items:center; gap:6px; margin-bottom:9px; cursor:pointer; white-space:nowrap;"
+               title="Sem marcar, a tela vai até ontem. O dia de hoje só fecha nos tanques já medidos.">
+          <input type="checkbox" id="incluir_hoje" name="incluir_hoje" value="1" style="width:auto; margin:0;"
+                 {% if incluir_hoje %}checked{% endif %} onchange="this.form.submit()">
+          Incluir hoje ({{ hoje_rotulo }})
+        </label>
+      </div>
+
       <div>
         <label for="filtro_tipo">Mostrar</label>
         <select id="filtro_tipo" name="filtro_tipo">

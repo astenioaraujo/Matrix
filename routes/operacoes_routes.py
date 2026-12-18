@@ -6494,7 +6494,10 @@ def consultar_perdas_sobras():
         ano = hoje.year
         mes = hoje.month
 
-    limite_dia = hoje_br() - timedelta(days=1)
+    # A tela para em ontem; "Incluir hoje" (desmarcado por padrão) traz também
+    # o dia corrente, cuja medição da manhã já fecha o dia anterior.
+    incluir_hoje = (request.args.get("incluir_hoje") or "").strip() == "1"
+    limite_dia = hoje if incluir_hoje else hoje - timedelta(days=1)
 
     # Deslocamento: a medicao registrada num dia se refere ao dia anterior,
     # entao o mes "condizente" comeca no dia 2 (padrao) e termina no dia 1 do
@@ -6751,6 +6754,8 @@ def consultar_perdas_sobras():
                         -- sem medição do dia anterior (1ª medição do posto, recém
                         -- implantado): não há base pra calcular perda/sobra, zera.
                         WHEN ma.quantidade_medida IS NULL THEN 0
+                        -- sem medição do próprio dia: tanque não medido não é tanque vazio.
+                        WHEN mat.quantidade_medida IS NULL THEN 0
                         ELSE COALESCE(mat.quantidade_medida, 0)
                              - (
                                  COALESCE(ma.quantidade_medida, 0)
@@ -6879,6 +6884,8 @@ def consultar_perdas_sobras():
                             -- sem medição do dia anterior (1ª medição do posto, recém
                             -- implantado): não há base pra calcular perda/sobra, zera.
                             WHEN ma.quantidade_medida IS NULL THEN 0
+                            -- sem medição do próprio dia: tanque não medido não é tanque vazio.
+                            WHEN mat.quantidade_medida IS NULL THEN 0
                             ELSE COALESCE(mat.quantidade_medida, 0)
                                  - (
                                      COALESCE(ma.quantidade_medida, 0)
@@ -7078,6 +7085,8 @@ def consultar_perdas_sobras():
         if exibicao != "grade":
             partes.append(f"exibicao={exibicao}")
         partes.append(f"dia_inicio={dia_inicio}")
+        if incluir_hoje:
+            partes.append("incluir_hoje=1")
         partes.append("flt=1")
         partes.append(f"filtro_tipo={filtro_tipo}")
         if limite_positivo is not None:
@@ -7125,6 +7134,8 @@ def consultar_perdas_sobras():
         vis=vis,
         desloc=desloc,
         dia_inicio=dia_inicio,
+        incluir_hoje=incluir_hoje,
+        hoje_rotulo=hoje.strftime("%d/%m"),
         dias_inicio_opcoes=list(range(1, max_dia_inicio + 1)),
         periodo_ativo=periodo_ativo,
         campo_de=campo_de.isoformat(),
