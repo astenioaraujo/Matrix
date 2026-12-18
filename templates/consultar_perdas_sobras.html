@@ -240,6 +240,10 @@
   .bloco-sobras .titulo-bloco { background: #2e7d32; color: #fff; }
   .bloco-perdas tfoot td { color: #c62828; }
   .bloco-sobras tfoot td { color: #2e7d32; }
+  td.compensada { box-shadow: inset 0 0 0 2px #1565c0; cursor: help; }
+  td.compensada::before { content: "⇄ "; color: #1565c0; font-weight: 700; }
+  .marca-compensada { color: #1565c0; font-weight: 700; }
+  .aviso-compensada { margin: 10px 0; font-size: 13px; color: #333; }
   .selo-periodo {
     background: #fff3cd; color: #7a5b00; border: 1px solid #e6c766;
     border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 700;
@@ -439,6 +443,10 @@
     </div>
   </form>
 
+  {% if tem_compensacao %}
+  <div class="aviso-compensada"><span class="marca-compensada">⇄</span> Venda que o WebPostos lançou no dia errado: a divisão entre os dois dias é a que o posto informou na medição. Passe o mouse para ver.</div>
+  {% endif %}
+
   {% if exibicao == "blocos" %}
   <div class="blocos-ps">
     {% for b in blocos_perdas_sobras %}
@@ -458,7 +466,7 @@
           <tr>
             <td class="col-pos">{{ loop.index }}</td>
             <td class="col-filial">{{ l.cod_filial }} - {{ l.nome_filial }}</td>
-            <td class="col-produto">{{ l.cod_produto }} - {{ l.produto }}</td>
+            <td class="col-produto">{{ l.cod_produto }} - {{ l.produto }}{% if l.compensados %} <span class="marca-compensada" title="{{ l.compensados.values() | unique | join(' ') }}">⇄</span>{% endif %}</td>
             <td class="col-total" style="background:{{ l.cor }}; color:{{ l.cor_texto }}; font-weight:900;">{{ l.saldo | br }}</td>
           </tr>
           {% else %}
@@ -551,14 +559,16 @@
           {% if vis == "mes" %}
             {% for d in colunas %}
               {% set valor = l.dias[d] %}
-              <td class="col-dia {% if valor < 0 %}perda-negativa{% elif valor > 0 %}sobra-positiva{% endif %}">
+              {% set comp = l.compensados.get(d) %}
+              <td class="col-dia {% if valor < 0 %}perda-negativa{% elif valor > 0 %}sobra-positiva{% endif %}{% if comp %} compensada{% endif %}"{% if comp %} title="{{ comp }}"{% endif %}>
                 {% if valor != 0 %}{{ valor | br }}{% endif %}
               </td>
             {% endfor %}
           {% else %}
             {% for m in colunas %}
               {% set valor = l.meses[m] %}
-              <td class="col-mes {% if valor < 0 %}perda-negativa{% elif valor > 0 %}sobra-positiva{% endif %}">
+              {% set comp = l.compensados.get(m) %}
+              <td class="col-mes {% if valor < 0 %}perda-negativa{% elif valor > 0 %}sobra-positiva{% endif %}{% if comp %} compensada{% endif %}"{% if comp %} title="{{ comp }}"{% endif %}>
                 {% if valor != 0 %}{{ valor | br }}{% endif %}
               </td>
             {% endfor %}

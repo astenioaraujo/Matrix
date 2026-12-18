@@ -8,6 +8,7 @@ from calendar import monthrange
 
 from db import get_connection
 from services.estoques_service import linhas_estoque
+from services.compensacao_vendas_service import compensacoes_de_venda
 from services.afericoes_ciclos_service import (
     DIAS_SEMANA_AFERICAO,
     FREQUENCIAS_AFERICAO,
@@ -6806,6 +6807,9 @@ def consultar_perdas_sobras():
 
             cur.execute(sql, params)
             registros = cur.fetchall() or []
+            compensacoes = compensacoes_de_venda(
+                cur, cod_empresa, data_ini, data_fim_consulta - timedelta(days=1)
+            )
 
             linhas_dict = {}
             dias_com_medicao = set()
@@ -6819,9 +6823,14 @@ def consultar_perdas_sobras():
                         "produto": r["produto"],
                         "dias": {d: 0 for d in ordem_colunas},
                         "saldo": 0,
+                        "compensados": {},
                     }
                 valor = float(r["perda_sobra"] or 0)
                 dia = r["dia"]
+                comp = compensacoes.get((r["cod_filial"], r["cod_produto"], dia))
+                if comp:
+                    valor += comp["litros"]
+                    linhas_dict[chave]["compensados"][dia] = comp["texto"]
                 linhas_dict[chave]["dias"][dia] = valor
                 linhas_dict[chave]["saldo"] += valor
                 if r["tem_medicao"]:
@@ -6942,6 +6951,15 @@ def consultar_perdas_sobras():
 
             cur.execute(sql, params)
             registros = cur.fetchall() or []
+            # por mês: só pesa o par que cai em meses diferentes
+            compensacoes = {}
+            for (cf, cp, dia), comp in compensacoes_de_venda(
+                cur, cod_empresa, date(ano, 1, 1), data_fim_consulta_ano - timedelta(days=1)
+            ).items():
+                do_mes = compensacoes.setdefault((cf, cp, dia.month), {"litros": 0.0, "textos": []})
+                do_mes["litros"] += comp["litros"]
+                if comp["texto"] not in do_mes["textos"]:
+                    do_mes["textos"].append(comp["texto"])
 
             linhas_dict = {}
             meses_com_medicao = set()
@@ -6955,9 +6973,14 @@ def consultar_perdas_sobras():
                         "produto": r["produto"],
                         "meses": {m: 0 for m in range(1, 13)},
                         "saldo": 0,
+                        "compensados": {},
                     }
                 valor = float(r["perda_sobra"] or 0)
                 m_col = int(r["mes_col"])
+                comp = compensacoes.get((r["cod_filial"], r["cod_produto"], m_col))
+                if comp and abs(comp["litros"]) >= 0.005:
+                    valor += comp["litros"]
+                    linhas_dict[chave]["compensados"][m_col] = " ".join(comp["textos"])
                 linhas_dict[chave]["meses"][m_col] = valor
                 linhas_dict[chave]["saldo"] += valor
                 if r["tem_medicao"]:
@@ -7127,8 +7150,11 @@ def consultar_perdas_sobras():
         and (colunas[0].month, colunas[0].year) != (colunas[-1].month, colunas[-1].year)
     )
 
+    tem_compensacao = any(l.get("compensados") for l in linhas)
+
     return render_template(
         "consultar_perdas_sobras.html",
+        tem_compensacao=tem_compensacao,
         cod_empresa=cod_empresa,
         nome_empresa=nome_empresa,
         vis=vis,
