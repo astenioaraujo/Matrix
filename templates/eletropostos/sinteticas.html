@@ -29,8 +29,9 @@
     border-bottom: 1px solid #cfcfcf; text-align: right;
   }
   .resumo-linha.clicavel:hover { outline-offset: 0; }
-  .quadros-topo { display: flex; gap: 84px; align-items: flex-start; margin: 36px 0 6px; }
+  .quadros-topo { display: flex; gap: 28px; align-items: flex-start; margin: 36px 0 6px; }
   .quadros-topo .resumo-projecao { margin: 0; }
+  .atualizado-em { margin-top: 2px; padding-right: 8px; text-align: right; font-size: 10px; color: #9a9a9a; }
   /* 12 meses: o mesmo quadro, em tom apagado — é uma régua, não um número do mês */
   /* Uma coluna só: as linhas são as mesmas do quadro ao lado */
   .resumo-12m { border-color: #bdbdbd; width: 200px; }
@@ -79,6 +80,7 @@
 
   {% if quadro %}
   <div class="quadros-topo">
+  <div>
   <div class="resumo-projecao">
     <div class="resumo-topo"><div>{{ quadro.titulo }}</div><div>{{ quadro.periodo }}</div></div>
     {% for rotulo, valor, casas, metrica in quadro.linhas %}
@@ -88,6 +90,8 @@
       <div class="valor">{{ fmt(valor, casas) }}</div>
     </div>
     {% endfor %}
+  </div>
+  {% if atualizado_em %}<div class="atualizado-em" title="Última importação de recargas">{{ atualizado_em }}</div>{% endif %}
   </div>
   <div class="resumo-projecao resumo-12m">
     <div class="resumo-topo"><div>12 MESES</div></div>
@@ -147,7 +151,7 @@
     <table class="grade fixa">
       {{ colunas_fixas(cols|length - 1) }}
       <tr>
-        <th class="esq">{% if eh_projetado %}Realizado até {{ projecao.corte.strftime('%d/%m') }} (ontem){% else %}Realizado no mês{% endif %}</th>
+        <th class="esq">{% if eh_projetado %}Realizado até {{ projecao.corte.strftime('%d/%m') }}{% if projecao.corte_ontem %} (ontem){% endif %}{% else %}Realizado no mês{% endif %}</th>
         {% for c in cols %}<th {% if c.total %}class="col-total"{% endif %}>{% if c.total %}TOTAL{% else %}{{ c.cod_filial }} · {{ c.nome }}{% endif %}</th>{% endfor %}
       </tr>
       {% for rotulo, chave, casas in metricas %}
@@ -182,7 +186,7 @@
     </table>
     {% if eh_projetado %}
     <div class="nota">
-      A projeção usa o que foi vendido até ontem: as recargas de hoje ainda não entram.
+      A projeção usa o que foi vendido até {{ projecao.corte.strftime('%d/%m') }}: o dia da importação vem pela metade e não entra.
       Cada posto é projetado pelos dias em que operou —
       {% for c, p in projecao.postos.items() %}{{ p.nome }}: {{ p.dias_base }} de {{ p.dias_mes }} dias{% if not loop.last %}; {% endif %}{% endfor %}.
     </div>
@@ -213,7 +217,7 @@
       {% endfor %}
       {% endfor %}
     </table>
-    <div class="nota">{% if eh_projetado %}Realizado até {{ projecao.corte.strftime('%d/%m') }} (ontem). {% endif %}Ponta = recarga iniciada entre 17h30 e 20h30, de segunda a sexta. O preço de venda na ponta (R$ 2,20) vale desde 01/12/2026.</div>
+    <div class="nota">{% if eh_projetado %}Realizado até {{ projecao.corte.strftime('%d/%m') }}{% if projecao.corte_ontem %} (ontem){% endif %}. {% endif %}Ponta = recarga iniciada entre 17h30 e 20h30, de segunda a sexta. O preço de venda na ponta (R$ 2,20) vale desde 01/12/2026.</div>
   </div>
 
 

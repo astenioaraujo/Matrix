@@ -590,12 +590,24 @@ def eletropostos_importar():
 # =========================
 # CONSULTAR VENDAS SINTÉTICAS
 # =========================
+def _ultima_importacao(cur, cod_empresa):
+    """Data e hora (Recife) da última importação de sessões, ou None."""
+    # Gravado pelo now() do banco, em UTC — Recife é UTC-3 fixo.
+    cur.execute("""
+        SELECT MAX(GREATEST(criado_em, COALESCE(atualizado_em, criado_em))) AS ultima
+        FROM eletropostos_sessoes WHERE cod_empresa = %s
+    """, (cod_empresa,))
+    ultima = cur.fetchone()["ultima"]
+    return ultima - timedelta(hours=3) if ultima else None
+
+
 def _projecao_mes(cur, cod_empresa, ano, mes):
     """Projeção do mês por posto, ou None se o mês não é projetado.
 
     Só o mês mais recente com venda é projetado, e só enquanto faltar dia. A
-    base é o que foi vendido **até ontem** (o dia de hoje vem pela metade) — ou
-    até o último dia importado, se a importação está atrasada. Cada posto é
+    base é o que foi vendido **até a véspera da última importação**: o dia em
+    que se importa vem pela metade e nunca entra, mesmo que a tela seja aberta
+    dias depois sem importar de novo. Cada posto é
     projetado pelos dias em que de fato operou: posto que começou no meio do
     mês não é dividido pelos dias em que nem tinha carregador.
     """
@@ -609,7 +621,8 @@ def _projecao_mes(cur, cod_empresa, ano, mes):
     if not ultima or (ultima.year, ultima.month) != (ano, mes):
         return None
 
-    corte = min(ultima, _hoje() - timedelta(days=1))
+    importado_em = _ultima_importacao(cur, cod_empresa)
+    corte = min(ultima, importado_em.date() - timedelta(days=1))
     if corte >= fim_mes or corte < inicio_mes:
         return None
 
@@ -637,7 +650,7 @@ def _projecao_mes(cur, cod_empresa, ano, mes):
     for r in cur.fetchall():
         comeco = max(r["primeira"], inicio_mes)
         if comeco > corte:
-            # Só tem o dia de hoje: não há base para projetar.
+            # Só tem o dia da importação: não há base para projetar.
             continue
         dias_base = (corte - comeco).days + 1
         dias_mes = (fim_mes - comeco).days + 1
@@ -654,7 +667,8 @@ def _projecao_mes(cur, cod_empresa, ano, mes):
             "fator": fator,
         }
 
-    return {"corte": corte, "fim_mes": fim_mes, "postos": postos}
+    return {"corte": corte, "fim_mes": fim_mes, "postos": postos,
+            "corte_ontem": corte == _hoje() - timedelta(days=1)}
 
 
 def _grade(meses, colunas, valores, projetados):
@@ -720,6 +734,7 @@ def eletropostos_sinteticas():
         cur.execute("SELECT MIN(data) AS d FROM eletropostos_sessoes WHERE cod_empresa = %s",
                     (cod_empresa,))
         primeira_data = cur.fetchone()["d"]
+        importado_em = _ultima_importacao(cur, cod_empresa)
 
         projecao = None
         if meses:
@@ -876,6 +891,7 @@ def eletropostos_sinteticas():
         nome_empresa=session.get("nome_empresa"),
         vazio=False,
         quadro=quadro,
+        atualizado_em=importado_em.strftime("%d/%m/%y %H:%M") if importado_em else None,
         ano=ano, mes=mes, nome_mes=MESES[mes],
         anterior=anterior, seguinte=seguinte,
         colunas=[{"cod": c, "nome": nomes.get(c, str(c))} for c in colunas],
