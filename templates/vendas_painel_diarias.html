@@ -238,6 +238,82 @@
     opacity: .35;
   }
 
+  /* Preços por combustível: mesmas cores e largura do quadro de cima */
+  .bloco-resumo table.precos-combustiveis {
+    width: 390px;
+    margin-top: 24px;
+    border-collapse: collapse;
+    border: 2px solid #2c2c2c;
+    background: #fff;
+    font-size: 16px;
+  }
+
+  .bloco-resumo table.precos-combustiveis th {
+    position: static;
+    background: #f1ef43;
+    color: #d61f1f;
+    font-weight: 800;
+    font-size: 15px;
+    text-align: center;
+    padding: 8px 6px;
+    border: none;
+    border-bottom: 2px solid #2c2c2c;
+    white-space: nowrap;
+  }
+
+  .bloco-resumo table.precos-combustiveis td {
+    background: #bfbfbf;
+    font-weight: 800;
+    text-align: right;
+    padding: 6px 10px;
+    border: 1px solid #cfcfcf;
+    white-space: nowrap;
+  }
+
+  .bloco-resumo table.precos-combustiveis td.produto {
+    background: #fff;
+    text-align: left;
+    font-size: 14px;
+  }
+
+  /* Margem unitária: mapa de calor nos combustíveis, verde claro no TOTAL */
+  .bloco-resumo table.precos-combustiveis td:last-child {
+    background: #c8e6c9;
+  }
+
+  .bloco-resumo table.precos-combustiveis tfoot td {
+    border-top: 2px solid #2c2c2c;
+  }
+
+  /* Observações da importação, embaixo do quadro de preços */
+  .observacoes-precos {
+    width: 390px;
+    max-width: 100%;
+    box-sizing: border-box;
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 1.35;
+    color: #444;
+  }
+
+  .observacoes-precos strong {
+    color: #2c2c2c;
+  }
+
+  .observacoes-precos ul {
+    margin: 3px 0 0;
+    padding-left: 16px;
+  }
+
+  .observacoes-precos li {
+    margin-bottom: 3px;
+  }
+
+  .observacoes-precos li.alta {
+    color: #c62828;
+    font-weight: 700;
+  }
+
   .rankings-mes {
     display: flex;
     flex-wrap: wrap;
@@ -691,6 +767,48 @@
     </div>
     {% if atualizado_em %}
       <div class="atualizado-em" title="Última importação de vendas">{{ atualizado_em }}</div>
+    {% endif %}
+
+    {% if precos_combustiveis %}
+    <table class="precos-combustiveis" title="Médias do mês, ponderadas pela quantidade">
+      <thead>
+        <tr>
+          <th>COMBUSTÍVEL</th>
+          <th>COMPRA</th>
+          <th>VENDA</th>
+          <th>MUN</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for l in precos_combustiveis.linhas %}
+        <tr>
+          <td class="produto">{{ l.produto | upper }}</td>
+          <td>{{ formatar_numero_br(l.custo) }}</td>
+          <td>{{ formatar_numero_br(l.preco_venda) }}</td>
+          <td{% if l.mun_cor %} style="background: {{ l.mun_cor }};"{% endif %}>{{ formatar_numero_br(l.mun) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td class="produto">TOTAL</td>
+          <td>{{ formatar_numero_br(precos_combustiveis.total.custo) }}</td>
+          <td>{{ formatar_numero_br(precos_combustiveis.total.preco_venda) }}</td>
+          <td>{{ formatar_numero_br(precos_combustiveis.total.mun) }}</td>
+        </tr>
+      </tfoot>
+    </table>
+    {% endif %}
+
+    {% if observacoes %}
+    <div class="observacoes-precos">
+      <strong>Observações</strong>
+      <ul>
+        {% for o in observacoes %}
+        <li class="{{ 'alta' if o.gravidade == 'ALTA' else '' }}">{{ o.mensagem }}</li>
+        {% endfor %}
+      </ul>
+    </div>
     {% endif %}
 
     {% if rankings %}

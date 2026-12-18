@@ -1,6 +1,7 @@
 from flask import Blueprint, render_template, redirect, url_for, session, flash
 from security_helpers import usuario_tem_permissao
 from services.pdv_service import empresa_opera_pdv
+from services.vendas_ramos_service import ramos_da_empresa
 
 sistema_bp = Blueprint("sistema", __name__)
 
@@ -202,33 +203,58 @@ def _barrar_menu_vendas():
     return None
 
 
+def _portas_vendas():
+    """({ramo: bool}, {opcao: bool}): as portas de Vendas abertas para o usuário.
+
+    Abre o ramo que a empresa opera (`vendas_parametros.opera_*`, vale também
+    para o superusuário) e em que o usuário tem alguma opção.
+    """
+    opcoes = {
+        "combustiveis": OPCOES_VENDAS_COMBUSTIVEIS,
+        "eletropostos": OPCOES_VENDAS_ELETROPOSTOS,
+        "moda": OPCOES_VENDAS_MODA,
+    }
+    opera = ramos_da_empresa(session["cod_empresa"])
+    pode = _permissoes_vendas([o for lista in opcoes.values() for o in lista])
+    portas = {ramo: opera[ramo] and any(pode[o] for o in lista)
+              for ramo, lista in opcoes.items()}
+    return portas, pode
+
+
+def url_voltar_do_ramo():
+    """Voltar do menu de um ramo: com uma porta só, o menu de Vendas cairia de
+    volta na mesma tela, então vai ao menu principal."""
+    portas, _ = _portas_vendas()
+    if sum(portas.values()) > 1:
+        return url_for("sistema.menu_vendas")
+    return url_for("sistema.selecionar_sistema")
+
+
 @sistema_bp.route("/menu_vendas")
 def menu_vendas():
-    """Primeiro nível de Vendas: Combustíveis e Eletropostos."""
+    """Primeiro nível de Vendas: Combustíveis, Eletropostos e Moda."""
     barrar = _barrar_menu_vendas()
     if barrar:
         return barrar
 
-    pode = _permissoes_vendas(OPCOES_VENDAS_COMBUSTIVEIS + OPCOES_VENDAS_ELETROPOSTOS
-                              + OPCOES_VENDAS_MODA)
-    pode_combustiveis = any(pode[o] for o in OPCOES_VENDAS_COMBUSTIVEIS)
-    pode_eletropostos = any(pode[o] for o in OPCOES_VENDAS_ELETROPOSTOS)
-    pode_moda = any(pode[o] for o in OPCOES_VENDAS_MODA)
+    portas, _ = _portas_vendas()
 
     # Só uma porta: entra direto nela, sem tela de um botão só.
-    portas = [(pode_combustiveis, "sistema.menu_vendas_combustiveis"),
-              (pode_eletropostos, "vendas.menu_eletropostos"),
-              (pode_moda, "vendas.menu_moda")]
-    abertas = [endpoint for liberada, endpoint in portas if liberada]
+    endpoints = {
+        "combustiveis": "sistema.menu_vendas_combustiveis",
+        "eletropostos": "vendas.menu_eletropostos",
+        "moda": "vendas.menu_moda",
+    }
+    abertas = [endpoints[ramo] for ramo, aberta in portas.items() if aberta]
     if len(abertas) == 1:
         return redirect(url_for(abertas[0]))
 
     return render_template(
         "menu_vendas.html",
         nome_empresa=session.get("nome_empresa"),
-        pode_combustiveis=pode_combustiveis,
-        pode_eletropostos=pode_eletropostos,
-        pode_moda=pode_moda,
+        pode_combustiveis=portas["combustiveis"],
+        pode_eletropostos=portas["eletropostos"],
+        pode_moda=portas["moda"],
         url_voltar=url_for("sistema.selecionar_sistema")
     )
 
@@ -239,19 +265,17 @@ def menu_vendas_combustiveis():
     if barrar:
         return barrar
 
-    pode = _permissoes_vendas(OPCOES_VENDAS_COMBUSTIVEIS + OPCOES_VENDAS_ELETROPOSTOS
-                              + OPCOES_VENDAS_MODA)
-    tem_outras_portas = any(pode[o] for o in OPCOES_VENDAS_ELETROPOSTOS + OPCOES_VENDAS_MODA)
+    if not ramos_da_empresa(session["cod_empresa"])["combustiveis"]:
+        return redirect(url_for("sistema.menu_vendas"))
+
+    _, pode = _portas_vendas()
 
     return render_template(
         "menu_vendas_combustiveis.html",
         nome_empresa=session.get("nome_empresa"),
         empresa_ativa=session.get("cod_empresa"),
         pode_vendas=pode,
-        # Quem só tem combustíveis entra direto aqui: o Voltar vai ao menu
-        # principal, senão cairia de volta nesta mesma tela.
-        url_voltar=url_for("sistema.menu_vendas") if tem_outras_portas
-        else url_for("sistema.selecionar_sistema")
+        url_voltar=url_voltar_do_ramo()
     )
 
 @sistema_bp.route("/entrar_configuracoes")

@@ -25,10 +25,27 @@ from services.vendas_produtos import (
     cod_produto_das_vendas,
 )
 from services import analise_vendas_service
+from services.vendas_observacoes_service import (
+    gravar_observacoes_periodo,
+    observacoes_do_mes,
+)
+from services.vendas_ramos_service import ramos_da_empresa, ramo_do_endereco
 from services.vendas_extras_service import descarregos_das_vendas_extras
 from services.correcao_custo_vendas import corrigir_custos_irreais
 
 vendas_bp = Blueprint("vendas", __name__, url_prefix="/vendas")
+
+
+@vendas_bp.before_request
+def _barrar_ramo_que_a_empresa_nao_opera():
+    """O menu já não mostra; isto vale para o endereço digitado à mão."""
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return None  # cada rota trata a falta de sessão
+    if ramos_da_empresa(session["cod_empresa"])[ramo_do_endereco(request.path)]:
+        return None
+    if "/api/" in request.path:
+        return jsonify({"ok": False, "erro": "A empresa não opera com este ramo de vendas."}), 403
+    return redirect(url_for("sistema.menu_vendas"))
 
 
 # =========================
@@ -2563,6 +2580,13 @@ def vendas_importar_diarias():
 
             conn.commit()
 
+        # Margens estranhas do mês, para o quadro de preços do painel. As vendas
+        # já estão gravadas: se a análise falhar, a importação continua valendo.
+        try:
+            gravar_observacoes_periodo(conn, cod_empresa, data_ini, data_fim)
+        except Exception as e:
+            flash(f"As vendas foram importadas, mas a análise das margens falhou: {e}", "warning")
+
         atualizar_job_importacao(
             cur,
             job_id,
@@ -3817,12 +3841,89 @@ def _agregar_diarias_sintetico(cur, cod_empresa, ate=None, sem_extras=False):
         "dia_base": dia_base,
         "dias_mes": dias_mes,
         "projetado": fator != 1.0,
+        # cod_filial -> fator do mês em tela (ausente = 1), para quem precisa
+        # refazer a conta por outro corte e fechar com o painel.
+        "fator_por_filial": fator_por_filial,
         "mes_anterior": meses[posicao - 1] if posicao > 0 else None,
         "mes_seguinte": meses[posicao + 1] if posicao + 1 < len(meses) else None,
         "periodo": f"{obter_nome_mes_abrev(ultimo_mes)}/{str(ultimo_ano)[-2:]}"
     }
 
     return regs_qtd, regs_val, regs_mb, meta
+
+
+def _precos_por_combustivel(cur, cod_empresa, meta):
+    """Compra, venda e margem unitária médias de cada combustível no mês em tela.
+
+    Médias ponderadas pela quantidade, inclusive no total (soma de tudo ÷
+    quantidade de tudo, nunca a média das linhas). Cada posto pesa pelo mesmo
+    fator de projeção do painel, para a margem do TOTAL ser a MUN do quadro de
+    cima. O que não casa com o cadastro (ARLA) vira linha própria no fim: ele
+    está no painel, e sem a linha o total não se explicaria.
+    """
+    if not meta:
+        return None
+
+    ano, mes = meta["ano"], meta["mes"]
+    data_ini = date(ano, mes, 1)
+    data_fim = date(ano + 1, 1, 1) if mes == 12 else date(ano, mes + 1, 1)
+
+    cur.execute("""
+        SELECT cod_produto, descricao
+        FROM combustiveis
+        WHERE cod_empresa = %s
+        ORDER BY cod_produto
+    """, (cod_empresa,))
+    produtos = list(cur.fetchall() or []) + PRODUTOS_ADICIONAIS_MARGEM
+    nomes = {str(p["cod_produto"]).strip(): p["descricao"] for p in produtos}
+
+    cur.execute(f"""
+        SELECT cod_filial, descricao, venda_extra,
+               SUM(COALESCE(custo, 0) * COALESCE(quantidade, 0)) AS custo_x_qtd,
+               SUM(COALESCE(quantidade, 0)) AS quantidade,
+               SUM(COALESCE(valor, 0)) AS valor,
+               SUM(COALESCE(margem_bruta, 0)) AS margem_bruta
+        FROM vendas_diarias
+        WHERE cod_empresa = %s
+          AND data >= %s AND data < %s
+          {FILTRO_SQL_COMBUSTIVEL}
+        GROUP BY cod_filial, descricao, venda_extra
+    """, (cod_empresa, data_ini, data_fim))
+
+    campos = ("custo_x_qtd", "quantidade", "valor", "margem_bruta")
+    por_produto = {}
+    geral = dict.fromkeys(campos, 0.0)
+    for r in cur.fetchall():
+        cod = _cod_produto_das_vendas(r["descricao"])
+        nome = nomes.get(cod) or _produto_resumo(r["descricao"]) or "SEM DESCRIÇÃO"
+        fator = (
+            1.0 if r["venda_extra"]
+            else meta["fator_por_filial"].get(int(r["cod_filial"]), 1.0)
+        )
+        acc = por_produto.setdefault(nome, dict.fromkeys(campos, 0.0))
+        for campo in campos:
+            v = float(r[campo] or 0) * fator
+            acc[campo] += v
+            geral[campo] += v
+
+    ordem = list(nomes.values())
+    linhas = [
+        dict(_fechar_resumo(acc), produto=nome)
+        for nome, acc in sorted(
+            por_produto.items(),
+            key=lambda i: (ordem.index(i[0]) if i[0] in ordem else len(ordem), i[0]),
+        )
+        if acc["quantidade"]
+    ]
+    if not linhas:
+        return None
+
+    # Mapa de calor só na margem, entre os combustíveis (o TOTAL fica fora).
+    muns = [l["mun"] for l in linhas]
+    for l in linhas:
+        l["mun_cor"] = cor_excel_51(l["mun"], min(muns), max(muns)) if len(linhas) > 1 else ""
+
+    return {"linhas": linhas, "total": _fechar_resumo(geral)}
 
 
 def _variacoes_projecoes_diarias(cur, cod_empresa, meta):
@@ -4046,6 +4147,10 @@ def vendas_painel_diarias():
         regs_qtd, regs_val, regs_mb, meta = _agregar_diarias_sintetico(
             cur, cod_empresa, ate=ate
         )
+        precos_combustiveis = _precos_por_combustivel(cur, cod_empresa, meta)
+        observacoes = (
+            observacoes_do_mes(cur, cod_empresa, meta["ano"], meta["mes"]) if meta else []
+        )
         variacoes_projecoes = _variacoes_projecoes_diarias(cur, cod_empresa, meta)
         comparativo = _comparativo_sintetico_diarias(
             cur, cod_empresa, regs_qtd, regs_val, regs_mb
@@ -4109,6 +4214,8 @@ def vendas_painel_diarias():
     return render_template(
         "vendas_painel_diarias.html",
         rankings=rankings,
+        precos_combustiveis=precos_combustiveis,
+        observacoes=observacoes,
         nome_empresa=nome_empresa,
         filiais=filiais,
         grade_unidades=grade_unidades,

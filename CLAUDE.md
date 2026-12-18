@@ -899,6 +899,16 @@ Render (Web Service nativo, instância pequena de RAM):**
    derrubando o serviço, a próxima opção é aumentar o plano do Render (mais
    RAM), não mexer mais no código do ffmpeg.
 
+**Banda do Render** (18/12/2026): mandar o vídeo do Render ao Supabase conta como
+banda de saída, e estourou os 5 GB do plano em dezembro — ~1,9 GB em três envios de
+11 e 12/12 sem aferição gravada (dedução: compressão estourou os 5 min, o original foi
+enviado e o Storage recusou). Agora `VideoGrandeDemais`: arquivo final acima de
+`TAMANHO_MAXIMO_MB` (45) é recusado **antes** de sair do servidor, com aviso para gravar
+mais curto ou em 720p; vale para aferição e drenagem. A compressão passou de `ultrafast`
+para `superfast` a 15 quadros/s e áudio mono 48k: 4 a 5 vezes menor, mesma CPU, régua do
+balde legível. `-threads 1` também **antes** do `-i` (decodificação): 4K caiu de ~450 para
+~110 MB de memória. Baixar para 480p não adianta: os celulares já mandam perto disso.
+
 Se o ffmpeg falhar por qualquer motivo (vídeo corrompido, timeout) ou a saída
 não ficar menor que o original, sobe o arquivo original sem alteração —
 preferível arriscar o 413 de
@@ -1102,6 +1112,8 @@ Transcreve a folha em papel "Dados da drenagem do fundo de tanques de óleo dies
 
 O menu de Vendas (`sistema.menu_vendas`, `templates/menu_vendas.html`) virou primeiro nível com dois botões: **⛽ Combustíveis** (`/menu_vendas/combustiveis`, `menu_vendas_combustiveis.html` — tudo o que era o menu de Vendas) e **⚡ Eletropostos**. **Nenhuma permissão nova para Combustíveis**: o botão aparece com qualquer uma das opções antigas (`OPCOES_VENDAS_COMBUSTIVEIS` em `routes/sistema_routes.py`), então quem via uma tela continua vendo, um nível abaixo. Quem só pode uma das duas portas entra direto nela. O Voltar das telas de combustíveis aponta para `sistema.menu_vendas_combustiveis` — tela nova de combustíveis usa esse endpoint, não `menu_vendas`.
 
+**Ramos por empresa** (18/12/2026, `migrations/ramos_de_venda_por_empresa.sql`): `vendas_parametros.opera_combustiveis` / `opera_eletropostos` / `opera_moda` dizem quais das três portas a empresa tem; vale **inclusive para o superusuário**, e a permissão do usuário continua por cima. EMP010 só combustíveis; EMP012 combustíveis e eletropostos; EMP015 só moda. Empresa sem linha tem todas. **Não há tela: muda-se no banco.** Leitura em `services/vendas_ramos_service.py`; a trava está no menu e no `before_request` do blueprint de Vendas (o ramo sai do endereço: `/vendas/eletropostos`, `/vendas/moda`, o resto é combustíveis). Com uma porta só, Vendas entra direto nela e o Voltar vai ao menu principal (`url_voltar_do_ramo`).
+
 ## Eletropostos (03/12/2026)
 
 Venda de energia nos carregadores de carro elétrico (EMP012: Abolição, Leste Oeste e Santa Júlia, desde 26/11/2026). `routes/eletropostos_routes.py` (rotas no blueprint de Vendas, importado no fim de `vendas_routes.py`), templates em `templates/eletropostos/`, `migrations/criar_eletropostos.sql`. Permissões (`VENDAS`): `MENU_ELETROPOSTOS` 820, `CONSULTAR_ELETROPOSTOS_SINTETICAS` 825, `CONSULTAR_ELETROPOSTOS_DIARIAS` 830, `IMPORTAR_ELETROPOSTOS` 835, `CONFIGURAR_ELETROPOSTOS` 840 — nenhuma concedida; o menu abre com qualquer uma. **Controle à parte dos combustíveis**: nada entra em `vendas_diarias`.
@@ -1135,6 +1147,10 @@ Terceiro botão do menu de Vendas, **👕 Moda** (ao lado de Combustíveis e Ele
 ## Consultar Vendas Sintéticas — rever mês que passou
 
 `GET /vendas/painel-diarias?ano=&mes=`: setas verdes ← → acima do quadro andam pelos meses com venda (sem parâmetro, abre o mais recente). `_agregar_diarias_sintetico(..., ate=(ano, mes))` corta os meses seguintes em todos os painéis, inclusive MED/PROJ 12 M e a janela do nome da filial (`ate_ano`/`ate_mes`). Só o mês mais recente com venda é projetado; o quadro diz **PROJEÇÃO** nele enquanto faltar dia e **RESULTADO FINAL** nos demais.
+
+**Quadro de preços por combustível** (18/12/2026, `_precos_por_combustivel`), entre o quadro amarelo e os rankings, nas mesmas cores: uma linha por combustível do cadastro com compra, venda e MUN médias do mês em tela, e TOTAL. Tudo ponderado pela quantidade; o TOTAL é soma ÷ quantidade total, nunca a média das linhas. Cada posto pesa pelo mesmo fator de projeção do painel (`meta["fator_por_filial"]`, venda extra fora dele), para a MUN do TOTAL ser a do quadro de cima. O que não casa com o cadastro (ARLA) vira linha própria no fim. Mapa de calor `cor_excel_51` só na coluna MUN, entre os combustíveis (TOTAL fora da escala, em verde claro). Nada gravado.
+
+**Observações** embaixo desse quadro (18/12/2026, `vendas_observacoes`, `migrations/criar_vendas_observacoes.sql`, `services/vendas_observacoes_service.py`): margens estranhas, **gravadas no fim da importação de vendas diárias** (WebPostos), que reescreve os meses do arquivo; a tela só lê. Uma mensagem por posto × combustível, com os motivos juntos: margem do mês abaixo da metade ou acima do dobro da mediana da rede; dia vendido abaixo do custo (vermelho, vem primeiro); margem do último dia abaixo da metade da do próprio mês; compra do último dia mais de 10% fora da mediana da rede. Limites em constantes no topo do serviço. Venda extra fica fora. Mudou a regra ou corrigiu custo direto no banco: rodar `gravar_observacoes_periodo` de novo para o mês.
 
 ## Importar Painel — O Closet (EMP013)
 

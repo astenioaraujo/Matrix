@@ -31,6 +31,7 @@ from psycopg2.extras import RealDictCursor
 
 from db import get_connection, copiar_linhas
 from security_helpers import permissao_obrigatoria, usuario_tem_permissao
+from routes.sistema_routes import url_voltar_do_ramo
 from routes.vendas_routes import vendas_bp, formatar_numero_br, cor_excel_51
 
 FUSO = ZoneInfo("America/Recife")
@@ -398,7 +399,7 @@ def menu_eletropostos():
         "eletropostos/menu.html",
         nome_empresa=session.get("nome_empresa"),
         pode=pode,
-        url_voltar=url_for("sistema.menu_vendas"),
+        url_voltar=url_voltar_do_ramo(),
     )
 
 
