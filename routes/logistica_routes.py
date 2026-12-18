@@ -495,19 +495,10 @@ def carregamentos():
         mes = int(request.args.get("mes") or hoje.month)
     except ValueError:
         ano, mes = hoje.year, hoje.month
-    # finalizado = estágio 7. Duas caixas, como em Pagar: abre só com
-    # "Não finalizados" marcada (f=1 diz que o formulário já foi enviado).
-    if request.args.get("f"):
-        ver_andamento = bool(request.args.get("andamento"))
-        ver_finalizados = bool(request.args.get("finalizados"))
-    else:
-        ver_andamento, ver_finalizados = True, False
-    if ver_andamento and not ver_finalizados:
-        filtro_fin = f"AND c.estagio < {ESTAGIO_FINALIZADO}"
-    elif ver_finalizados and not ver_andamento:
-        filtro_fin = f"AND c.estagio = {ESTAGIO_FINALIZADO}"
-    else:
-        filtro_fin = ""   # as duas (ou nenhuma) = todos
+    # finalizado = estágio 7. Uma caixa só, "Não finalizados", que abre
+    # marcada; desmarcada mostra todos (f=1 diz que o formulário foi enviado).
+    ver_andamento = bool(request.args.get("andamento")) if request.args.get("f") else True
+    filtro_fin = f"AND c.estagio < {ESTAGIO_FINALIZADO}" if ver_andamento else ""
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -558,7 +549,6 @@ def carregamentos():
         mes=mes,
         anos=sorted(set(range(hoje.year - 2, hoje.year + 2)) | {ano}),
         ver_andamento=ver_andamento,
-        ver_finalizados=ver_finalizados,
         estagio_finalizado=ESTAGIO_FINALIZADO,
         total_volume=sum(float(c["volume"]) for c in lista),
         total_valor=sum(float(c["valor"] or 0) for c in lista),

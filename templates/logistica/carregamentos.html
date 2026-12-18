@@ -64,7 +64,7 @@
 
 {% set nav_ant = (ano - 1, 12) if mes == 1 else (ano, mes - 1) %}
 {% set nav_prox = (ano + 1, 1) if mes == 12 else (ano, mes + 1) %}
-{% set nav_filtro = {'f': 1, 'andamento': 1 if ver_andamento else None, 'finalizados': 1 if ver_finalizados else None} %}
+{% set nav_filtro = {'f': 1, 'andamento': 1 if ver_andamento else None} %}
 <form class="barra" method="get">
   <input type="hidden" name="f" value="1">
   <a class="btn-mes-nav" title="Mês anterior"
@@ -85,7 +85,6 @@
      href="{{ url_for('logistica.carregamentos', ano=nav_prox[0], mes=nav_prox[1], **nav_filtro) }}">→</a>
   <div class="caixas-fin">
     <label class="chk"><input type="checkbox" name="andamento" value="1" {% if ver_andamento %}checked{% endif %} onchange="this.form.submit()"> Não finalizados</label>
-    <label class="chk"><input type="checkbox" name="finalizados" value="1" {% if ver_finalizados %}checked{% endif %} onchange="this.form.submit()"> Finalizados</label>
   </div>
   <a class="btn btn-novo" href="{{ url_for('logistica.carregamento_form') }}">+ Novo Carregamento</a>
 </form>
@@ -136,7 +135,7 @@
     </tfoot>
   </table>
   {% else %}
-    <div class="vazio">Nenhum carregamento{% if ver_andamento and not ver_finalizados %} em andamento{% elif ver_finalizados and not ver_andamento %} finalizado{% endif %} em {{ nomes_meses[mes - 1] }}/{{ ano }}.</div>
+    <div class="vazio">Nenhum carregamento{% if ver_andamento %} em andamento{% endif %} em {{ nomes_meses[mes - 1] }}/{{ ano }}.</div>
   {% endif %}
 </div>
 
