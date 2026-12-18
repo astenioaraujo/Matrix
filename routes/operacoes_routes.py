@@ -1074,6 +1074,8 @@ def informar_afericoes():
                                 )
                         uploads.append((tipo, nome_no_storage, tamanho_bytes, None))
             except Exception as e:
+                for _t, nome_no_storage, *_ in uploads:
+                    afericao_deletar(nome_no_storage, bucket=BUCKET_AFERICOES)
                 flash(f"Erro ao enviar o arquivo: {e}", "error")
                 return redirect(url_for("operacoes.informar_afericoes", cod_filial=cod_filial, ciclo_inicio=(request.form.get("ciclo_inicio") or "").strip() or None))
 
