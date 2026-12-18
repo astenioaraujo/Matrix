@@ -1,4 +1,6 @@
-"""Venda que o WebPostos lançou no dia errado (só para Perdas e Sobras).
+"""Compensações de Perdas e Sobras: venda no dia errado e medição repetida.
+
+1) Venda que o WebPostos lançou no dia errado
 
 Às vezes o WebPostos joga a venda de um dia no dia vizinho: em 30/11/2026 a
 gasolina comum de São José do Bonfim veio zerada e 01/12 veio com a venda dos
@@ -10,7 +12,14 @@ O posto informa a venda do dia na medição da manhã seguinte
 posto num dia, mas a SOMA de dois dias seguidos bate, o erro é só de divisão:
 vale a divisão do posto, mantendo a soma do WebPostos.
 
-Nada é gravado: `vendas_diarias`, metas e prêmios não mudam, e a compensação
+2) Medição repetida
+Em 17/12/2026 a Ribeira digitou na gasolina comum os mesmos 3.374 L do dia 15
+(no dia 16 eram 2.715 L, sem descarrego): sobra de 1.210 L num dia e falta de
+1.227 L no outro. Quando a medição repete exatamente a de dois dias antes e o
+dia seguinte desfaz a diferença, o dia repetido fica zerado e o que restar dos
+dois vai para o dia seguinte.
+
+Nada é gravado: `medicoes`, `vendas_diarias`, metas e prêmios não mudam, e a compensação
 some sozinha se o WebPostos for corrigido e reimportado.
 """
 from datetime import date, timedelta
@@ -20,6 +29,8 @@ DIFERENCA_MINIMA = 100.0
 # Folga da soma dos dois dias: 5 litros ou 0,5%, o que for maior.
 TOLERANCIA_LITROS = 5.0
 TOLERANCIA_PERCENTUAL = 0.005
+# Medição repetida: o dia seguinte tem que desfazer pelo menos 90% da diferença.
+RESTO_MEDICAO_REPETIDA = 0.10
 # Perdas e Sobras não calcula até esta data (início das medições).
 ULTIMO_DIA_SEM_CALCULO = date(2026, 6, 1)
 
@@ -67,6 +78,7 @@ def compensacoes_de_venda(cur, cod_empresa, data_ini, data_fim):
         )
         SELECT m.cod_filial, m.cod_produto, m.data_medicao AS dia,
                m.quantidade_vendida AS posto,
+               m.quantidade_medida AS medida, m2.quantidade_medida AS medida_2_dias_antes,
                COALESCE(v.webpostos, 0) AS webpostos,
                m.quantidade_medida - (ma.quantidade_medida + COALESCE(d.total, 0)
                                       - COALESCE(v.total, 0)) AS perda_sobra
@@ -74,6 +86,9 @@ def compensacoes_de_venda(cur, cod_empresa, data_ini, data_fim):
         JOIN medicoes ma
           ON ma.cod_empresa = m.cod_empresa AND ma.cod_filial = m.cod_filial
          AND ma.cod_produto = m.cod_produto AND ma.data_medicao = m.data_medicao - 1
+        LEFT JOIN medicoes m2
+          ON m2.cod_empresa = m.cod_empresa AND m2.cod_filial = m.cod_filial
+         AND m2.cod_produto = m.cod_produto AND m2.data_medicao = m.data_medicao - 2
         LEFT JOIN vendas v
           ON v.cod_filial = m.cod_filial AND v.cod_produto = m.cod_produto
          AND v.data = m.data_medicao - 1
@@ -95,16 +110,24 @@ def compensacoes_de_venda(cur, cod_empresa, data_ini, data_fim):
     i = 0
     while i < len(linhas) - 1:
         a, b = linhas[i], linhas[i + 1]
-        litros = _litros_a_mover(a, b)
-        if litros is None:
+        litros, texto = _litros_a_mover(a, b), None
+        if litros is not None:
+            dia_a, dia_b = (x["dia"] - timedelta(days=1) for x in (a, b))
+            texto = (
+                f"Venda compensada: o WebPostos lançou {_br(a['webpostos'])} L em {dia_a:%d/%m} "
+                f"e {_br(b['webpostos'])} L em {dia_b:%d/%m}; o posto informou "
+                f"{_br(a['posto'])} L e {_br(b['posto'])} L."
+            )
+        elif _medicao_repetida(a, b):
+            litros = -float(a["perda_sobra"])
+            texto = (
+                f"Medição compensada: a de {a['dia']:%d/%m} ({_br(a['medida'])} L) repete a de "
+                f"{a['dia'] - timedelta(days=2):%d/%m}. Sem compensar: {_br(a['perda_sobra'])} L em "
+                f"{a['dia']:%d/%m} e {_br(b['perda_sobra'])} L em {b['dia']:%d/%m}."
+            )
+        if texto is None:
             i += 1
             continue
-        dia_a, dia_b = (x["dia"] - timedelta(days=1) for x in (a, b))
-        texto = (
-            f"Venda compensada: o WebPostos lançou {_br(a['webpostos'])} L em {dia_a:%d/%m} "
-            f"e {_br(b['webpostos'])} L em {dia_b:%d/%m}; o posto informou "
-            f"{_br(a['posto'])} L e {_br(b['posto'])} L."
-        )
         for linha, delta in ((a, litros), (b, -litros)):
             if data_ini <= linha["dia"] <= data_fim:
                 chave = (linha["cod_filial"], linha["cod_produto"], linha["dia"])
@@ -113,11 +136,24 @@ def compensacoes_de_venda(cur, cod_empresa, data_ini, data_fim):
     return ajustes
 
 
+def _dias_seguidos(a, b):
+    return (
+        (a["cod_filial"], a["cod_produto"]) == (b["cod_filial"], b["cod_produto"])
+        and b["dia"] - a["dia"] == timedelta(days=1)
+    )
+
+
+def _medicao_repetida(a, b):
+    """A medição de `a` é cópia da de dois dias antes e `b` desfaz a diferença?"""
+    if not _dias_seguidos(a, b) or a["medida_2_dias_antes"] != a["medida"]:
+        return False
+    ps_a, ps_b = float(a["perda_sobra"]), float(b["perda_sobra"])
+    return abs(ps_a) > DIFERENCA_MINIMA and abs(ps_a + ps_b) <= RESTO_MEDICAO_REPETIDA * abs(ps_a)
+
+
 def _litros_a_mover(a, b):
     """Litros que saem do segundo dia para o primeiro, ou None se não é o caso."""
-    if (a["cod_filial"], a["cod_produto"]) != (b["cod_filial"], b["cod_produto"]):
-        return None
-    if b["dia"] - a["dia"] != timedelta(days=1):
+    if not _dias_seguidos(a, b):
         return None
     posto_a, posto_b = float(a["posto"] or 0), float(b["posto"] or 0)
     web_a, web_b = float(a["webpostos"]), float(b["webpostos"])
