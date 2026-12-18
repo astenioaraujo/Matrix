@@ -495,13 +495,26 @@ def carregamentos():
         mes = int(request.args.get("mes") or hoje.month)
     except ValueError:
         ano, mes = hoje.year, hoje.month
+    # finalizado = estágio 7. Duas caixas, como em Pagar: abre só com
+    # "Não finalizados" marcada (f=1 diz que o formulário já foi enviado).
+    if request.args.get("f"):
+        ver_andamento = bool(request.args.get("andamento"))
+        ver_finalizados = bool(request.args.get("finalizados"))
+    else:
+        ver_andamento, ver_finalizados = True, False
+    if ver_andamento and not ver_finalizados:
+        filtro_fin = f"AND c.estagio < {ESTAGIO_FINALIZADO}"
+    elif ver_finalizados and not ver_andamento:
+        filtro_fin = f"AND c.estagio = {ESTAGIO_FINALIZADO}"
+    else:
+        filtro_fin = ""   # as duas (ou nenhuma) = todos
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cur.execute("""
             SELECT
-                c.id_carregamento, c.numero, c.data_pedido, c.data_carregamento, c.situacao,
+                c.id_carregamento, c.numero, c.data_pedido, c.data_carregamento, c.situacao, c.estagio,
                 m.nome AS motorista, f.nome_fornecedor AS distribuidora,
                 ca.placa AS placa_carreta, cv.placa AS placa_cavalo,
                 COALESCE(SUM(i.quantidade), 0) AS volume,
@@ -516,10 +529,13 @@ def carregamentos():
             WHERE c.cod_empresa = %s
               AND EXTRACT(YEAR FROM c.data_pedido) = %s
               AND EXTRACT(MONTH FROM c.data_pedido) = %s
+              """ + filtro_fin + """
             GROUP BY c.id_carregamento, m.nome, f.nome_fornecedor, ca.placa, cv.placa
             ORDER BY c.data_pedido DESC, c.numero DESC
         """, (cod_empresa, ano, mes))
         lista = cur.fetchall() or []
+        for c in lista:
+            c["nome_estagio"] = NOMES_ESTAGIO.get(c["estagio"], "")
 
         # carregamentos ainda abertos em qualquer mês (não se perdem fora do filtro)
         cur.execute("""
@@ -540,7 +556,10 @@ def carregamentos():
         abertos=abertos,
         ano=ano,
         mes=mes,
-        anos=list(range(hoje.year - 2, hoje.year + 2)),
+        anos=sorted(set(range(hoje.year - 2, hoje.year + 2)) | {ano}),
+        ver_andamento=ver_andamento,
+        ver_finalizados=ver_finalizados,
+        estagio_finalizado=ESTAGIO_FINALIZADO,
         total_volume=sum(float(c["volume"]) for c in lista),
         total_valor=sum(float(c["valor"] or 0) for c in lista),
         url_voltar=url_for("logistica.menu_carregamentos"),
@@ -1075,6 +1094,7 @@ ESTAGIOS_CARREGAMENTO = [
     (5, "Em trânsito"), (6, "Entregue"), (7, "Finalizado"),
 ]
 NOMES_ESTAGIO = dict(ESTAGIOS_CARREGAMENTO)
+ESTAGIO_FINALIZADO = 7
 
 
 def _historico_estagios(cur, id_carregamento):

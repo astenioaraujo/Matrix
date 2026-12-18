@@ -26,6 +26,16 @@
   th.col-sit, td.col-sit { width: 1%; padding: 8px 4px; text-align: center; font-size: 13px; }
   tbody tr:hover td { background: #f5fbfb; cursor: pointer; }
   tfoot td { font-weight: 800; background: #fff8c5; }
+  .btn-mes-nav { width: 38px; height: 38px; display: inline-flex; align-items: center; justify-content: center;
+                 background: #c8e6c9; color: #1b5e20; border-radius: 8px; font-size: 20px; font-weight: 800;
+                 text-decoration: none; }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+  .caixas-fin { display: flex; gap: 14px; align-items: center; height: 38px; padding: 0 6px; }
+  .barra label.chk { display: inline-flex; gap: 6px; align-items: center; margin: 0; font-size: 14px; cursor: pointer; }
+  td.col-fin { text-align: center; }
+  td.col-fin input { width: 17px; height: 17px; }
+  .est { font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 10px; background: #ede7f6; color: #4527a0; }
+  .est.fin { background: #e6f4ea; color: #1e6b34; }
   .vazio { color: #666; padding: 20px; text-align: center; }
   .sit { font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 10px; }
   .sit.ABERTO { background: #e3f2fd; color: #0d47a1; }
@@ -52,7 +62,13 @@
 </div>
 {% endif %}
 
+{% set nav_ant = (ano - 1, 12) if mes == 1 else (ano, mes - 1) %}
+{% set nav_prox = (ano + 1, 1) if mes == 12 else (ano, mes + 1) %}
+{% set nav_filtro = {'f': 1, 'andamento': 1 if ver_andamento else None, 'finalizados': 1 if ver_finalizados else None} %}
 <form class="barra" method="get">
+  <input type="hidden" name="f" value="1">
+  <a class="btn-mes-nav" title="Mês anterior"
+     href="{{ url_for('logistica.carregamentos', ano=nav_ant[0], mes=nav_ant[1], **nav_filtro) }}">←</a>
   <div>
     <label>Mês do pedido</label>
     <select name="mes" onchange="this.form.submit()">
@@ -65,6 +81,12 @@
       {% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}
     </select>
   </div>
+  <a class="btn-mes-nav" title="Próximo mês"
+     href="{{ url_for('logistica.carregamentos', ano=nav_prox[0], mes=nav_prox[1], **nav_filtro) }}">→</a>
+  <div class="caixas-fin">
+    <label class="chk"><input type="checkbox" name="andamento" value="1" {% if ver_andamento %}checked{% endif %} onchange="this.form.submit()"> Não finalizados</label>
+    <label class="chk"><input type="checkbox" name="finalizados" value="1" {% if ver_finalizados %}checked{% endif %} onchange="this.form.submit()"> Finalizados</label>
+  </div>
   <a class="btn btn-novo" href="{{ url_for('logistica.carregamento_form') }}">+ Novo Carregamento</a>
 </form>
 
@@ -75,6 +97,8 @@
       <tr>
         <th>Nº</th>
         <th class="col-sit" title="Situação: 🔒 fechado · vazio = aberto">🔒</th>
+        <th>Estágio</th>
+        <th title="Estágio 7 · Finalizado">Finalizado</th>
         <th>Data do pedido</th>
         <th>Carregamento</th>
         <th>Distribuidora</th>
@@ -90,6 +114,9 @@
       <tr onclick="window.location='{{ url_for('logistica.carregamento_form', id_carregamento=c.id_carregamento) }}'">
         <td><strong>{{ c.numero }}</strong></td>
         <td class="col-sit" title="{{ 'Fechado' if c.situacao == 'FECHADO' else 'Aberto' }}">{{ '🔒' if c.situacao == 'FECHADO' }}</td>
+        <td>{% if c.situacao == 'FECHADO' %}<span class="est {{ 'fin' if c.estagio == estagio_finalizado }}">{{ c.estagio }} · {{ c.nome_estagio }}</span>{% else %}<span style="color:#999">em montagem</span>{% endif %}</td>
+        <td class="col-fin"><input type="checkbox" disabled {% if c.estagio == estagio_finalizado %}checked{% endif %}
+            title="{{ 'Finalizado' if c.estagio == estagio_finalizado else 'Não finalizado' }} — muda-se o estágio em Acompanhar Carregamentos"></td>
         <td>{{ c.data_pedido.strftime('%d/%m/%Y') }}</td>
         <td>{{ c.data_carregamento.strftime('%d/%m/%Y') if c.data_carregamento else '—' }}</td>
         <td>{{ c.distribuidora or '—' }}</td>
@@ -103,14 +130,14 @@
     </tbody>
     <tfoot>
       <tr>
-        <td colspan="8">TOTAL DO MÊS ({{ carregamentos|length }} carregamento{{ 's' if carregamentos|length > 1 }})</td>
+        <td colspan="10">TOTAL DO MÊS ({{ carregamentos|length }} carregamento{{ 's' if carregamentos|length > 1 }})</td>
         <td class="num">{{ '{:,.0f}'.format(total_volume).replace(',', '.') }}</td>
         <td class="num">{{ total_valor | br }}</td>
       </tr>
     </tfoot>
   </table>
   {% else %}
-    <div class="vazio">Nenhum carregamento em {{ nomes_meses[mes - 1] }}/{{ ano }}.</div>
+    <div class="vazio">Nenhum carregamento{% if ver_andamento and not ver_finalizados %} em andamento{% elif ver_finalizados and not ver_andamento %} finalizado{% endif %} em {{ nomes_meses[mes - 1] }}/{{ ano }}.</div>
   {% endif %}
 </div>
 

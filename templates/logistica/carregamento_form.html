@@ -59,6 +59,10 @@
   }
   .faixa-situacao.aberto { background: #e3f2fd; border: 1px solid #90caf9; color: #0d47a1; }
   .faixa-situacao.fechado { background: #e6f4ea; border: 2px solid #2d7d46; color: #1e6b34; font-weight: 600; }
+  .data-nav { display: flex; gap: 6px; align-items: center; }
+  .btn-mes-nav { width: 38px; height: 38px; flex: none; border: none; background: #c8e6c9; color: #1b5e20;
+                 border-radius: 8px; font-size: 20px; font-weight: 800; cursor: pointer; }
+  .btn-mes-nav:hover { background: #a5d6a7; }
   .btn-reabrir:disabled { opacity: .45; cursor: not-allowed; }
   .nao-reabre { font-size: 13px; font-weight: 700; color: #9f2f2f; }
   .btn-reabrir {
@@ -274,13 +278,13 @@
       </div>
       <div class="campo">
         <label>Data do pedido</label>
-        <input type="date" name="data_pedido" id="data_pedido" value="{{ data_pedido }}" required>
+        <div class="data-nav">{% if not travado %}<button type="button" class="btn-mes-nav" title="Dia anterior" onclick="andarData('data_pedido', -1)">←</button>{% endif %}<input type="date" name="data_pedido" id="data_pedido" value="{{ data_pedido }}" required>{% if not travado %}<button type="button" class="btn-mes-nav" title="Dia seguinte" onclick="andarData('data_pedido', 1)">→</button>{% endif %}</div>
         <div class="dica">O valor unitário é o preço de compra deste dia</div>
       </div>
       <div class="campo">
         <label>Data do carregamento</label>
-        <input type="date" name="data_carregamento" id="data_carregamento"
-               value="{{ cab.data_carregamento.isoformat() if cab and cab.data_carregamento else '' }}">
+        <div class="data-nav">{% if not travado %}<button type="button" class="btn-mes-nav" title="Dia anterior" onclick="andarData('data_carregamento', -1)">←</button>{% endif %}<input type="date" name="data_carregamento" id="data_carregamento"
+               value="{{ cab.data_carregamento.isoformat() if cab and cab.data_carregamento else '' }}">{% if not travado %}<button type="button" class="btn-mes-nav" title="Dia seguinte" onclick="andarData('data_carregamento', 1)">→</button>{% endif %}</div>
       </div>
       <div class="campo">
         <label>Carreta</label>
@@ -1200,6 +1204,20 @@ if (MODO_QR) {
     const g = document.getElementById("modalConfirmacaoGlobal");
     if (ev.key === "Escape" && qrJanela && !(g && getComputedStyle(g).display !== "none")) fecharQr();
   });
+}
+
+// ---------- setas verdes nas datas (dia a dia) ----------
+function andarData(id, passo) {
+  const el = document.getElementById(id);
+  if (el.disabled) return;
+  // sem data: a do carregamento parte da do pedido; a do pedido, de hoje
+  let base = el.value || (id === "data_carregamento" ? document.getElementById("data_pedido").value : "");
+  const d = base ? new Date(base + "T12:00:00") : new Date();
+  if (base) d.setDate(d.getDate() + passo);
+  const iso = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  el.value = iso;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
 }
 </script>
 
