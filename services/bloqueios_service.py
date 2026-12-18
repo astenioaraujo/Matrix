@@ -65,8 +65,9 @@ def datas_bloqueadas(cur, cod_empresa, datas):
 def data_bloqueada(cur, cod_empresa, data_ref):
     """Data fechada em Operações → Bloquear Movimentações.
 
-    Bloqueio é por empresa e por data: nenhuma filial grava medição, preço
-    de compra, compra ou descarrego daquele dia. As telas continuam abrindo
+    Bloqueio é por empresa e por data: nenhuma filial grava medição,
+    compra ou descarrego daquele dia (preço de compra ficou de fora em
+    18/12/2026, por causa da Logística). As telas continuam abrindo
     (só para consulta) — a trava de verdade fica nos pontos de gravação.
     """
     data_ref = _normalizar(data_ref)

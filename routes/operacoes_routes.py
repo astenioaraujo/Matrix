@@ -3121,8 +3121,6 @@ def informar_preco_compra():
             for r in rows
         }
 
-        bloqueada = data_bloqueada(cur, cod_empresa, data_sel)
-
         historico = _historico_precos_compra(cur, cod_empresa, data_sel, produtos)
 
     finally:
@@ -3141,8 +3139,6 @@ def informar_preco_compra():
         data_sel=data_sel,
         produtos=produtos,
         precos_existentes=precos_existentes,
-        bloqueada=bloqueada,
-        msg_bloqueio=msg_data_bloqueada(data_sel) if bloqueada else "",
         url_tela=url_for("operacoes.informar_preco_compra", origem=origem),
         url_voltar=url_for("logistica.menu_carregamentos") if origem else url_for("operacoes.menu_compras"),
         texto_voltar="← Voltar",
@@ -7199,9 +7195,8 @@ def ajax_salvar_preco_compra():
     cur = conn.cursor()
 
     try:
-        if data_bloqueada(cur, cod_empresa, data_preco):
-            return {"ok": False, "erro": msg_data_bloqueada(data_preco)}, 403
-
+        # Preço de compra não obedece ao Bloquear Movimentações (18/12/2026):
+        # a Logística precisa do preço do dia para montar os carregamentos.
         cur.execute("""
             INSERT INTO precos_compra (
                 cod_empresa,
