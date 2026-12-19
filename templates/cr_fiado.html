@@ -29,7 +29,9 @@
 
   /* Última importação */
   .ultima-info { font-size:13px; color:#64748b; margin-bottom:18px; }
-  .ultima-info strong { color:#14114f; }
+  .destaque-topo { display:flex; flex-wrap:wrap; gap:8px 56px; margin-bottom:6px; color:#14114f; }
+  .destaque-topo .rotulo { font-size:15px; font-weight:700; color:#64748b; }
+  .destaque-topo .valor  { font-size:32px; font-weight:800; line-height:1.1; white-space:nowrap; }
 
   /* Cards por área */
   .areas-grid { display:flex; flex-wrap:wrap; gap:20px; }
@@ -48,6 +50,21 @@
   .area-tbl tr:hover td { background:#f8fafc; }
   .area-tbl .tfoot td { background:#f0fdf4; font-weight:800; color:#15803d; border-top:2px solid #86efac; }
   .area-tbl .tfoot td.r { color:#15803d; font-size:15px; }
+
+  .analise-box { max-width:1200px; box-sizing:border-box; background:#fff; border:1px solid #cbd5e1; border-radius:12px; padding:20px 24px; margin:18px 0 26px; color:#1e293b; font-size:15px; line-height:1.5; }
+  .analise-box p { margin:0 0 6px; }
+  .analise-box ul { margin:4px 0 0; padding-left:22px; }
+  .analise-box li { margin-bottom:4px; }
+  .analise-titulo { font-size:22px; font-weight:800; color:#14114f; margin-bottom:10px; }
+  .analise-selo { background:#b91c1c; color:#fff; font-size:14px; font-weight:700; border-radius:999px; padding:3px 12px; margin-left:8px; vertical-align:middle; white-space:nowrap; }
+  .analise-sub { font-weight:800; margin-top:16px; }
+  .analise-selo.selo-bom { background:#15803d; }
+  .analise-destaques { font-size:17px; }
+  .analise-linha { border:0; border-top:2px solid #94a3b8; margin:20px 0 4px; }
+  .analise-box .ruim { color:#b91c1c; }
+  .analise-box .bom  { color:#15803d; }
+  .analise-ok { color:#15803d; font-weight:700; }
+  .analise-falha { color:#b91c1c; font-size:15px; }
 
   .total-geral-box { margin-top:28px; display:flex; flex-direction:column; gap:12px; }
   .tg-label { font-size:22px; font-weight:700; color:#1e293b; text-transform:uppercase; letter-spacing:.06em; }
@@ -71,13 +88,48 @@
   </form>
 
   {% if ultima %}
-  <div class="ultima-info">
-    Última importação:
-    <strong>{{ ultima.data_referencia.strftime('%d/%m/%Y') }}</strong>
-    &nbsp;·&nbsp; Total:
-    <strong>{{ '{:,.2f}'.format(ultima.total_geral).replace(',','X').replace('.',',').replace('X','.') }}</strong>
-    &nbsp;·&nbsp; {{ ultima.nome_arquivo }}
+  <div class="destaque-topo">
+    <div>
+      <div class="rotulo">Última importação</div>
+      <div class="valor">{{ ultima.data_referencia.strftime('%d/%m/%Y') }}</div>
+    </div>
+    <div>
+      <div class="rotulo">Total</div>
+      <div class="valor">R$ {{ '{:,.2f}'.format(ultima.total_geral).replace(',','X').replace('.',',').replace('X','.') }}</div>
+    </div>
   </div>
+  <div class="ultima-info">Arquivo: {{ ultima.nome_arquivo }}</div>
+  {% endif %}
+
+  {% if analise %}
+  <div class="analise-box">
+    <div class="analise-titulo">
+      Análise do fiado — {{ analise.data.strftime('%d/%m/%Y') }}
+      {% if analise.qtd_alertas %}<span class="analise-selo">{{ analise.qtd_alertas }} alerta{{ 's' if analise.qtd_alertas != 1 }}</span>{% endif %}
+      {% if analise.qtd_boas %}<span class="analise-selo selo-bom">{{ analise.qtd_boas }} {{ 'boas notícias' if analise.qtd_boas != 1 else 'boa notícia' }}</span>{% endif %}
+    </div>
+    {% if analise.destaques %}
+    <div class="analise-sub">O que mais pede atenção</div>
+    <ul class="analise-destaques">{% for d in analise.destaques %}<li class="{{ d.tom }}"><strong>{{ d.titulo }}:</strong> {{ d.texto }}</li>{% endfor %}</ul>
+    <hr class="analise-linha">
+    {% endif %}
+    <div class="analise-sub">Detalhe</div>
+    {% for f in analise.resumo %}<p class="{{ f.tom }}">{{ f.texto }}</p>{% endfor %}
+
+    {% for g in analise.grupos %}
+    <div class="analise-sub">{{ g.titulo }}</div>
+    <ul>{% for t in g['itens'] %}<li class="{{ 'bom' if t.bom else 'ruim' }}">{{ t.texto }}</li>{% endfor %}</ul>
+    {% else %}
+    <p class="analise-ok">Nenhum alerta nesta importação.</p>
+    {% endfor %}
+
+    {% if analise.acompanhar %}
+    <div class="analise-sub">Para acompanhar: posto dependente de um cliente só</div>
+    <ul>{% for t in analise.acompanhar %}<li>{{ t }}</li>{% endfor %}</ul>
+    {% endif %}
+  </div>
+  {% elif ultima %}
+  <p class="analise-falha">A análise do fiado não pôde ser montada agora. Os valores da importação não foram afetados.</p>
   {% endif %}
 
   {% if resumo_areas %}

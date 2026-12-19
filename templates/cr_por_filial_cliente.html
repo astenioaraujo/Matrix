@@ -46,6 +46,9 @@
   .sem-dados { color:#94a3b8; font-size:15px; margin-top:20px; }
   .ultima-info { font-size:13px; color:#64748b; margin-bottom:20px; }
   .ultima-info strong { color:#14114f; }
+  .total-topo { margin-bottom:20px; color:#14114f; }
+  .total-topo .rotulo { font-size:20px; font-weight:700; color:#64748b; }
+  .total-topo .valor  { font-size:65px; font-weight:800; line-height:1.1; white-space:nowrap; }
 </style>
 
 <div class="card">
@@ -55,8 +58,10 @@
   {% if ultima %}
   <div class="ultima-info">
     Referência: <strong>{{ ultima.data_referencia.strftime('%d/%m/%Y') }}</strong>
-    &nbsp;·&nbsp; Total geral:
-    <strong>R$ {{ '{:,.2f}'.format(ultima.total_geral).replace(',','X').replace('.',',').replace('X','.') }}</strong>
+  </div>
+  <div class="total-topo">
+    <div class="rotulo">Total geral</div>
+    <div class="valor">R$ {{ '{:,.2f}'.format(ultima.total_geral).replace(',','X').replace('.',',').replace('X','.') }}</div>
   </div>
   {% endif %}
 

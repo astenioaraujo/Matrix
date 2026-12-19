@@ -137,6 +137,8 @@ O Excel "Movimentação de Cartões" traz a bandeira na coluna **Administradora*
 - **Entrada** = fiado novo dos caixas (`caixas_lancamentos`) nas formas marcadas com `caixas_formas_recebimento.eh_fiado` — checkbox "Fiado" em Conferir Caixas → Configurações. Só **NOTA / VALE da EMP010** está marcada; nas outras empresas é preciso decidir qual forma é fiado (CLIENTES? VALES?).
 - **Saída** = `cr_recebimentos_dia`.
 
+**Análise do fiado em Importar Fiado** (19/12/2026, `services/analise_fiado_service.py`, quadro em `templates/cr_fiado.html`): visão geral em texto e notícias coloridas — **vermelho = ruim** (dívida subindo, parada, importação atrasada), **verde = boa** (dívida caindo); o selo de alertas conta só as ruins; abre com o resumo "O que mais pede atenção" (o maior salto em R$ e o maior em % de cada lado, mais uma linha por grupo), uma linha e o detalhe embaixo —, calculadas a cada abertura a partir das importações — nada gravado, sem IA, regras e limites em constantes no topo do serviço. Grupos: importação (parada há mais de 7 dias, posto sem cadastro), variação brusca de posto e de cliente entre importações seguidas dos últimos 7 dias, dívida crescendo rápido em 30 dias, saldo idêntico há 30 dias ou mais e fiado de gente da equipe (pelo nome); concentração num cliente só vai em "Para acompanhar", sem vermelho. **O cliente é o código do WebPostos, não o nome** — a grafia muda e viraria um que zerou e outro que passou a dever (OBRAPLAN, 12/12/2026). Falha na análise não derruba a tela.
+
 ## Fluxo de Caixa Projetado
 
 `GET /fluxo-caixa-projetado`. Jan→mês atual é real, do mês atual em diante é projetado pela média dos N meses realizados. Dois tipos de análise (Fluxo de Caixa = todos os grupos; Margem Bruta = grupos 4/5/6 + linha de MB).

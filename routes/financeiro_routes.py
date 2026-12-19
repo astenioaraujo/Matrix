@@ -1,4 +1,4 @@
-from flask import Blueprint, render_template, request, redirect, url_for, session, jsonify, flash
+from flask import Blueprint, render_template, request, redirect, url_for, session, jsonify, flash, current_app
 from datetime import datetime, date, timedelta, timezone
 from zoneinfo import ZoneInfo
 from decimal import Decimal
@@ -9,6 +9,7 @@ import re
 import io
 from psycopg2.extras import RealDictCursor, execute_batch
 from db import get_connection
+from services.analise_fiado_service import analisar_fiado
 from services.vendas_mb_service import (
     mb_por_filial as mb_diarias_por_filial,
     mb_por_mes as mb_diarias_por_mes,
@@ -9510,11 +9511,21 @@ def cr_fiado_impl(url_voltar):
                 "total": sum(f["saldo"] for f in sem_area),
             })
 
+    # A análise é um extra: se falhar, a importação continua utilizável
+    analise = None
+    if ultima:
+        try:
+            analise = analisar_fiado(cur, cod_empresa, datetime.now(ZoneInfo("America/Recife")).date())
+        except Exception:
+            conn.rollback()
+            current_app.logger.exception("Falha na análise do fiado de %s", cod_empresa)
+
     cur.close()
     conn.close()
 
     return render_template(
         "cr_fiado.html",
+        analise=analise,
         nome_empresa=session.get("nome_empresa", ""),
         url_voltar=url_voltar,
         ultima=ultima,
