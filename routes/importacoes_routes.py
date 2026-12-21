@@ -10,6 +10,7 @@ from flask import Blueprint, render_template, request, redirect, url_for, sessio
 from psycopg2.extras import RealDictCursor
 
 from db import get_connection
+from services.trava_financeiro_service import barrar_sem_permissao
 from importa_web_postos import (
     Importa_Web_Postos,
     Importa_Web_Postos_Arquivos,
@@ -18,6 +19,7 @@ from importa_web_postos import (
 )
 
 importacoes_bp = Blueprint("importacoes", __name__)
+importacoes_bp.before_request(barrar_sem_permissao)
 
 IMPORT_PROGRESS = {}
 

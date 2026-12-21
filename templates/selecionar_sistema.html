@@ -135,6 +135,24 @@
       font-size: 26px;
     }
   }
+
+  .aviso-sistema {
+    max-width: 560px;
+    margin: 0 auto 14px;
+    padding: 10px 14px;
+    border: 1px solid #ef9a9a;
+    border-radius: 8px;
+    background: #ffebee;
+    color: #b71c1c;
+    font-weight: 600;
+    text-align: center;
+  }
+
+  .aviso-sistema.aviso-ok {
+    border-color: #a5d6a7;
+    background: #e8f5e9;
+    color: #1b5e20;
+  }
 </style>
 
 <div class="pagina-wrap">
@@ -143,6 +161,12 @@
   <div class="pagina-subtitulo">
     Empresa: <strong>{{ nome_empresa }}</strong>
   </div>
+
+  {% with mensagens = get_flashed_messages(with_categories=true) %}
+    {% for categoria, mensagem in mensagens %}
+      <div class="aviso-sistema{% if categoria == 'success' %} aviso-ok{% endif %}">{{ mensagem }}</div>
+    {% endfor %}
+  {% endwith %}
 
   <div class="card-sistemas">
     <div class="secao-titulo">Acesso aos módulos</div>

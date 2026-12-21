@@ -9,6 +9,7 @@ import re
 import io
 from psycopg2.extras import RealDictCursor, execute_batch
 from db import get_connection
+from services.trava_financeiro_service import barrar_sem_permissao
 from services.analise_fiado_service import analisar_fiado
 from services.vendas_mb_service import (
     mb_por_filial as mb_diarias_por_filial,
@@ -27,6 +28,7 @@ from services.caixas_faltas_sobras_service import (
 from utils.formatters import formatar_numero_br, formatar_int
 
 financeiro_bp = Blueprint("financeiro", __name__)
+financeiro_bp.before_request(barrar_sem_permissao)
 
 def eh_ajax():
     return request.headers.get("X-Requested-With") == "XMLHttpRequest"

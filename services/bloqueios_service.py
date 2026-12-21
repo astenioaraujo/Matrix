@@ -115,6 +115,28 @@ def msg_data_bloqueada(data_ref):
 
 
 # ---------------------------------------------------------------------
+# Preço de compra: trava própria, independente do Bloquear Movimentações
+# ---------------------------------------------------------------------
+# Até quantos dias para trás o preço de compra ainda pode ser gravado.
+DIAS_LIMITE_PRECO_COMPRA = 7
+
+
+def preco_compra_travado(data_ref):
+    """Preço de data com mais de uma semana não se altera mais."""
+    data_ref = _normalizar(data_ref)
+    if not data_ref:
+        return False
+    return data_ref < hoje_br() - timedelta(days=DIAS_LIMITE_PRECO_COMPRA)
+
+
+def msg_preco_compra_travado(data_ref):
+    return (
+        f"Preços de compra de {_normalizar(data_ref).strftime('%d/%m/%Y')} não podem "
+        f"mais ser alterados: passaram de {DIAS_LIMITE_PRECO_COMPRA} dias."
+    )
+
+
+# ---------------------------------------------------------------------
 # Liberação temporária de data para Informar Medições
 # ---------------------------------------------------------------------
 # Quantas horas uma liberação vale depois de ativada. Quem expira é o

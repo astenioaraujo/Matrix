@@ -52,6 +52,8 @@ from services.bloqueios_service import (
     datas_medicao_liberadas,
     liberacoes_medicao_vigentes,
     msg_data_bloqueada,
+    msg_preco_compra_travado,
+    preco_compra_travado,
 )
 from security_helpers import (
     permissao_obrigatoria,
@@ -3140,6 +3142,8 @@ def informar_preco_compra():
         data_sel=data_sel,
         produtos=produtos,
         precos_existentes=precos_existentes,
+        travado=preco_compra_travado(data_sel),
+        msg_travado=msg_preco_compra_travado(data_sel),
         url_tela=url_for("operacoes.informar_preco_compra", origem=origem),
         url_voltar=url_for("logistica.menu_carregamentos") if origem else url_for("operacoes.menu_compras"),
         texto_voltar="← Voltar",
@@ -7228,12 +7232,21 @@ def ajax_salvar_preco_compra():
     except ValueError:
         return {"ok": False, "erro": "Valor inválido."}, 400
 
+    try:
+        date.fromisoformat(data_preco)
+    except ValueError:
+        return {"ok": False, "erro": "Data inválida."}, 400
+
+    # Preço de compra não obedece ao Bloquear Movimentações (18/12/2026): a
+    # Logística precisa do preço do dia para montar os carregamentos. A trava
+    # dele é só a de uma semana.
+    if preco_compra_travado(data_preco):
+        return {"ok": False, "erro": msg_preco_compra_travado(data_preco)}, 403
+
     conn = get_connection()
     cur = conn.cursor()
 
     try:
-        # Preço de compra não obedece ao Bloquear Movimentações (18/12/2026):
-        # a Logística precisa do preço do dia para montar os carregamentos.
         cur.execute("""
             INSERT INTO precos_compra (
                 cod_empresa,
