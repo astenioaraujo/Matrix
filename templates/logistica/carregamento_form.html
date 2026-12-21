@@ -387,11 +387,11 @@
   </div>
   <table class="resumo">
     <thead>
-      <tr><th>Posto</th><th>CNPJ</th><th class="num">Volume (L)</th><th class="num">Valor a pagar (R$)</th>{% if modo_qr %}<th>QR Code</th>{% endif %}</tr>
+      <tr><th>Posto</th><th>CNPJ</th><th class="num">Volume (L)</th><th class="num">Valor a pagar (R$)</th>{% if modo_qr %}<th title="Imagem do QR Code">QR Code</th><th title="O texto do QR Code, que se copia e cola no banco">Texto (copia e cola)</th>{% endif %}</tr>
     </thead>
     <tbody id="r-linhas"></tbody>
     <tfoot>
-      <tr><td colspan="2">TOTAL</td><td class="num" id="r-tot-qtd"></td><td class="num" id="r-tot-valor"></td>{% if modo_qr %}<td class="col-qr" id="r-tot-qr"></td>{% endif %}</tr>
+      <tr><td colspan="2">TOTAL</td><td class="num" id="r-tot-qtd"></td><td class="num" id="r-tot-valor"></td>{% if modo_qr %}<td class="col-qr" id="r-tot-qr"></td><td class="col-qr" id="r-tot-txt"></td>{% endif %}</tr>
     </tfoot>
   </table>
   <div id="alerta-capacidade"></div>
@@ -422,7 +422,7 @@
     <div class="qr-msg" id="qr-msg"></div>
     <div class="qr-atual" id="qr-atual"></div>
     <div class="qr-botoes">
-      <button type="button" class="qr-remover" id="qr-remover">Remover QR Code</button>
+      <button type="button" class="qr-remover" id="qr-remover">Remover</button>
       <button type="button" id="qr-fechar">Fechar</button>
     </div>
   </div>
@@ -450,6 +450,13 @@ const MODO_QR = {{ (modo_qr or none) | tojson }};
 const QRS = {{ qrcodes | tojson }};
 let POSTOS_QR = [];   // postos do resumo, na ordem da tela
 let qrJanela = null, qrGravando = false;
+const PARTES_QR = {
+  imagem: { titulo: "QR Code (imagem)", falta: "Copie a imagem do QR Code deste posto e cole aqui",
+            tem: "✅ Imagem anexada — cole de novo para trocar", vazio: "sem imagem" },
+  texto:  { titulo: "Texto do QR Code (copia e cola)", falta: "Copie o texto do QR Code deste posto e cole aqui",
+            tem: "✅ Texto anexado — cole de novo para trocar", vazio: "sem texto" },
+};
+let qrParte = "imagem";
 const URL_QR = "{{ url_for('logistica.menu_logistica') }}api/carregamentos/{{ cab.id_carregamento if cab else 0 }}/qrcode/";
 
 const TRAVADO = FECHADO || SO_LEITURA;
@@ -1062,35 +1069,64 @@ if (ID_CARREGAMENTO && /\/fechar$/.test(location.pathname))
   history.replaceState(null, "", "{{ url_for('logistica.carregamentos') }}/" + ID_CARREGAMENTO);
 
 // ---------- QR Code por posto ----------
-function celulaQr(posto) {
-  if (!MODO_QR) return "";
-  const cod = String(posto.cod), tem = !!QRS[cod], nome = esc(posto.nome);
+// Duas colunas: a IMAGEM do QR Code e o TEXTO (copia e cola). Cada uma abre a
+// janela só da sua parte: cola, mostra e remove só ela.
+
+function temParte(cod, parte) { const q = QRS[cod]; return !!(q && q[parte]); }
+
+function celulaQrParte(cod, nome, parte) {
+  const tem = temParte(cod, parte), P = PARTES_QR[parte];
   let botao;
   if (MODO_QR === "anexar") {
-    if (tem) botao = `<button type="button" class="btn-qr tem" onclick="abrirQr('${cod}')">✅ Anexado</button>`;
-    else if (FECHADO) botao = `<button type="button" class="btn-qr" onclick="abrirQr('${cod}')">📎 Anexar</button>`;
-    else botao = `<button type="button" class="btn-qr" disabled title="Feche o carregamento antes de anexar o QR Code">aberto</button>`;
+    if (tem) botao = `<button type="button" class="btn-qr tem" onclick="abrirQr('${cod}','${parte}')">✅ Anexado</button>`;
+    else if (FECHADO) botao = `<button type="button" class="btn-qr" onclick="abrirQr('${cod}','${parte}')">📎 Anexar</button>`;
+    else botao = `<button type="button" class="btn-qr" disabled title="Feche o carregamento antes de anexar">aberto</button>`;
+  } else if (!tem) {
+    botao = `<button type="button" class="btn-qr" disabled>${P.vazio}</button>`;
+  } else if (parte === "texto") {
+    botao = `<button type="button" class="btn-qr tem" onclick="copiarTextoQr('${cod}', this)" title="Copia o texto para colar no banco">📋 Copiar</button>
+             <button type="button" class="btn-qr" onclick="abrirQr('${cod}','texto')">👁</button>`;
   } else {
-    botao = tem ? `<button type="button" class="btn-qr tem" onclick="abrirQr('${cod}')">👁 Ver</button>`
-                : `<button type="button" class="btn-qr" disabled>sem QR</button>`;
+    botao = `<button type="button" class="btn-qr tem" onclick="abrirQr('${cod}','imagem')">👁 Ver</button>`;
   }
-  return `<td class="col-qr" data-posto="${cod}" data-nome="${nome}">${botao}</td>`;
+  return `<td class="col-qr" data-posto="${cod}" data-nome="${nome}" data-parte="${parte}">${botao}</td>`;
+}
+
+function celulaQr(posto) {
+  if (!MODO_QR) return "";
+  const cod = String(posto.cod), nome = esc(posto.nome);
+  return celulaQrParte(cod, nome, "imagem") + celulaQrParte(cod, nome, "texto");
+}
+
+async function copiarTexto(texto) {
+  try { await navigator.clipboard.writeText(texto); return true; }
+  catch (e) {
+    const ta = document.createElement("textarea"); ta.value = texto; document.body.appendChild(ta);
+    ta.select(); const ok = document.execCommand("copy"); ta.remove(); return ok;
+  }
+}
+async function copiarTextoQr(cod, botao) {
+  const q = QRS[cod];
+  if (!q || !q.texto) return;
+  const ok = await copiarTexto(q.texto);
+  const antes = botao.textContent;
+  botao.textContent = ok ? "✔ Copiado" : "não copiou";
+  setTimeout(() => { botao.textContent = antes; }, 1800);
 }
 
 function desenharQrs(postos) {
   POSTOS_QR = postos;
-  const com = postos.filter(p => QRS[String(p.cod)]);
-  const tot = document.getElementById("r-tot-qr");
-  if (tot) tot.textContent = com.length + "/" + postos.length;
+  const tot = document.getElementById("r-tot-qr"), totT = document.getElementById("r-tot-txt");
+  if (tot) tot.textContent = postos.filter(p => temParte(String(p.cod), "imagem")).length + "/" + postos.length;
+  if (totT) totT.textContent = postos.filter(p => temParte(String(p.cod), "texto")).length + "/" + postos.length;
   const caixa = document.getElementById("qr-miniaturas");
   if (!caixa) return;
+  const com = postos.filter(p => temParte(String(p.cod), "imagem"));
   if (!com.length) { caixa.innerHTML = ""; return; }
   caixa.innerHTML = '<div class="tit-mini">QR Codes por posto</div>' + com.map(p => {
     const q = QRS[String(p.cod)];
-    const conteudo = q.imagem ? `<img src="${esc(q.imagem)}" alt="QR Code ${esc(p.nome)}">`
-                              : '<span class="so-texto">📋 só o texto<br>(copia e cola)</span>';
-    return `<div class="qr-mini" onclick="abrirQr('${p.cod}')" title="${esc(p.nome)} — clique para ampliar">
-              <div class="nome">${esc(p.nome)}</div><div class="quadro">${conteudo}</div></div>`;
+    return `<div class="qr-mini" onclick="abrirQr('${p.cod}','imagem')" title="${esc(p.nome)} — clique para ampliar">
+              <div class="nome">${esc(p.nome)}</div><div class="quadro"><img src="${esc(q.imagem)}" alt="QR Code ${esc(p.nome)}"></div></div>`;
   }).join("");
 }
 
@@ -1099,37 +1135,38 @@ function nomePosto(cod) { const p = POSTOS_QR.find(x => String(x.cod) === cod); 
 function podeAnexar() { return MODO_QR === "anexar" && FECHADO; }
 
 function desenharJanelaQr() {
-  const cod = qrJanela, q = QRS[cod], editavel = podeAnexar();
-  document.getElementById("qr-titulo").textContent = "QR Code — " + nomePosto(cod);
+  const cod = qrJanela, q = QRS[cod], editavel = podeAnexar(), P = PARTES_QR[qrParte];
+  const tem = temParte(cod, qrParte);
+  document.getElementById("qr-titulo").textContent = P.titulo + " — " + nomePosto(cod);
   const zona = document.getElementById("qr-colar");
   zona.style.display = editavel ? "" : "none";
-  zona.classList.toggle("ok", !!q);
-  zona.querySelector(".grande").textContent = q ? "✅ QR Code anexado — cole de novo para trocar" : "Copie o QR Code deste posto e cole aqui";
-  document.getElementById("qr-remover").style.visibility = editavel && q ? "visible" : "hidden";
+  zona.classList.toggle("ok", tem);
+  zona.querySelector(".grande").textContent = tem ? P.tem : P.falta;
+  document.getElementById("qr-remover").style.visibility = editavel && tem ? "visible" : "hidden";
   const atual = document.getElementById("qr-atual");
   atual.innerHTML = "";
-  if (!q) return;
-  if (q.imagem) {
+  if (!tem) return;
+  if (qrParte === "imagem") {
     const a = document.createElement("a"); a.href = q.imagem; a.target = "_blank"; a.title = "Abrir em tamanho real";
     const img = document.createElement("img"); img.src = q.imagem; img.alt = "QR Code";
     a.appendChild(img); atual.appendChild(a);
-  }
-  if (q.texto) {
+  } else {
     const ta = document.createElement("textarea"); ta.readOnly = true; ta.value = q.texto; atual.appendChild(ta);
     const b = document.createElement("button"); b.type = "button"; b.className = "qr-copiar"; b.textContent = "Copiar texto";
     b.onclick = async () => {
-      try { await navigator.clipboard.writeText(q.texto); } catch (e) { ta.select(); document.execCommand("copy"); }
-      qrMsg("Texto copiado — cole no sistema de pagamento.", "ok");
+      qrMsg(await copiarTexto(q.texto) ? "Texto copiado — cole no sistema de pagamento." : "Não foi possível copiar.",
+            "ok");
     };
     atual.appendChild(b);
   }
   const quem = document.createElement("div"); quem.className = "qr-quem";
-  quem.textContent = "Colado" + (q.quando ? " em " + q.quando : "") + (q.nome ? " · " + q.nome : "");
+  quem.textContent = "Última alteração" + (q.quando ? " em " + q.quando : "") + (q.nome ? " · " + q.nome : "");
   atual.appendChild(quem);
 }
 
-function abrirQr(cod) {
+function abrirQr(cod, parte) {
   qrJanela = String(cod);
+  qrParte = parte === "texto" ? "texto" : "imagem";
   qrMsg("");
   desenharJanelaQr();
   document.getElementById("qr-fundo").classList.add("aberto");
@@ -1139,27 +1176,32 @@ function fecharQr() { document.getElementById("qr-fundo").classList.remove("aber
 
 function redesenharResumoQr() {
   document.querySelectorAll("#r-linhas td.col-qr").forEach(td => {
-    td.outerHTML = celulaQr({ cod: td.dataset.posto, nome: td.dataset.nome });
+    td.outerHTML = celulaQrParte(td.dataset.posto, td.dataset.nome, td.dataset.parte);
   });
   desenharQrs(POSTOS_QR);
 }
 
+// grava só a parte da janela: na coluna da imagem o texto colado é ignorado, e vice-versa
 async function enviarQr(imagem, texto) {
   if (!qrJanela || qrGravando || !podeAnexar()) return;
   texto = (texto || "").trim();
-  if (!imagem && !texto) { qrMsg("A área de transferência não tem imagem nem texto.", "erro"); return; }
   const fd = new FormData();
-  if (imagem) fd.append("imagem", imagem, "colado");
-  if (texto) fd.append("texto", texto);
-  const cod = qrJanela;
+  if (qrParte === "imagem") {
+    if (!imagem) { qrMsg("A área de transferência não tem imagem. Copie a imagem do QR Code.", "erro"); return; }
+    fd.append("imagem", imagem, "colado");
+  } else {
+    if (!texto) { qrMsg("A área de transferência não tem texto. Copie o código copia e cola.", "erro"); return; }
+    fd.append("texto", texto);
+  }
+  const cod = qrJanela, parte = qrParte;
   qrGravando = true; qrMsg("Gravando…");
   try {
     const r = await fetch(URL_QR + cod, { method: "POST", body: fd, headers: { "X-Requested-With": "XMLHttpRequest" } });
     const d = await r.json();
-    if (!d.ok) throw new Error(d.erro || "Não foi possível gravar o QR Code.");
+    if (!d.ok) throw new Error(d.erro || "Não foi possível gravar.");
     QRS[cod] = d.qr;
     redesenharResumoQr();
-    if (qrJanela === cod) { desenharJanelaQr(); qrMsg("QR Code gravado.", "ok"); }
+    if (qrJanela === cod && qrParte === parte) { desenharJanelaQr(); qrMsg(parte === "imagem" ? "Imagem gravada." : "Texto gravado.", "ok"); }
   } catch (e) { if (qrJanela === cod) qrMsg(e.message, "erro"); }
   finally { qrGravando = false; }
 }
@@ -1189,15 +1231,16 @@ if (MODO_QR) {
     } catch (e) { qrMsg("O navegador não liberou a área de transferência: use Ctrl+V / ⌘V.", "erro"); }
   });
   document.getElementById("qr-remover").addEventListener("click", async () => {
-    const cod = qrJanela;
-    if (!cod || !await confirmarGlobal("Remover o QR Code de " + nomePosto(cod) + "?")) return;
+    const cod = qrJanela, parte = qrParte;
+    const oque = parte === "imagem" ? "a imagem do QR Code" : "o texto do QR Code";
+    if (!cod || !await confirmarGlobal("Remover " + oque + " de " + nomePosto(cod) + "?")) return;
     try {
-      const r = await fetch(URL_QR + cod, { method: "DELETE", headers: { "X-Requested-With": "XMLHttpRequest" } });
+      const r = await fetch(URL_QR + cod + "?parte=" + parte, { method: "DELETE", headers: { "X-Requested-With": "XMLHttpRequest" } });
       const d = await r.json();
       if (!d.ok) throw new Error(d.erro || "Não foi possível remover.");
-      delete QRS[cod];
+      if (d.qr) QRS[cod] = d.qr; else delete QRS[cod];
       redesenharResumoQr();
-      if (qrJanela === cod) { desenharJanelaQr(); qrMsg("QR Code removido.", "ok"); }
+      if (qrJanela === cod) { desenharJanelaQr(); qrMsg(parte === "imagem" ? "Imagem removida." : "Texto removido.", "ok"); }
     } catch (e) { qrMsg(e.message, "erro"); }
   });
   document.getElementById("qr-fechar").addEventListener("click", fecharQr);

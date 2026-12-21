@@ -1391,9 +1391,13 @@ def _qrcode_filial_json(r):
 @permissao_obrigatoria("LOGISTICA", "ACOMPANHAR_CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
 def qrcode_carregamento_filial(id_carregamento, cod_filial):
     """POST: grava a imagem (arquivo `imagem`) e/ou o texto (`texto`) colados
-    para um posto do carregamento. DELETE: tira o QR Code desse posto."""
+    para um posto do carregamento. DELETE: tira o QR Code desse posto; com
+    ?parte=imagem ou ?parte=texto, só aquela parte (as duas colunas da tela)."""
     cod_empresa = _empresa()
     remover = request.method == "DELETE"
+    parte = (request.args.get("parte") or "").strip().lower()
+    if remover and parte not in ("", "imagem", "texto"):
+        return {"ok": False, "erro": "Parte inválida."}, 400
     texto = None
     dados = None
     extensao = None
@@ -1435,12 +1439,26 @@ def qrcode_carregamento_filial(id_carregamento, cod_filial):
             conn.rollback()
             return {"ok": False, "erro": "Carregamento não encontrado."}, 404
         cur.execute("""
-            SELECT imagem FROM logistica_carregamentos_qrcodes
+            SELECT imagem, texto FROM logistica_carregamentos_qrcodes
             WHERE id_carregamento = %s AND cod_filial = %s
         """, (id_carregamento, cod_filial))
         atual = cur.fetchone()
 
-        if remover:
+        # tirar uma parte só: a outra fica; sem nenhuma das duas, a linha sai
+        fica_outra = atual and ((parte == "imagem" and atual["texto"]) or
+                                (parte == "texto" and atual["imagem"]))
+        if remover and fica_outra:
+            cur.execute(f"""
+                UPDATE logistica_carregamentos_qrcodes
+                SET {"imagem" if parte == "imagem" else "texto"} = NULL,
+                    id_usuario = %s, nome_usuario = %s, atualizado_em = NOW()
+                WHERE id_carregamento = %s AND cod_filial = %s
+                RETURNING texto, imagem, atualizado_em, nome_usuario
+            """, (session.get("id_usuario"), session.get("nome_usuario", ""), id_carregamento, cod_filial))
+            linha = cur.fetchone()
+            if parte == "imagem":
+                apagar_depois = atual["imagem"]
+        elif remover:
             if atual:
                 cur.execute("""
                     DELETE FROM logistica_carregamentos_qrcodes
