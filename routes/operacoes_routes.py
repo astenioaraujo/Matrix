@@ -6127,24 +6127,75 @@ def consultar_emprestimos():
 
     if mes_sel < 1 or mes_sel > 12:
         mes_sel = hoje.month
+    if ano_sel < 2000 or ano_sel > 2100:
+        ano_sel = hoje.year
 
-    data_ini = date(ano_sel, mes_sel, 1)
+    mes_ini = date(ano_sel, mes_sel, 1)
 
     if mes_sel == 12:
-        data_fim = date(ano_sel + 1, 1, 1)
+        mes_fim = date(ano_sel + 1, 1, 1)
     else:
-        data_fim = date(ano_sel, mes_sel + 1, 1)
+        mes_fim = date(ano_sel, mes_sel + 1, 1)
+
+    # Período por datas (de/ate), escolhido nos campos abaixo do mês/ano. Só
+    # vale com periodo=1: os campos vêm sempre preenchidos com o mês, e sem a
+    # marca qualquer troca de filtro viraria período sem o usuário pedir.
+    # Mexer no mês/ano ou nas setas volta ao mês. Datas invertidas são
+    # trocadas; teto de 400 dias.
+    periodo_de = periodo_ate = None
+    if request.args.get("periodo") == "1":
+        try:
+            periodo_de = date.fromisoformat((request.args.get("de") or "").strip())
+            periodo_ate = date.fromisoformat((request.args.get("ate") or "").strip())
+        except ValueError:
+            periodo_de = periodo_ate = None
+        if periodo_de and periodo_ate:
+            if periodo_de > periodo_ate:
+                periodo_de, periodo_ate = periodo_ate, periodo_de
+            if (periodo_ate - periodo_de).days > 400:
+                periodo_ate = periodo_de + timedelta(days=400)
+
+    periodo_ativo = bool(periodo_de and periodo_ate)
+
+    if periodo_ativo:
+        data_ini = periodo_de
+        data_fim = periodo_ate + timedelta(days=1)
+    else:
+        data_ini, data_fim = mes_ini, mes_fim
 
     filial_sel_txt = (request.args.get("cod_filial") or "").strip()
     filial_sel = int(filial_sel_txt) if filial_sel_txt.isdigit() else None
+
+    # Setas ← →: mês a mês (o ano acompanha na virada), mantendo a filial e
+    # saindo do período por datas.
+    def _url_mes(ano, mes):
+        args = {"ano": ano, "mes": mes}
+        if filial_sel is not None:
+            args["cod_filial"] = filial_sel
+        return url_for("operacoes.consultar_emprestimos", **args)
+
+    ant_ano, ant_mes = (ano_sel - 1, 12) if mes_sel == 1 else (ano_sel, mes_sel - 1)
+    prox_ano, prox_mes = (ano_sel + 1, 1) if mes_sel == 12 else (ano_sel, mes_sel + 1)
+    url_anterior = _url_mes(ant_ano, ant_mes)
+    url_proximo = _url_mes(prox_ano, prox_mes)
+    url_limpar_periodo = _url_mes(ano_sel, mes_sel)
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
 
     linhas = []
     filiais = []
+    anos_opcoes = []
 
     try:
+        cur.execute("""
+            SELECT MIN(EXTRACT(YEAR FROM data_descarrego))::int AS primeiro
+            FROM descarregos_combustiveis
+            WHERE cod_empresa = %s
+        """, (cod_empresa,))
+        primeiro_ano = (cur.fetchone() or {}).get("primeiro") or hoje.year
+        anos_opcoes = sorted(set(range(primeiro_ano, hoje.year + 1)) | {ano_sel})
+
         if tipo_global == "superusuario":
             cur.execute("""
                 SELECT cod_filial, nome_filial
@@ -6286,9 +6337,16 @@ def consultar_emprestimos():
         nome_empresa=nome_empresa,
         ano_sel=ano_sel,
         mes_sel=mes_sel,
+        anos_opcoes=anos_opcoes or [ano_sel],
         filial_sel=filial_sel,
         filiais=filiais,
         linhas=linhas,
+        periodo_ativo=periodo_ativo,
+        campo_de=(periodo_de if periodo_ativo else mes_ini),
+        campo_ate=(periodo_ate if periodo_ativo else mes_fim - timedelta(days=1)),
+        url_anterior=url_anterior,
+        url_proximo=url_proximo,
+        url_limpar_periodo=url_limpar_periodo,
         url_voltar=url_for("operacoes.menu_emprestimos"),
         texto_voltar="← Voltar",
     )

@@ -53,6 +53,24 @@
   .sem-dados { font-weight: 700; color: #666; margin-top: 12px; }
 
   .coligada { color: #6a1b9a; font-weight: 700; }
+
+  /* Mesmas setas do matricial. */
+  .btn-mes-nav {
+    width: 38px; height: 38px; box-sizing: border-box; border: 1px solid #c7c7c7; border-radius: 9px;
+    background: #c8e6c9; color: #111; font-size: 18px; font-weight: 900;
+    display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+  }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+
+  .bloco-mes { display: flex; gap: 10px; align-items: end; }
+
+  /* Período por datas, logo abaixo do mês/ano. */
+  .linha-periodo { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; margin: -6px 0 20px; }
+  .linha-periodo input[type="date"] { width: 160px; }
+  .periodo-aviso { font-size: 13px; font-weight: 700; color: #1565c0; align-self: center; }
+  /* Com o período por datas valendo, o mês/ano fica apagado. */
+  .mes-apagado { opacity: .35; }
+  .periodo-vale input[type="date"] { border-color: #1565c0; background: #eef5ff; font-weight: 700; }
 </style>
 
 <div class="pagina-titulo">Consultar Empréstimos</div>
@@ -63,28 +81,38 @@
 
 <div class="painel">
 
-  <form method="get">
+  <form method="get" id="formFiltro">
     <div class="linha-filtro">
 
-      <div>
-        <label>Mês</label>
-        <select name="mes">
-          {% for m in range(1, 13) %}
-            <option value="{{ m }}" {% if mes_sel == m %}selected{% endif %}>
-              {{ "%02d"|format(m) }}
-            </option>
-          {% endfor %}
-        </select>
-      </div>
+      <div class="bloco-mes {{ 'mes-apagado' if periodo_ativo }}" id="blocoMes">
+        <a class="btn-mes-nav" href="{{ url_anterior }}" title="Mês anterior">←</a>
 
-      <div>
-        <label>Ano</label>
-        <input type="number" name="ano" value="{{ ano_sel }}" style="width: 100px;">
+        <div>
+          <label for="mes">Mês</label>
+          <select id="mes" name="mes" onchange="voltarAoMes()">
+            {% for m in range(1, 13) %}
+              <option value="{{ m }}" {% if mes_sel == m %}selected{% endif %}>
+                {{ "%02d"|format(m) }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div>
+          <label for="ano">Ano</label>
+          <select id="ano" name="ano" onchange="voltarAoMes()">
+            {% for a in anos_opcoes %}
+              <option value="{{ a }}" {% if ano_sel == a %}selected{% endif %}>{{ a }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <a class="btn-mes-nav" href="{{ url_proximo }}" title="Próximo mês">→</a>
       </div>
 
       <div>
         <label>Filial</label>
-        <select name="cod_filial">
+        <select name="cod_filial" onchange="this.form.submit()">
           <option value="">Todas</option>
           {% for f in filiais %}
             <option value="{{ f.cod_filial }}" {% if filial_sel|string == f.cod_filial|string %}selected{% endif %}>
@@ -100,6 +128,25 @@
         Limpar
       </a>
 
+    </div>
+
+    <div class="linha-periodo {{ 'periodo-vale' if periodo_ativo }}" id="linhaPeriodo">
+      <input type="hidden" name="periodo" id="periodo" value="{{ '1' if periodo_ativo }}">
+      <div>
+        <label for="de">Data inicial</label>
+        <input type="date" id="de" name="de" value="{{ campo_de.isoformat() }}" onchange="mudouDataInicial()">
+      </div>
+      <div>
+        <label for="ate">Data final</label>
+        <input type="date" id="ate" name="ate" value="{{ campo_ate.isoformat() }}" onchange="mudouDataFinal()">
+      </div>
+      {% if periodo_ativo %}
+        <a class="btn btn-limpar" href="{{ url_limpar_periodo }}" title="Tirar o período e voltar ao mês">Voltar ao mês</a>
+        <span class="periodo-aviso">
+          {% if campo_de == campo_ate %}Dia {{ campo_de.strftime('%d/%m/%Y') }}
+          {% else %}Período de {{ campo_de.strftime('%d/%m/%Y') }} a {{ campo_ate.strftime('%d/%m/%Y') }}{% endif %}
+        </span>
+      {% endif %}
     </div>
   </form>
 
@@ -152,5 +199,40 @@
   {% endif %}
 
 </div>
+
+<script>
+  // Data completa? Enquanto o ano está sendo digitado o campo passa por
+  // 0002, 0020, 0202… — não filtra por esses.
+  function dataCompleta(valor) {
+    const ano = parseInt((valor || "").slice(0, 4), 10);
+    return ano >= 2000 && ano <= 2100;
+  }
+  function filtrarPeriodo() {
+    document.getElementById("periodo").value = "1";
+    document.getElementById("blocoMes").classList.add("mes-apagado");
+    document.getElementById("linhaPeriodo").classList.add("periodo-vale");
+    document.getElementById("formFiltro").submit();
+  }
+  // Data inicial: a final passa a ser ela (um dia só) e já filtra.
+  function mudouDataInicial() {
+    const de = document.getElementById("de");
+    if (!dataCompleta(de.value)) return;
+    document.getElementById("ate").value = de.value;
+    filtrarPeriodo();
+  }
+  // Data final: filtra o período entre as duas.
+  function mudouDataFinal() {
+    const de = document.getElementById("de");
+    const ate = document.getElementById("ate");
+    if (!dataCompleta(ate.value)) return;
+    if (!dataCompleta(de.value)) de.value = ate.value;
+    filtrarPeriodo();
+  }
+  // Mexer no mês ou no ano tira o período por datas.
+  function voltarAoMes() {
+    document.getElementById("periodo").value = "";
+    document.getElementById("formFiltro").submit();
+  }
+</script>
 
 {% endblock %}

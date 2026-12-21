@@ -106,6 +106,8 @@
                  background: #c8e6c9; color: #111; font-size: 18px; font-weight: 900; display: inline-flex;
                  align-items: center; justify-content: center; text-decoration: none; }
   .btn-mes-nav:hover { background: #a5d6a7; }
+  .pago-tag { display: block; font-size: 11px; font-weight: 800; color: #1e6b34; margin-top: 2px; }
+  .falta-tag { display: block; font-size: 11px; font-weight: 700; color: #9f2f2f; margin-top: 2px; }
   .pago-chk { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 700;
               color: #1e6b34; margin-left: 6px; cursor: pointer; }
   .pago-chk input { width: 16px; height: 16px; cursor: pointer; }
@@ -218,7 +220,7 @@
         <th>Estágio</th>
         <th title="Postos com a imagem do QR Code / postos do carregamento">QR Code</th>
         <th title="Postos com o texto copia e cola / postos do carregamento">Texto</th>
-        <th title="Comprovante colado ou pagamento forçado = pago">Pagamento</th>
+        <th title="Postos com comprovante de pagamento / postos do carregamento — cole abrindo o carregamento">Comprovantes</th>
         <th>Data do pedido</th>
         <th>Carregamento</th>
         <th>Distribuidora</th>
@@ -254,10 +256,11 @@
           <span class="qr-conta {% if c.qtd_postos and qtd >= c.qtd_postos %}completo{% elif qtd %}parcial{% endif %}">{{ qtd }}/{{ c.qtd_postos }}</span>
         </td>
         {% endfor %}
-        <td class="col-qr" onclick="event.stopPropagation()">
-          <button type="button" class="btn-qr" data-tipo="pag" data-id="{{ c.id_carregamento }}"
-                  data-numero="{{ c.numero }}" data-fechado="{{ 1 if c.situacao == 'FECHADO' else 0 }}"></button>
-          <label class="pago-chk"><input type="checkbox" class="chk-pago" data-id="{{ c.id_carregamento }}"> Pago</label>
+        {% set falta_comp = c.qtd_postos - c.qtd_comp %}
+        <td class="col-qr" title="{% if falta_comp > 0 %}Falta{{ 'm' if falta_comp > 1 }} {{ falta_comp }} comprovante{{ 's' if falta_comp > 1 }}{% else %}Todos os comprovantes anexados{% endif %} — cole abrindo o carregamento">
+          <span class="qr-conta {% if c.qtd_postos and c.qtd_comp >= c.qtd_postos %}completo{% elif c.qtd_comp %}parcial{% endif %}">{{ c.qtd_comp }}/{{ c.qtd_postos }}</span>
+          {% if c.pago %}<span class="pago-tag">{{ 'pago s/ comprovante' if c.pago_forcado and c.qtd_comp < c.qtd_postos else 'pago' }}</span>
+          {% elif c.qtd_postos %}<span class="falta-tag">falta{{ 'm' if falta_comp > 1 }} {{ falta_comp }}</span>{% endif %}
         </td>
         <td>{{ c.data_pedido.strftime('%d/%m/%Y') }}</td>
         <td>{{ c.data_carregamento.strftime('%d/%m/%Y') if c.data_carregamento else '—' }}</td>
@@ -365,253 +368,5 @@ document.querySelectorAll("select.estagio").forEach(sel => {
 });
 </script>
 {% endif %}
-
-<div class="qr-fundo" id="qr-fundo">
-  <div class="qr-janela" role="dialog" aria-modal="true">
-    <h3 id="qr-titulo"></h3>
-    <div class="qr-colar" id="qr-colar" tabindex="0">
-      <span class="grande"></span>
-      <span id="qr-instrucao"></span>
-      <br><button type="button" id="qr-btn-colar">📋 Colar da área de transferência</button>
-    </div>
-    <div class="qr-msg" id="qr-msg"></div>
-    <div class="qr-atual" id="qr-atual"></div>
-    <div class="qr-botoes">
-      <button type="button" class="qr-remover" id="qr-remover"></button>
-      <button type="button" id="qr-fechar">Fechar</button>
-    </div>
-  </div>
-</div>
-
-<script>
-const MODO = "{{ modo }}";
-const DADOS = {{ dados | tojson }};
-const URL_API = "{{ url_for('logistica.menu_logistica') }}api/carregamentos/";
-// janela do comprovante de pagamento (cola-se em Pagar; o QR Code fica na tela do carregamento, por posto)
-const TIPOS = {
-  pag: {
-    titulo: "Pagamento do carregamento nº ", rota: "/pagamento", texto: false, editavel: MODO === "pagar",
-    colar: "Copie o comprovante e cole aqui", instrucao: "Imagem do comprovante: <strong>Ctrl+V</strong> / <strong>⌘V</strong>",
-    trocar: "✅ Pago — cole de novo para trocar o comprovante", gravado: "Comprovante gravado — carregamento pago.",
-    remover: "Desfazer pagamento", vazio: "Em aberto: nenhum comprovante.",
-  },
-};
-let janela = null;   // { tipo, id, numero, botao }
-let gravando = false;
-
-function rotuloBotao(b) {
-  const id = b.dataset.id, tipo = b.dataset.tipo, d = DADOS[id][tipo], fechado = b.dataset.fechado === "1";
-  b.className = "btn-qr";
-  b.disabled = false;
-  b.title = "";
-  // botão = o comprovante; o checkbox ao lado é o "pago"
-  {
-    if (d && d.imagem) { b.classList.add("tem"); b.textContent = "🧾 Comprovante"; }
-    else if (MODO === "pagar" && fechado) b.textContent = "📎 Comprovante";
-    else if (MODO === "pagar") { b.textContent = "aberto"; b.disabled = true; b.title = "Feche o carregamento antes de pagar"; }
-    else { b.textContent = "sem comprovante"; b.disabled = true; }
-    const chk = b.parentElement.querySelector(".chk-pago");
-    chk.checked = !!d;
-    chk.disabled = MODO !== "pagar" || !fechado || !!(d && d.imagem);
-    chk.title = d && d.imagem ? "Pago: tem comprovante (para desmarcar, desfaça o pagamento no comprovante)"
-              : MODO !== "pagar" ? (d ? "Pago" : "Em aberto")
-              : !fechado ? "Feche o carregamento antes de pagar"
-              : d ? "Marcado como pago sem comprovante — desmarque para voltar a em aberto"
-              : "Marque para considerar pago, mesmo sem comprovante";
-  }
-}
-document.querySelectorAll(".btn-qr").forEach(b => { rotuloBotao(b); b.addEventListener("click", () => abrir(b)); });
-
-// checkbox Pago: marcar = pago sem comprovante; desmarcar = volta a em aberto
-document.querySelectorAll(".chk-pago").forEach(chk => chk.addEventListener("change", async () => {
-  const botao = chk.parentElement.parentElement.querySelector('.btn-qr[data-tipo="pag"]');
-  const alvo = { tipo: "pag", id: botao.dataset.id, numero: botao.dataset.numero, botao };
-  const erro = document.getElementById("erro-estagio");
-  erro.style.display = "none";
-  if (!chk.checked && !await confirmarGlobal("Desmarcar o pagamento do carregamento nº " + alvo.numero + "? Ele volta a ficar em aberto (o estágio não muda).")) {
-    chk.checked = true;
-    return;
-  }
-  chk.disabled = true;
-  try {
-    if (chk.checked) {
-      const fd = new FormData();
-      fd.append("forcar", "1");
-      await chamar(alvo, "POST", fd);
-    } else {
-      await chamar(alvo, "DELETE", null);
-    }
-  } catch (e) {
-    erro.textContent = e.message;
-    erro.style.display = "";
-  }
-  rotuloBotao(botao);
-}));
-
-function msg(texto, tipo) {
-  const m = document.getElementById("qr-msg");
-  m.textContent = texto || "";
-  m.className = "qr-msg" + (tipo ? " " + tipo : "");
-}
-
-function podeEditar(j) {
-  return TIPOS[j.tipo].editavel && j.botao.dataset.fechado === "1";
-}
-
-function desenhar() {
-  const cfg = Object.assign({}, TIPOS[janela.tipo], { editavel: podeEditar(janela) });
-  const d = DADOS[janela.id][janela.tipo];
-  const atual = document.getElementById("qr-atual"), zona = document.getElementById("qr-colar");
-  document.getElementById("qr-titulo").textContent = cfg.titulo + janela.numero;
-  zona.style.display = cfg.editavel ? "" : "none";
-  zona.classList.toggle("ok", !!d);
-  zona.querySelector(".grande").textContent = d ? cfg.trocar : cfg.colar;
-  document.getElementById("qr-instrucao").innerHTML = cfg.instrucao;
-  const rem = document.getElementById("qr-remover");
-  rem.textContent = cfg.remover;
-  rem.style.visibility = cfg.editavel && d ? "visible" : "hidden";
-  atual.innerHTML = "";
-  if (!d) {
-    if (!cfg.editavel) atual.innerHTML = '<div class="qr-vazio">' + cfg.vazio + "</div>";
-    return;
-  }
-  if (d.forcado) {
-    const f = document.createElement("div");
-    f.className = "qr-aviso-forcado";
-    f.textContent = "Marcado como pago sem comprovante" + (cfg.editavel ? " — cole o comprovante quando tiver" : "");
-    atual.appendChild(f);
-  }
-  if (d.imagem) {
-    const a = document.createElement("a");
-    a.href = d.imagem; a.target = "_blank"; a.title = "Abrir em tamanho real";
-    const img = document.createElement("img");
-    img.src = d.imagem; img.alt = "Comprovante";
-    a.appendChild(img); atual.appendChild(a);
-  }
-  if (d.texto) {
-    const ta = document.createElement("textarea");
-    ta.readOnly = true; ta.value = d.texto;
-    atual.appendChild(ta);
-    const b = document.createElement("button");
-    b.type = "button"; b.className = "qr-copiar"; b.textContent = "Copiar texto";
-    b.onclick = async () => {
-      try { await navigator.clipboard.writeText(d.texto); }
-      catch (e) { ta.select(); document.execCommand("copy"); }
-      msg("Texto copiado — cole no sistema de pagamento.", "ok");
-    };
-    atual.appendChild(b);
-  }
-  const q = document.createElement("div");
-  q.className = "qr-quem";
-  q.textContent = "Pago" + (d.quando ? " em " + d.quando : "") + (d.nome ? " · " + d.nome : "");
-  atual.appendChild(q);
-}
-
-function abrir(botao) {
-  janela = { tipo: botao.dataset.tipo, id: botao.dataset.id, numero: botao.dataset.numero, botao };
-  msg("");
-  desenhar();
-  document.getElementById("qr-fundo").classList.add("aberto");
-  document.getElementById("qr-colar").focus();
-}
-
-function fechar() {
-  document.getElementById("qr-fundo").classList.remove("aberto");
-  janela = null;
-}
-
-async function chamar(alvo, metodo, corpo) {
-  const r = await fetch(URL_API + alvo.id + TIPOS[alvo.tipo].rota, {
-    method: metodo, body: corpo, headers: { "X-Requested-With": "XMLHttpRequest" },
-  });
-  const d = await r.json();
-  if (!d.ok) throw new Error(d.erro || "Não foi possível gravar.");
-  DADOS[alvo.id][alvo.tipo] = d.pag;
-  if (d.estagio) {
-    const e = document.getElementById("est-" + alvo.id);
-    if (e) e.textContent = d.estagio + " · " + d.nome_estagio;
-    if (d.quando) {
-      const quem = document.getElementById("quem-" + alvo.id);
-      if (quem) { quem.classList.remove("sem"); quem.textContent = (d.nome || "—") + " em " + d.curto; }
-      if (typeof acrescentarHistorico === "function") acrescentarHistorico(alvo.id, d);
-    }
-  }
-  rotuloBotao(alvo.botao);
-  if (janela === alvo) desenhar();
-  return d;
-}
-
-async function enviar(imagem, texto) {
-  if (!janela || gravando || !podeEditar(janela)) return;
-  const cfg = TIPOS[janela.tipo];
-  texto = cfg.texto ? (texto || "").trim() : "";
-  if (!imagem && !texto) {
-    msg(cfg.texto ? "A área de transferência não tem imagem nem texto." : "A área de transferência não tem imagem: copie a imagem do comprovante.", "erro");
-    return;
-  }
-  const fd = new FormData();
-  if (imagem) fd.append("imagem", imagem, "colado");
-  if (texto) fd.append("texto", texto);
-  gravando = true;
-  msg("Gravando…");
-  const alvo = janela;
-  try {
-    await chamar(alvo, "POST", fd);
-    if (janela === alvo) msg(cfg.gravado, "ok");
-  } catch (e) {
-    if (janela === alvo) msg(e.message, "erro");
-  } finally {
-    gravando = false;
-  }
-}
-
-// Ctrl+V / ⌘V em qualquer lugar com a janela aberta
-document.addEventListener("paste", ev => {
-  if (!janela || !podeEditar(janela)) return;
-  ev.preventDefault();
-  const dados = ev.clipboardData;
-  let imagem = null;
-  for (const item of dados.items) {
-    if (item.kind === "file" && item.type.startsWith("image/")) { imagem = item.getAsFile(); break; }
-  }
-  enviar(imagem, dados.getData("text/plain"));
-});
-
-// botão: lê a área de transferência pela API do navegador
-document.getElementById("qr-btn-colar").addEventListener("click", async () => {
-  if (!navigator.clipboard) { msg("Este navegador não deixa ler a área de transferência pelo botão: use Ctrl+V / ⌘V.", "erro"); return; }
-  try {
-    let imagem = null, texto = "";
-    if (navigator.clipboard.read) {
-      for (const item of await navigator.clipboard.read()) {
-        const tipoImg = item.types.find(t => t.startsWith("image/"));
-        if (tipoImg && !imagem) imagem = await item.getType(tipoImg);
-        if (item.types.includes("text/plain") && !texto) texto = await (await item.getType("text/plain")).text();
-      }
-    } else {
-      texto = await navigator.clipboard.readText();
-    }
-    enviar(imagem, texto);
-  } catch (e) {
-    msg("O navegador não liberou a área de transferência: use Ctrl+V / ⌘V.", "erro");
-  }
-});
-
-document.getElementById("qr-remover").addEventListener("click", async () => {
-  if (!janela) return;
-  const alvo = janela, cfg = TIPOS[alvo.tipo];
-  const pergunta = "Desfazer o pagamento do carregamento nº " + alvo.numero + "? Ele volta a ficar em aberto (o estágio não muda).";
-  if (!await confirmarGlobal(pergunta)) return;
-  try { await chamar(alvo, "DELETE", null); if (janela === alvo) msg("Pagamento desfeito.", "ok"); }
-  catch (e) { if (janela === alvo) msg(e.message, "erro"); }
-});
-
-document.getElementById("qr-fechar").addEventListener("click", fechar);
-document.getElementById("qr-fundo").addEventListener("click", ev => { if (ev.target.id === "qr-fundo") fechar(); });
-document.addEventListener("keydown", ev => {
-  const global = document.getElementById("modalConfirmacaoGlobal");
-  if (ev.key === "Escape" && janela && !(global && getComputedStyle(global).display !== "none")) fechar();
-});
-</script>
 
 {% endblock %}
