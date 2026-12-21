@@ -17,6 +17,8 @@ import uuid
 from collections import defaultdict
 from datetime import timedelta
 
+from services.agrupamento_filiais_service import expr_filial
+
 MODELO_ANALISE = "claude-opus-5-5"
 
 # Variação do custo médio do dia que conta como "o custo mudou de patamar";
@@ -144,10 +146,10 @@ def coletar_analise(cur, cod_empresa, data_ini, data_fim, filiais, produtos,
     ant_fim = data_ini - timedelta(days=1)
     ant_ini = ant_fim - timedelta(days=dias - 1)
 
-    cur.execute("""
+    cur.execute(f"""
         SELECT
             data,
-            cod_filial,
+            {expr_filial(cod_empresa, cur=cur)} AS cod_filial,
             descricao,
             ROUND(preco_venda, 2) AS preco_venda,
             (preco_venda > 0 AND COALESCE(custo, 0) > preco_venda * %s) AS custo_invalido,

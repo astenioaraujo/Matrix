@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 32px; font-weight: 800; margin-bottom: 8px; color: #111; }
+  .empresa { font-size: 19px; margin-bottom: 24px; color: #333; }
+
+  .bloco {
+    background: #fff;
+    border: 1px solid #d9d9d9;
+    border-radius: 10px;
+    padding: 22px;
+    max-width: 820px;
+  }
+
+  .opcao {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px 0;
+  }
+
+  .opcao input[type="checkbox"] { width: 20px; height: 20px; margin-top: 2px; }
+  .opcao-titulo { font-size: 17px; font-weight: 700; }
+  .opcao-desc { font-size: 14px; color: #555; margin-top: 4px; line-height: 1.45; }
+
+  .btn-salvar {
+    margin-top: 18px;
+    padding: 11px 26px;
+    border-radius: 8px;
+    border: none;
+    background: #1a73e8;
+    color: #fff;
+    font-weight: 700;
+    font-size: 15px;
+    cursor: pointer;
+  }
+
+  .btn-salvar:hover { filter: brightness(0.93); }
+
+  .flash {
+    padding: 10px 14px;
+    border-radius: 8px;
+    margin-bottom: 16px;
+    font-weight: 600;
+    max-width: 720px;
+  }
+
+  .flash.sucesso { background: #e6f6ec; border: 1px solid #a8dcbb; color: #1e6b34; }
+  .flash.error   { background: #fdecea; border: 1px solid #f0b3ad; color: #9f2f2f; }
+</style>
+
+<style>
+  table.agr { border-collapse: collapse; min-width: 100%; }
+  table.agr th, table.agr td { border: 1px solid #e0e0e0; padding: 7px 10px; font-size: 14px; text-align: left; }
+  table.agr th { background: #f3f3f3; }
+  table.agr tr.absorvida td { background: #fff7e0; }
+  table.agr select { padding: 5px 8px; border-radius: 6px; border: 1px solid #bbb; font-size: 14px; }
+</style>
+
+<div class="pagina-titulo">Agrupamento de Filiais</div>
+<div class="empresa"><strong>Empresa:</strong> {{ empresa_ativa }} - {{ nome_empresa }}</div>
+
+{% with mensagens = get_flashed_messages(with_categories=true) %}
+  {% for categoria, mensagem in mensagens %}
+    <div class="flash {{ categoria }}">{{ mensagem }}</div>
+  {% endfor %}
+{% endwith %}
+
+<form method="post" class="bloco">
+  <div class="opcao-desc" style="margin-bottom:14px">
+    Escolha, para cada filial, se ela aparece sozinha ou <strong>dentro de outra</strong>
+    nas telas de vendas — os números das duas somam numa coluna só, com os dois nomes
+    ("LO + LO GNV"). Nada é apagado nem regravado: desfazer é voltar a "aparece sozinha".
+  </div>
+  <table class="agr">
+    <thead><tr><th>Filial</th><th>Aparece</th></tr></thead>
+    <tbody>
+    {% for f in filiais %}
+      {% set cod = f.cod_filial|int %}
+      <tr class="{{ 'absorvida' if cod in atual }}">
+        <td>{{ cod }} - {{ f.nome_filial }}</td>
+        <td>
+          <select name="destino_{{ cod }}">
+            <option value="">sozinha</option>
+            {% for d in filiais if d.cod_filial|int != cod %}
+              <option value="{{ d.cod_filial }}" {{ 'selected' if atual.get(cod) == d.cod_filial|int }}>
+                dentro de {{ d.cod_filial }} - {{ d.nome_filial }}
+              </option>
+            {% endfor %}
+          </select>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <button type="submit" class="btn-salvar">Salvar</button>
+</form>
+
+{% endblock %}

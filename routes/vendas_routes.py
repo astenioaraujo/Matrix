@@ -32,6 +32,9 @@ from services.vendas_observacoes_service import (
 from services.vendas_ramos_service import ramos_da_empresa, ramo_do_endereco
 from services.vendas_extras_service import descarregos_das_vendas_extras
 from services.correcao_custo_vendas import corrigir_custos_irreais
+from services.agrupamento_filiais_service import (
+    expr_filial, agrupar_lista_filiais, filial_agrupada,
+)
 
 vendas_bp = Blueprint("vendas", __name__, url_prefix="/vendas")
 
@@ -987,6 +990,9 @@ def obter_periodo_padrao_consulta():
 
 
 def obter_filiais_ativas(cur, cod_empresa):
+    """Filiais ativas para as telas de vendas, já com o agrupamento
+    (Configurações → Agrupamento de Filiais): a absorvida some e o destino
+    leva os dois nomes."""
     cur.execute("""
         SELECT cod_filial, nome_filial
         FROM filiais
@@ -994,7 +1000,7 @@ def obter_filiais_ativas(cur, cod_empresa):
           AND ativo = TRUE
         ORDER BY cod_filial
     """, (cod_empresa,))
-    return cur.fetchall()
+    return agrupar_lista_filiais(cod_empresa, cur.fetchall(), cur=cur)
 
 
 def montar_grade_sintetica(filiais, registros, campo_valor):
@@ -2715,7 +2721,8 @@ def vendas_consultas():
                 cod_filial_int = None
 
             if cod_filial_int is not None:
-                cur.execute("""
+                cod_filial_int = filial_agrupada(cod_empresa, cod_filial_int, cur=cur)
+                cur.execute(f"""
                     SELECT
                         data,
                         dia_semana,
@@ -2724,7 +2731,7 @@ def vendas_consultas():
                         SUM(margem_bruta) AS mb
                     FROM vendas_diarias
                     WHERE cod_empresa = %s
-                      AND cod_filial = %s
+                      AND {expr_filial(cod_empresa, cur=cur)} = %s
                       AND data BETWEEN %s AND %s
                     GROUP BY data, dia_semana
                     ORDER BY data ASC
@@ -2898,7 +2905,8 @@ def vendas_consulta_produto():
               AND ativo = TRUE
             ORDER BY cod_filial
         """, (cod_empresa,))
-        filiais = cur.fetchall()
+        filiais = agrupar_lista_filiais(cod_empresa, cur.fetchall(), cur=cur)
+        filial_sql = expr_filial(cod_empresa, cur=cur)
 
         cur.execute("""
             SELECT DISTINCT descricao
@@ -2913,7 +2921,7 @@ def vendas_consulta_produto():
         params = [cod_empresa, data_ini]
 
         if cod_filial_sel:
-            where.append("CAST(cod_filial AS TEXT) = %s")
+            where.append(f"CAST({filial_sql} AS TEXT) = %s")
             params.append(cod_filial_sel)
 
         if produto_sel:
@@ -2925,7 +2933,7 @@ def vendas_consulta_produto():
         cur.execute(f"""
             SELECT
                 codigo_produto,
-                cod_filial,
+                {filial_sql} AS cod_filial,
                 data,
                 dia_semana,
                 descricao,
@@ -2936,7 +2944,7 @@ def vendas_consulta_produto():
                 margem_bruta
             FROM vendas_diarias
             WHERE {where_sql}
-            ORDER BY data ASC, cod_filial ASC, descricao ASC
+            ORDER BY data ASC, 2 ASC, descricao ASC
         """, params)
 
         linhas = cur.fetchall()
@@ -3078,7 +3086,8 @@ def vendas_resumo():
               AND ativo = TRUE
             ORDER BY cod_filial
         """, (cod_empresa,))
-        filiais = cur.fetchall()
+        filiais = agrupar_lista_filiais(cod_empresa, cur.fetchall(), cur=cur)
+        filial_sel = filial_agrupada(cod_empresa, filial_sel, cur=cur)
 
         cur.execute("""
             SELECT MIN(data) AS primeira, MAX(data) AS ultima
@@ -3103,7 +3112,7 @@ def vendas_resumo():
         where = ["cod_empresa = %s", "data >= %s", "data < %s"]
         params = [cod_empresa, data_ini, data_fim]
         if filial_sel is not None:
-            where.append("cod_filial = %s")
+            where.append(f"{expr_filial(cod_empresa, cur=cur)} = %s")
             params.append(filial_sel)
 
         cur.execute(f"""
@@ -3307,9 +3316,9 @@ def vendas_margem_unitaria():
         """, (cod_empresa,))
         produtos = list(cur.fetchall() or []) + PRODUTOS_ADICIONAIS_MARGEM
 
-        cur.execute("""
+        cur.execute(f"""
             SELECT
-                cod_filial,
+                {expr_filial(cod_empresa, cur=cur)} AS cod_filial,
                 descricao,
                 SUM(quantidade) AS quantidade,
                 SUM(valor) AS valor,
@@ -3318,7 +3327,7 @@ def vendas_margem_unitaria():
             FROM vendas_diarias
             WHERE cod_empresa = %s
               AND data = %s
-            GROUP BY cod_filial, descricao
+            GROUP BY 1, 2
         """, (cod_empresa, data_sel))
         registros = cur.fetchall() or []
 
@@ -3528,9 +3537,9 @@ def vendas_por_dia():
         """, (cod_empresa,))
         produtos = list(cur.fetchall() or []) + PRODUTOS_ADICIONAIS_MARGEM
 
-        cur.execute("""
+        cur.execute(f"""
             SELECT
-                cod_filial,
+                {expr_filial(cod_empresa, cur=cur)} AS cod_filial,
                 descricao,
                 SUM(quantidade) AS quantidade,
                 SUM(valor) AS valor,
@@ -3538,7 +3547,7 @@ def vendas_por_dia():
             FROM vendas_diarias
             WHERE cod_empresa = %s
               AND data = %s
-            GROUP BY cod_filial, descricao
+            GROUP BY 1, 2
         """, (cod_empresa, data_sel))
         registros = cur.fetchall() or []
 
@@ -3709,12 +3718,16 @@ def _agregar_diarias_sintetico(cur, cod_empresa, ate=None, sem_extras=False):
     `ate` = (ano, mes) corta os meses seguintes, para rever um mês que passou.
     Só o último mês com venda da empresa é projetado: o mês anterior a ele já
     fechou, e o que está lançado é o resultado final.
+
+    Filiais agrupadas (Configurações → Agrupamento de Filiais) já saem somadas
+    no código do destino.
     """
+    filial_sql = expr_filial(cod_empresa, cur=cur)
     cur.execute(f"""
         SELECT
             EXTRACT(YEAR FROM data)::int  AS ano,
             EXTRACT(MONTH FROM data)::int AS mes,
-            cod_filial,
+            {filial_sql} AS cod_filial,
             SUM(quantidade)   FILTER (WHERE NOT venda_extra) AS quantidade,
             SUM(valor)        FILTER (WHERE NOT venda_extra) AS valor,
             SUM(margem_bruta) FILTER (WHERE NOT venda_extra) AS margem_bruta,
@@ -3774,8 +3787,8 @@ def _agregar_diarias_sintetico(cur, cod_empresa, ate=None, sem_extras=False):
     # cada filial projeta pelos próprios dias com venda no mês.
     fator_por_filial = {}
     if ate == mes_mais_recente:
-        cur.execute("""
-            SELECT DISTINCT cod_filial
+        cur.execute(f"""
+            SELECT DISTINCT {filial_sql} AS cod_filial
             FROM vendas_diarias
             WHERE cod_empresa = %s
               AND NOT venda_extra
@@ -3783,14 +3796,14 @@ def _agregar_diarias_sintetico(cur, cod_empresa, ate=None, sem_extras=False):
         """, (cod_empresa, date(ultimo_ano, ultimo_mes, 1)))
         filiais_com_historico = {int(r["cod_filial"]) for r in cur.fetchall()}
 
-        cur.execute("""
-            SELECT cod_filial, COUNT(DISTINCT data) AS dias
+        cur.execute(f"""
+            SELECT {filial_sql} AS cod_filial, COUNT(DISTINCT data) AS dias
             FROM vendas_diarias
             WHERE cod_empresa = %s
               AND NOT venda_extra
               AND EXTRACT(YEAR FROM data)::int = %s
               AND EXTRACT(MONTH FROM data)::int = %s
-            GROUP BY cod_filial
+            GROUP BY 1
         """, (cod_empresa, ultimo_ano, ultimo_mes))
         for r in cur.fetchall():
             cod_filial_r = int(r["cod_filial"])
@@ -3878,7 +3891,7 @@ def _precos_por_combustivel(cur, cod_empresa, meta):
     nomes = {str(p["cod_produto"]).strip(): p["descricao"] for p in produtos}
 
     cur.execute(f"""
-        SELECT cod_filial, descricao, venda_extra,
+        SELECT {expr_filial(cod_empresa, cur=cur)} AS cod_filial, descricao, venda_extra,
                SUM(COALESCE(custo, 0) * COALESCE(quantidade, 0)) AS custo_x_qtd,
                SUM(COALESCE(quantidade, 0)) AS quantidade,
                SUM(COALESCE(valor, 0)) AS valor,
@@ -3887,7 +3900,7 @@ def _precos_por_combustivel(cur, cod_empresa, meta):
         WHERE cod_empresa = %s
           AND data >= %s AND data < %s
           {FILTRO_SQL_COMBUSTIVEL}
-        GROUP BY cod_filial, descricao, venda_extra
+        GROUP BY 1, 2, 3
     """, (cod_empresa, data_ini, data_fim))
 
     campos = ("custo_x_qtd", "quantidade", "valor", "margem_bruta")
@@ -4138,7 +4151,7 @@ def vendas_painel_diarias():
               AND ativo = TRUE
             ORDER BY cod_filial
         """, (cod_empresa,))
-        filiais = cur.fetchall()
+        filiais = agrupar_lista_filiais(cod_empresa, cur.fetchall(), cur=cur)
 
         ano_tela = request.args.get("ano", type=int)
         mes_tela = request.args.get("mes", type=int)
@@ -4396,7 +4409,11 @@ def api_painel_diarias_detalhe():
             WHERE cod_empresa = %s AND ativo = TRUE
             ORDER BY cod_filial
         """, (cod_empresa,))
-        nomes_filiais = {int(r["cod_filial"]): r["nome_filial"] for r in cur.fetchall()}
+        nomes_filiais = {
+            int(r["cod_filial"]): r["nome_filial"]
+            for r in agrupar_lista_filiais(cod_empresa, cur.fetchall(), cur=cur)
+        }
+        cod_filial = filial_agrupada(cod_empresa, cod_filial, cur=cur)
 
         if escopo == "periodo":
             resposta = _detalhe_periodo(cur, cod_empresa, ano, mes)
@@ -4484,7 +4501,7 @@ def _detalhe_mes_filial(cur, cod_empresa, metrica, ano, mes, cod_filial, nomes,
             SUM(margem_bruta) AS mb
         FROM vendas_diarias
         WHERE cod_empresa = %s
-          AND cod_filial = %s
+          AND {expr_filial(cod_empresa, cur=cur)} = %s
           AND EXTRACT(YEAR FROM data)::int = %s
           AND EXTRACT(MONTH FROM data)::int = %s
           {"AND NOT venda_extra" if sem_extras else ""}
@@ -4538,7 +4555,7 @@ def _detalhe_mes_total(cur, cod_empresa, metrica, ano, mes, nomes):
     """Filiais × dias no mês — o que está atrás do TOTAL da linha."""
     cur.execute(f"""
         SELECT
-            cod_filial,
+            {expr_filial(cod_empresa, cur=cur)} AS cod_filial,
             EXTRACT(DAY FROM data)::int AS dia,
             SUM(quantidade)   AS qtd,
             SUM(valor)        AS valor,
@@ -4548,8 +4565,8 @@ def _detalhe_mes_total(cur, cod_empresa, metrica, ano, mes, nomes):
           AND EXTRACT(YEAR FROM data)::int = %s
           AND EXTRACT(MONTH FROM data)::int = %s
           {FILTRO_SQL_COMBUSTIVEL}
-        GROUP BY cod_filial, 2
-        ORDER BY cod_filial, 2
+        GROUP BY 1, 2
+        ORDER BY 1, 2
     """, (cod_empresa, ano, mes))
     linhas = cur.fetchall()
 
@@ -4601,7 +4618,7 @@ def _detalhe_filial(cur, cod_empresa, metrica, cod_filial, nomes,
             SUM(margem_bruta) AS mb
         FROM vendas_diarias
         WHERE cod_empresa = %s
-          AND cod_filial = %s
+          AND {expr_filial(cod_empresa, cur=cur)} = %s
           {FILTRO_SQL_COMBUSTIVEL}
         GROUP BY descricao, 2, 3
         ORDER BY 2, 3

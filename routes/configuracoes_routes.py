@@ -661,3 +661,97 @@ def config_pdv():
         url_voltar=url_for("configuracoes.menu_configuracoes"),
         texto_voltar="← Voltar",
     )
+
+
+# =========================
+# AGRUPAMENTO DE FILIAIS
+# =========================
+# Uma filial aparece dentro de outra nas telas de vendas (EMP012: LO GNV dentro
+# do LO). Regras de leitura em services/agrupamento_filiais_service.py.
+@configuracoes_bp.route("/agrupamento-filiais", methods=["GET", "POST"])
+def config_agrupamento_filiais():
+    if "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    from security_helpers import usuario_tem_permissao
+    from db import get_connection as conexao_matrx
+
+    cod_empresa = str(session["cod_empresa"]).strip()
+    tipo_global = str(session.get("tipo_global") or "").strip().lower()
+    if tipo_global != "superusuario":
+        if not usuario_tem_permissao(session["id_usuario"], cod_empresa,
+                                     "CONFIGURACOES", "AGRUPAMENTO_FILIAIS"):
+            flash("Você não tem permissão para agrupar filiais.", "error")
+            return redirect(url_for("configuracoes.menu_configuracoes"))
+
+    conn = conexao_matrx()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("""
+            SELECT cod_filial, nome_filial
+            FROM filiais
+            WHERE cod_empresa = %s
+            ORDER BY cod_filial
+        """, (cod_empresa,))
+        filiais = cur.fetchall()
+        codigos = {int(f["cod_filial"]) for f in filiais}
+
+        if request.method == "POST":
+            # Uma escolha por filial: "" = aparece sozinha; número = dentro dela.
+            novo = {}
+            for f in filiais:
+                cod = int(f["cod_filial"])
+                txt = (request.form.get(f"destino_{cod}") or "").strip()
+                if not txt:
+                    continue
+                try:
+                    destino = int(txt)
+                except ValueError:
+                    destino = None
+                if destino not in codigos or destino == cod:
+                    flash(f"Filial {cod}: destino inválido.", "error")
+                    return redirect(url_for("configuracoes.config_agrupamento_filiais"))
+                novo[cod] = destino
+
+            # Destino não pode ser, ele mesmo, absorvido por outra (sem cadeia).
+            for cod, destino in novo.items():
+                if destino in novo:
+                    flash(f"A filial {destino} recebe a {cod}, então não pode ficar "
+                          f"dentro de outra.", "error")
+                    return redirect(url_for("configuracoes.config_agrupamento_filiais"))
+
+            cur.execute("DELETE FROM filiais_agrupamentos WHERE cod_empresa = %s",
+                        (cod_empresa,))
+            for cod, destino in sorted(novo.items()):
+                cur.execute("""
+                    INSERT INTO filiais_agrupamentos
+                        (cod_empresa, cod_filial, cod_filial_destino, id_usuario, nome_usuario)
+                    VALUES (%s, %s, %s, %s, %s)
+                """, (cod_empresa, cod, destino, session.get("id_usuario"),
+                      session.get("nome_usuario")))
+            conn.commit()
+            flash("Agrupamento de filiais salvo.", "sucesso")
+            return redirect(url_for("configuracoes.config_agrupamento_filiais"))
+
+        cur.execute("""
+            SELECT cod_filial, cod_filial_destino
+            FROM filiais_agrupamentos
+            WHERE cod_empresa = %s
+        """, (cod_empresa,))
+        atual = {int(r["cod_filial"]): int(r["cod_filial_destino"]) for r in cur.fetchall()}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+    return render_template(
+        "config_agrupamento_filiais.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        empresa_ativa=cod_empresa,
+        filiais=filiais,
+        atual=atual,
+        url_voltar=url_for("configuracoes.menu_configuracoes"),
+        texto_voltar="← Voltar",
+    )

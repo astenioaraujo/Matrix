@@ -1155,6 +1155,14 @@ Terceiro botão do menu de Vendas, **👕 Moda** (ao lado de Combustíveis e Ele
 
 `vendas_parametros` (`migrations/criar_tabela_vendas_parametros.sql`), uma linha por empresa. Hoje só `sistema_origem_painel`: `WEBPOSTOS` (EMP010/011/011ADM/012) ou `OCLOSET` (EMP013). Empresa sem linha = WebPostos. Tela em `Vendas → Parâmetros` (`templates/vendas_parametros.html`, permissão `VENDAS/PARAMETROS` 770). Os rótulos saem de `SISTEMAS_ORIGEM_PAINEL`; o selo "Origem: …" nas telas de importação vem do template global `origem_painel_empresa()` (cacheado em `g`).
 
+## Agrupamento de Filiais (21/12/2026)
+
+**Configurações → Agrupamento de Filiais** (`/configuracoes/agrupamento-filiais`, `config_agrupamento_filiais`, `CONFIGURACOES/AGRUPAMENTO_FILIAIS` 140, não concedida): para cada filial, "sozinha" ou "dentro de" outra. Tabela `filiais_agrupamentos` (`migrations/criar_filiais_agrupamentos.sql`, uma linha por filial **absorvida** → `cod_filial_destino`); o Salvar reescreve a lista da empresa e recusa cadeia (destino que também está dentro de outra). Carga: **EMP012, LO GNV (7) dentro do LO (6)** — o WebPostos traz o Leste Oeste em dois cadastros, e a 7 só vende GNV.
+
+- **Nada é regravado**: `vendas_diarias` continua com a filial de origem; o agrupamento é na leitura (`services/agrupamento_filiais_service.py`): `expr_filial()` devolve o `CASE` que troca a filial no SQL, `agrupar_lista_filiais()` tira a absorvida da lista e dá ao destino os dois nomes ("LO + LO GNV"), `filial_agrupada()` converte a filial pedida na URL. Cache por requisição em `g`.
+- **Armadilha**: `SELECT {expr} AS cod_filial ... GROUP BY cod_filial` agrupa pela coluna ORIGINAL (o Postgres prefere a coluna de entrada ao apelido). Agrupar pela posição (`GROUP BY 1`).
+- Vale em Consultar Vendas Sintéticas (grades, projeção por posto, quadro de preços, rankings e detalhamento), Consultas, Consulta por Produto, Resumo, Margem Unitária, Vendas por Dia e Análise de Vendas (`obter_filiais_ativas` já devolve a lista agrupada) — e, por usarem `_agregar_diarias_sintetico` / `_detalhe_mes_filial`, também na Performance de Gerentes e no Acompanhamento de Metas. **Não vale** em Operações, Financeiro, Informar Vendas Extras nem nas observações gravadas da importação. Conferido: LO + LO GNV em 11/2026 = 172.681,657 + 31.239,964 = 203.921,621 L, total da empresa inalterado.
+
 ## Consultar Vendas Sintéticas — rever mês que passou
 
 `GET /vendas/painel-diarias?ano=&mes=`: setas verdes ← → acima do quadro andam pelos meses com venda (sem parâmetro, abre o mais recente). `_agregar_diarias_sintetico(..., ate=(ano, mes))` corta os meses seguintes em todos os painéis, inclusive MED/PROJ 12 M e a janela do nome da filial (`ate_ano`/`ate_mes`). Só o mês mais recente com venda é projetado; o quadro diz **PROJEÇÃO** nele enquanto faltar dia e **RESULTADO FINAL** nos demais.
