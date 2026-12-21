@@ -1,4 +1,4 @@
-"""Compensações de Perdas e Sobras: venda no dia errado e medição repetida.
+"""Compensações de Perdas e Sobras: venda no dia errado e medição errada.
 
 1) Venda que o WebPostos lançou no dia errado
 
@@ -19,6 +19,15 @@ Em 17/12/2026 a Ribeira digitou na gasolina comum os mesmos 3.374 L do dia 15
 dia seguinte desfaz a diferença, o dia repetido fica zerado e o que restar dos
 dois vai para o dia seguinte.
 
+3) Medição fora da linha
+Em 21/12/2026 Paratibe digitou a medição de domingo (20/12) da gasolina comum
+como 10.021 L, quando o tanque devia ter uns 11.521 L: falta de 1.500 L no dia
+20 e sobra de 1.474 L no dia 21. A medição não repete nenhuma outra, então a
+regra 2 não a pega. Quando a diferença de um dia passa de 500 L e o dia
+seguinte desfaz pelo menos 90% dela, vale o mesmo da regra 2: o dia fica
+zerado e o resto vai para o dia seguinte. O limite é maior que o da regra 2
+para não alisar a oscilação comum de horário de medição (100 a 300 L).
+
 Nada é gravado: `medicoes`, `vendas_diarias`, metas e prêmios não mudam, e a compensação
 some sozinha se o WebPostos for corrigido e reimportado.
 """
@@ -31,6 +40,8 @@ TOLERANCIA_LITROS = 5.0
 TOLERANCIA_PERCENTUAL = 0.005
 # Medição repetida: o dia seguinte tem que desfazer pelo menos 90% da diferença.
 RESTO_MEDICAO_REPETIDA = 0.10
+# Medição fora da linha: diferença mínima do dia para olhar o par.
+DIFERENCA_MINIMA_MEDICAO_FORA = 500.0
 # Perdas e Sobras não calcula até esta data (início das medições).
 ULTIMO_DIA_SEM_CALCULO = date(2026, 6, 1)
 
@@ -125,6 +136,13 @@ def compensacoes_de_venda(cur, cod_empresa, data_ini, data_fim):
                 f"{a['dia'] - timedelta(days=2):%d/%m}. Sem compensar: {_br(a['perda_sobra'])} L em "
                 f"{a['dia']:%d/%m} e {_br(b['perda_sobra'])} L em {b['dia']:%d/%m}."
             )
+        elif _medicao_fora_da_linha(a, b):
+            litros = -float(a["perda_sobra"])
+            texto = (
+                f"Medição compensada: a de {a['dia']:%d/%m} ({_br(a['medida'])} L) está fora da linha "
+                f"e o dia seguinte desfaz a diferença. Sem compensar: {_br(a['perda_sobra'])} L em "
+                f"{a['dia']:%d/%m} e {_br(b['perda_sobra'])} L em {b['dia']:%d/%m}."
+            )
         if texto is None:
             i += 1
             continue
@@ -149,6 +167,17 @@ def _medicao_repetida(a, b):
         return False
     ps_a, ps_b = float(a["perda_sobra"]), float(b["perda_sobra"])
     return abs(ps_a) > DIFERENCA_MINIMA and abs(ps_a + ps_b) <= RESTO_MEDICAO_REPETIDA * abs(ps_a)
+
+
+def _medicao_fora_da_linha(a, b):
+    """Diferença grande em `a` que `b` desfaz (medição de `a` digitada errada)?"""
+    if not _dias_seguidos(a, b):
+        return False
+    ps_a, ps_b = float(a["perda_sobra"]), float(b["perda_sobra"])
+    return (
+        abs(ps_a) > DIFERENCA_MINIMA_MEDICAO_FORA
+        and abs(ps_a + ps_b) <= RESTO_MEDICAO_REPETIDA * abs(ps_a)
+    )
 
 
 def _litros_a_mover(a, b):

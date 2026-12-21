@@ -6585,11 +6585,12 @@ def consultar_perdas_sobras():
     limite_dia = hoje if incluir_hoje else hoje - timedelta(days=1)
 
     # Deslocamento: a medicao registrada num dia se refere ao dia anterior,
-    # entao o mes "condizente" comeca no dia 2 (padrao) e termina no dia 1 do
-    # mes seguinte. O dia de inicio e escolhido na tela (1 = mes cheio, sem
-    # deslocamento); o teto é o próprio tamanho do mês selecionado (28 a 31).
+    # entao o mes "condizente" comecaria no dia 2 e terminaria no dia 1 do mes
+    # seguinte. Desde 21/12/2026 o padrão é o dia 1 (mês cheio, pedido do
+    # cliente); o dia de início continua escolhido na tela; o teto é o próprio
+    # tamanho do mês selecionado (28 a 31).
     max_dia_inicio = monthrange(ano, mes)[1]
-    dia_inicio = 2
+    dia_inicio = 1
     _dia_arg = (request.args.get("dia_inicio") or "").strip()
     if _dia_arg.isdigit():
         dia_inicio = min(max(int(_dia_arg), 1), max_dia_inicio)
