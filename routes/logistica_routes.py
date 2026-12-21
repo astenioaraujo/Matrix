@@ -1172,10 +1172,23 @@ def _anexar_estagios(cur, lista):
 SQL_PAGO = "(c.comprovante_imagem IS NOT NULL OR c.pago_forcado)"
 
 
-def _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=None, pagos=None):
+def _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=None, pagos=None, so_andamento=False,
+                         datas_lancamento=None):
     """Carregamentos do mês (ou do ano, com mes=None) para Acompanhar e Pagar.
-    pagos: None = todos, True = só pagos, False = só em aberto."""
-    filtros, params = [], [cod_empresa, ano]
+    pagos: None = todos, True = só pagos, False = só em aberto.
+    so_andamento: só os não finalizados (estágio < 7).
+    datas_lancamento: só os lançados (fechados) nesses dias, hora local; com
+    ela o mês/ano não vale — ontem pode ser do mês anterior."""
+    filtros, params = [], [cod_empresa]
+    if datas_lancamento:
+        filtros.append("AND (c.fechado_em AT TIME ZONE 'UTC' AT TIME ZONE 'America/Recife')::date = ANY(%s)")
+        params.append(list(datas_lancamento))
+        mes = None
+    else:
+        filtros.append("AND EXTRACT(YEAR FROM c.data_pedido) = %s")
+        params.append(ano)
+    if so_andamento:
+        filtros.append(f"AND c.estagio < {ESTAGIO_FINALIZADO}")
     if mes:
         filtros.append("AND EXTRACT(MONTH FROM c.data_pedido) = %s")
         params.append(mes)
@@ -1191,7 +1204,9 @@ def _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=None, pagos=None):
             c.id_carregamento, c.numero, c.data_pedido, c.data_carregamento, c.situacao,
             c.estagio, c.estagio_em, c.nome_estagio,
             (SELECT COUNT(*) FROM logistica_carregamentos_qrcodes q
-              WHERE q.id_carregamento = c.id_carregamento) AS qtd_qr,
+              WHERE q.id_carregamento = c.id_carregamento AND q.imagem IS NOT NULL) AS qtd_qr_img,
+            (SELECT COUNT(*) FROM logistica_carregamentos_qrcodes q
+              WHERE q.id_carregamento = c.id_carregamento AND q.texto IS NOT NULL) AS qtd_qr_txt,
             c.comprovante_imagem, c.pago_forcado, c.pago_em, c.nome_pago,
             m.nome AS motorista, f.nome_fornecedor AS distribuidora,
             ca.placa AS placa_carreta, cv.placa AS placa_cavalo,
@@ -1205,7 +1220,6 @@ def _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=None, pagos=None):
         LEFT JOIN logistica_cavalos cv ON cv.id_cavalo = c.id_cavalo
         LEFT JOIN logistica_carregamentos_itens i ON i.id_carregamento = c.id_carregamento
         WHERE c.cod_empresa = %s
-          AND EXTRACT(YEAR FROM c.data_pedido) = %s
           {" ".join(filtros)}
         GROUP BY c.id_carregamento, m.nome, f.nome_fornecedor, ca.placa, cv.placa
         ORDER BY c.data_pedido DESC, c.numero DESC
@@ -1244,11 +1258,16 @@ def acompanhar_carregamentos():
     estagio = _inteiro(request.args.get("estagio") or "")
     if estagio not in NOMES_ESTAGIO:
         estagio = None
+    # "Não finalizados", como em Montar: abre marcada; desmarcada mostra todos
+    # (f=1 diz que o formulário foi enviado). Estágio escolhido no filtro vale
+    # sozinho — senão "7 · Finalizado" com a caixa marcada nunca mostraria nada.
+    ver_andamento = bool(request.args.get("andamento")) if request.args.get("f") else True
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        lista = _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=estagio)
+        lista = _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=estagio,
+                                      so_andamento=ver_andamento and not estagio)
         em_andamento = _em_andamento(cur, cod_empresa)
     finally:
         cur.close()
@@ -1262,6 +1281,7 @@ def acompanhar_carregamentos():
         em_andamento=em_andamento,
         estagios=ESTAGIOS_CARREGAMENTO,
         estagio=estagio,
+        ver_andamento=ver_andamento,
         ano=ano,
         mes=mes,
         anos=sorted(set(range(hoje.year - 2, hoje.year + 2)) | {ano}),
@@ -1539,6 +1559,10 @@ def _pagamento_json(c):
     }
 
 
+# Pagar: o filtro de data do lançamento vai só até anteontem
+DIAS_FILTRO_LANCAMENTO = 3
+
+
 @logistica_bp.route("/carregamentos/pagar")
 @permissao_obrigatoria("LOGISTICA", "PAGAR_CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
 def pagar_carregamentos():
@@ -1556,10 +1580,18 @@ def pagar_carregamentos():
         ver_abertos, ver_pagos = True, False
     pagos = None if ver_abertos == ver_pagos else ver_pagos
 
+    # data do lançamento (o fechamento): só hoje, ontem e anteontem, em caixinhas.
+    # "Todas" (abre assim, nenhuma data marcada) = sem filtro; data marcada =
+    # só as datas marcadas, inclusive as três juntas.
+    datas_opcoes = [hoje - timedelta(days=n) for n in range(DIAS_FILTRO_LANCAMENTO)]
+    escolhidas = {d for d in (_data_iso(x) for x in request.args.getlist("dl")) if d in datas_opcoes}
+    filtro_datas = sorted(escolhidas) or None
+
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        lista = _lista_acompanhamento(cur, cod_empresa, ano, mes, pagos=pagos)
+        lista = _lista_acompanhamento(cur, cod_empresa, ano, mes, pagos=pagos,
+                                      datas_lancamento=filtro_datas)
         if not ver_abertos and not ver_pagos:
             lista = []
     finally:
@@ -1577,6 +1609,12 @@ def pagar_carregamentos():
         mes=mes,
         ver_abertos=ver_abertos,
         ver_pagos=ver_pagos,
+        datas_lancamento=[
+            {"iso": d.isoformat(), "rotulo": d.strftime("%d/%m"),
+             "nome": ("Hoje", "Ontem", "Anteontem")[i], "marcada": bool(filtro_datas) and d in filtro_datas}
+            for i, d in enumerate(datas_opcoes)
+        ],
+        filtro_datas=[d.isoformat() for d in filtro_datas] if filtro_datas else [],
         anos=sorted(set(range(hoje.year - 2, hoje.year + 2)) | {ano}),
         total_volume=sum(float(c["volume"]) for c in lista),
         total_valor=sum(float(c["valor"] or 0) for c in lista),

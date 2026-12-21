@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 30px; font-weight: 800; margin-bottom: 4px; color: #111; }
+  .sub { color: #555; margin-bottom: 18px; font-size: 15px; }
+  .filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+  .filtros select, .filtros input[type="date"] {
+    padding: 7px 9px; border-radius: 6px; border: 1px solid #bbb; font-size: 14px;
+  }
+  .btn-mes-nav {
+    width: 38px; height: 38px; border: none; border-radius: 6px; background: #c8e6c9;
+    font-weight: 800; font-size: 18px; cursor: pointer; display: inline-flex;
+    align-items: center; justify-content: center; text-decoration: none; color: #111;
+  }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+  .btn-mes-nav.off { opacity: .35; pointer-events: none; }
+  .btn-filtrar { padding: 8px 18px; border-radius: 6px; border: none; background: #1a73e8; color: #fff; font-weight: 700; cursor: pointer; }
+  .selo { display: inline-block; background: #eef3fd; border: 1px solid #c9d8f5; color: #1a4fa0; border-radius: 6px; padding: 4px 10px; font-size: 14px; margin-bottom: 12px; }
+  .selo a { margin-left: 8px; color: #9f2f2f; text-decoration: none; font-weight: 700; }
+  .resumo-tipos { font-size: 14px; color: #444; margin-bottom: 10px; }
+  .painel { display: inline-block; min-width: 100%; box-sizing: border-box; }
+  table.log { border-collapse: collapse; min-width: 100%; font-size: 13.5px; background: #fff; }
+  table.log th, table.log td { border: 1px solid #e3e3e3; padding: 5px 9px; text-align: left; vertical-align: top; }
+  table.log th { background: #f3f3f3; position: sticky; top: 0; }
+  table.log tbody tr:nth-child(even) td { background: #fafafa; }
+  td.hora { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .t-LOGIN { color: #1e6b34; font-weight: 700; }
+  .t-EMPRESA { color: #6a3fa0; font-weight: 700; }
+  .t-TELA { color: #555; }
+  .t-ACAO { color: #9a5b00; font-weight: 700; }
+  .aviso { color: #9f2f2f; font-weight: 600; margin: 8px 0; }
+  td.tela a { color: #1a4fa0; text-decoration: none; }
+</style>
+
+<div class="pagina-titulo">Log de Uso</div>
+<div class="sub">{{ session.get("nome_empresa") }} · guardado por {{ meses }} meses</div>
+
+{% if endpoint %}
+  <div class="selo">Tela: <strong>{{ tela_nome or endpoint }}</strong>
+    <a href="{{ url_todas_telas }}" title="Ver todas as telas">✕</a></div>
+{% endif %}
+
+<form method="get" class="filtros">
+  <input type="hidden" name="ep" value="{{ endpoint }}">
+  <a class="btn-mes-nav {{ '' if url_anterior else 'off' }}" href="{{ url_anterior or '#' }}" title="Dia anterior">←</a>
+  <input type="date" name="data" value="{{ dia.isoformat() }}" max="{{ hoje.isoformat() }}" onchange="this.form.submit()">
+  <select name="periodo" onchange="this.form.submit()">
+    {% for k, v in periodos.items() %}<option value="{{ k }}" {{ 'selected' if k == periodo }}>{{ v }}</option>{% endfor %}
+  </select>
+  <select name="tipo" onchange="this.form.submit()">
+    <option value="">Todos os tipos</option>
+    {% for k, v in tipos.items() %}<option value="{{ k }}" {{ 'selected' if k == tipo }}>{{ v }}</option>{% endfor %}
+  </select>
+  <select name="usuario" onchange="this.form.submit()">
+    <option value="">Todos os usuários</option>
+    {% for u in usuarios %}<option value="{{ u.id_usuario }}" {{ 'selected' if u.id_usuario == id_usuario }}>{{ u.nome_usuario }}</option>{% endfor %}
+  </select>
+  <a class="btn-mes-nav {{ '' if url_seguinte else 'off' }}" href="{{ url_seguinte or '#' }}" title="Dia seguinte">→</a>
+</form>
+
+<div class="resumo-tipos">
+  {{ linhas|length }} registro(s){% for k, v in tipos.items() if contagem.get(k) %} · {{ v }}: {{ contagem[k] }}{% endfor %}
+</div>
+{% if mais %}<div class="aviso">Mostrando só os {{ limite }} mais recentes — restrinja o filtro.</div>{% endif %}
+
+{% if linhas %}
+<div class="painel">
+<table class="log">
+  <thead><tr><th>Data e hora</th><th>Usuário</th><th>Tipo</th><th>Tela</th><th>O que fez</th></tr></thead>
+  <tbody>
+  {% for l in linhas %}
+    <tr>
+      <td class="hora">{{ l.hora_local.strftime('%d/%m/%Y %H:%M:%S') }}</td>
+      <td>{{ l.nome_usuario or l.id_usuario }}</td>
+      <td class="t-{{ l.tipo }}">{{ tipos.get(l.tipo, l.tipo) }}</td>
+      <td class="tela">{% if l.endpoint and not endpoint %}<a href="{{ url_for('log_uso.consultar', ep=l.endpoint, data=dia.isoformat(), periodo=periodo) }}" title="Só esta tela">{{ l.tela or l.endpoint }}</a>{% else %}{{ l.tela or l.endpoint or '' }}{% endif %}</td>
+      <td>{{ l.resumo or '' }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+  <p>Nada registrado neste período.</p>
+{% endif %}
+
+{% endblock %}

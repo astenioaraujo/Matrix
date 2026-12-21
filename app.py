@@ -115,6 +115,8 @@ app.register_blueprint(mercado_bp)
 app.register_blueprint(pdv_bp)
 app.register_blueprint(classes_bp)
 app.register_blueprint(logistica_bp)
+from routes.log_uso_routes import log_uso_bp
+app.register_blueprint(log_uso_bp)
 
 
 from db import fechar_conexao_da_requisicao
@@ -122,6 +124,26 @@ from db import fechar_conexao_da_requisicao
 # Fecha, ao fim de cada requisição, a conexão compartilhada que get_connection()
 # entrega a todos os chamadores. Sem isto ela ficaria aberta.
 app.teardown_appcontext(fechar_conexao_da_requisicao)
+
+# Log de uso (services/log_uso_service.py). O teardown abaixo é registrado
+# DEPOIS do que fecha a conexão, e o Flask roda os teardowns em ordem
+# inversa: ele grava o log usando a conexão da requisição antes de ela fechar.
+from services.log_uso_service import (
+    montar_registro as _log_montar,
+    enfileirar as _log_enfileirar,
+    gravar_pendentes as _log_gravar,
+)
+app.teardown_appcontext(_log_gravar)
+
+
+@app.after_request
+def _registrar_log_uso(response):
+    from flask import request, session
+    try:
+        _log_enfileirar(_log_montar(request, response, session))
+    except Exception:
+        pass
+    return response
 
 
 @app.before_request
@@ -181,12 +203,14 @@ def _injetar_atalhos_topo():
         return {
             "pode_atalho_agenda": False,
             "pode_atalho_financas": False,
+            "pode_ver_log": False,
         }
 
     if str(session.get("tipo_global") or "").strip().lower() == "superusuario":
         return {
             "pode_atalho_agenda": True,
             "pode_atalho_financas": True,
+            "pode_ver_log": True,
         }
 
     cod_empresa = str(cod_empresa).strip()
@@ -198,16 +222,18 @@ def _injetar_atalhos_topo():
     # então cada ícone novo não acrescenta nada ao tempo de carga. O acesso em
     # si continua sendo verificado nas rotas — aqui é só a exibição do atalho.
     cache = session.get("_atalhos_topo")
-    if isinstance(cache, list) and len(cache) == 4:
-        u_cache, e_cache, agenda_cache, financas_cache = cache
+    if isinstance(cache, list) and len(cache) == 5:
+        u_cache, e_cache, agenda_cache, financas_cache, log_cache = cache
         if u_cache == id_usuario and e_cache == cod_empresa:
             return {
                 "pode_atalho_agenda": agenda_cache,
                 "pode_atalho_financas": financas_cache,
+                "pode_ver_log": log_cache,
             }
 
     pode_agenda = False
     pode_financas = False
+    pode_log = False
     try:
         from db import get_connection
         cur = get_connection().cursor()
@@ -218,8 +244,11 @@ def _injetar_atalhos_topo():
                 WHERE id_usuario = %s
                   AND cod_empresa = %s
                   AND ativo = TRUE
-                  AND sistema = 'CANIVETE'
-                  AND opcao IN ('MENU', 'AGENDA', 'FINANCAS_PESSOAIS_MENU')
+                  AND (
+                        (sistema = 'CANIVETE'
+                         AND opcao IN ('MENU', 'AGENDA', 'FINANCAS_PESSOAIS_MENU'))
+                     OR (sistema = 'CONFIGURACOES' AND opcao = 'LOG_USO')
+                  )
             """, (id_usuario, cod_empresa))
             liberadas = {(r[0], r[1]) for r in cur.fetchall()}
         finally:
@@ -231,16 +260,18 @@ def _injetar_atalhos_topo():
             ("CANIVETE", "MENU") in liberadas
             and ("CANIVETE", "FINANCAS_PESSOAIS_MENU") in liberadas
         )
+        pode_log = ("CONFIGURACOES", "LOG_USO") in liberadas
     except Exception:
         pass
 
     session.pop("_atalho_agenda", None)   # cache antigo, só da agenda
     session["_atalhos_topo"] = [
-        id_usuario, cod_empresa, pode_agenda, pode_financas,
+        id_usuario, cod_empresa, pode_agenda, pode_financas, pode_log,
     ]
     return {
         "pode_atalho_agenda": pode_agenda,
         "pode_atalho_financas": pode_financas,
+        "pode_ver_log": pode_log,
     }
 
 

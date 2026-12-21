@@ -87,6 +87,18 @@
                       padding: 10px; font-weight: 700; text-align: center; margin-bottom: 8px; }
   .modo-pagar th { background: #e6f4ea; }
   .modo-pagar tbody tr:hover td { background: #f2fbf5; }
+  .filtro-dl { position: relative; }
+  .dl-botao { padding: 8px 12px; border-radius: 8px; border: 1px solid #bbb; background: #fff; cursor: pointer;
+              font-size: 14px; min-width: 120px; text-align: left; }
+  .dl-botao.ativo { border-color: #1565c0; background: #e3f2fd; color: #0d47a1; font-weight: 700; }
+  .dl-caixa { display: none; position: absolute; top: 100%; left: 0; z-index: 700; margin-top: 4px; background: #fff;
+              border: 1px solid #ccc; border-radius: 10px; padding: 10px 12px; box-shadow: 0 8px 24px rgba(0,0,0,.18);
+              min-width: 210px; }
+  .dl-caixa.aberta { display: block; }
+  .barra .dl-caixa label { display: flex; gap: 8px; align-items: center; font-weight: 400; font-size: 14px;
+                           margin: 0; padding: 4px 0; cursor: pointer; }
+  .barra .dl-caixa label.dl-todas { border-bottom: 1px solid #eee; padding-bottom: 7px; margin-bottom: 3px; }
+  .dl-aviso { align-self: center; font-size: 12px; color: #0d47a1; }
   .barra .checks { display: flex; gap: 14px; padding: 8px 0; }
   .barra .checks label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; margin: 0; cursor: pointer; }
   /* Mesmas setas do matricial. */
@@ -132,10 +144,10 @@
 {% endif %}
 {% if pagar %}
   {% set nav_rota = 'logistica.pagar_carregamentos' %}
-  {% set nav_filtro = {'f': 1, 'abertos': 1 if ver_abertos else '', 'pagos': 1 if ver_pagos else ''} %}
+  {% set nav_filtro = {'f': 1, 'abertos': 1 if ver_abertos else '', 'pagos': 1 if ver_pagos else '', 'dl': filtro_datas} %}
 {% else %}
   {% set nav_rota = 'logistica.acompanhar_carregamentos' %}
-  {% set nav_filtro = {'estagio': estagio or ''} %}
+  {% set nav_filtro = {'estagio': estagio or '', 'f': 1, 'andamento': 1 if ver_andamento else ''} %}
 {% endif %}
 <form class="barra" method="get">
   <a class="btn-mes-nav" title="{{ 'Mês anterior' if mes else 'Ano anterior' }}"
@@ -164,6 +176,20 @@
       <label><input type="checkbox" name="pagos" value="1" {% if ver_pagos %}checked{% endif %} onchange="this.form.submit()"> Pagos</label>
     </div>
   </div>
+  <div class="filtro-dl" id="filtro-dl">
+    <label>Data do lançamento</label>
+    <button type="button" class="dl-botao {{ 'ativo' if filtro_datas }}" id="dl-botao"
+            title="Dia em que o carregamento foi lançado (fechado em Montar)">
+      {% if filtro_datas %}{{ datas_lancamento | selectattr('marcada') | map(attribute='rotulo') | join(', ') }}{% else %}Todas{% endif %} ▾
+    </button>
+    <div class="dl-caixa" id="dl-caixa">
+      <label class="dl-todas"><input type="checkbox" id="dl-todas"> (Selecionar todas)</label>
+      {% for d in datas_lancamento %}
+      <label><input type="checkbox" class="dl-data" name="dl" value="{{ d.iso }}" {% if d.marcada %}checked{% endif %}> {{ d.rotulo }} · {{ d.nome }}</label>
+      {% endfor %}
+    </div>
+  </div>
+  {% if filtro_datas %}<div class="dl-aviso">Filtrando pela data do lançamento: o mês e o ano não valem.</div>{% endif %}
   {% else %}
   <div>
     <label>Estágio</label>
@@ -171,6 +197,13 @@
       <option value="">Todos</option>
       {% for n, nome in estagios %}<option value="{{ n }}" {% if n == estagio %}selected{% endif %}>{{ n }} · {{ nome }}</option>{% endfor %}
     </select>
+  </div>
+  <div>
+    <label>&nbsp;</label>
+    <input type="hidden" name="f" value="1">
+    <div class="checks">
+      <label {% if estagio %}title="Com um estágio escolhido, vale só o estágio"{% endif %}><input type="checkbox" name="andamento" value="1" {% if ver_andamento %}checked{% endif %} onchange="this.form.submit()"> Não finalizados</label>
+    </div>
   </div>
   {% endif %}
 </form>
@@ -183,7 +216,8 @@
         <th>Nº</th>
         <th class="col-sit" title="Situação: 🔒 fechado · vazio = aberto">🔒</th>
         <th>Estágio</th>
-        <th title="Postos com QR Code / postos do carregamento">QR Code</th>
+        <th title="Postos com a imagem do QR Code / postos do carregamento">QR Code</th>
+        <th title="Postos com o texto copia e cola / postos do carregamento">Texto</th>
         <th title="Comprovante colado ou pagamento forçado = pago">Pagamento</th>
         <th>Data do pedido</th>
         <th>Carregamento</th>
@@ -215,9 +249,11 @@
           {% endif %}
           {% endcall %}
         </td>
-        <td class="col-qr" title="Postos com QR Code / postos do carregamento — anexe abrindo o carregamento">
-          <span class="qr-conta {% if c.qtd_postos and c.qtd_qr >= c.qtd_postos %}completo{% elif c.qtd_qr %}parcial{% endif %}">{{ c.qtd_qr }}/{{ c.qtd_postos }}</span>
+        {% for qtd, oque in [(c.qtd_qr_img, 'a imagem do QR Code'), (c.qtd_qr_txt, 'o texto copia e cola')] %}
+        <td class="col-qr" title="Postos com {{ oque }} / postos do carregamento — anexe abrindo o carregamento">
+          <span class="qr-conta {% if c.qtd_postos and qtd >= c.qtd_postos %}completo{% elif qtd %}parcial{% endif %}">{{ qtd }}/{{ c.qtd_postos }}</span>
         </td>
+        {% endfor %}
         <td class="col-qr" onclick="event.stopPropagation()">
           <button type="button" class="btn-qr" data-tipo="pag" data-id="{{ c.id_carregamento }}"
                   data-numero="{{ c.numero }}" data-fechado="{{ 1 if c.situacao == 'FECHADO' else 0 }}"></button>
@@ -236,7 +272,7 @@
     </tbody>
     <tfoot>
       <tr>
-        <td colspan="11">TOTAL ({{ carregamentos|length }} carregamento{{ 's' if carregamentos|length > 1 }})</td>
+        <td colspan="12">TOTAL ({{ carregamentos|length }} carregamento{{ 's' if carregamentos|length > 1 }})</td>
         <td class="num">{{ '{:,.0f}'.format(total_volume).replace(',', '.') }}</td>
         <td class="num">{{ total_valor | br }}</td>
       </tr>
@@ -245,10 +281,40 @@
   {% else %}
     <div class="vazio">
       {% if pagar %}Nenhum carregamento {% if ver_abertos and not ver_pagos %}em aberto {% elif ver_pagos and not ver_abertos %}pago {% endif %}em {{ (nomes_meses[mes - 1] ~ '/') if mes }}{{ ano }}.
-      {% else %}Nenhum carregamento em {{ nomes_meses[mes - 1] }}/{{ ano }}{% if estagio %} no estágio escolhido{% endif %}.{% endif %}
+      {% else %}Nenhum carregamento{% if ver_andamento and not estagio %} não finalizado{% endif %} em {{ nomes_meses[mes - 1] }}/{{ ano }}{% if estagio %} no estágio escolhido{% endif %}.{% endif %}
     </div>
   {% endif %}
 </div>
+
+{% if pagar %}
+<script>
+// Data do lançamento: abre com "Selecionar todas" marcada e as datas em branco
+// (sem filtro). Marcar uma data desmarca "todas" e filtra só as marcadas;
+// marcar "todas" (ou desmarcar a última data) volta a não filtrar. Cada clique
+// já filtra (a página recarrega com a caixa aberta); clicar fora fecha.
+(function () {
+  const botao = document.getElementById("dl-botao"), caixa = document.getElementById("dl-caixa");
+  const todas = document.getElementById("dl-todas"), datas = [...document.querySelectorAll(".dl-data")];
+  const CHAVE = "pagar-dl-aberta";
+  todas.checked = !datas.some(c => c.checked);
+  const aplicar = () => { sessionStorage.setItem(CHAVE, "1"); caixa.closest("form").submit(); };
+  if (sessionStorage.getItem(CHAVE)) { caixa.classList.add("aberta"); sessionStorage.removeItem(CHAVE); }
+  botao.addEventListener("click", () => caixa.classList.toggle("aberta"));
+  todas.addEventListener("change", () => {
+    if (!todas.checked) { todas.checked = true; return; }   // desmarca-se marcando uma data
+    datas.forEach(c => { c.checked = false; });
+    aplicar();
+  });
+  datas.forEach(c => c.addEventListener("change", () => {
+    todas.checked = !datas.some(x => x.checked);
+    aplicar();
+  }));
+  document.addEventListener("click", ev => {
+    if (!document.getElementById("filtro-dl").contains(ev.target)) caixa.classList.remove("aberta");
+  });
+})();
+</script>
+{% endif %}
 
 {% if not pagar %}
 <script>

@@ -608,9 +608,18 @@
             return false;
         }
     </script>
-    
 
-
+    {# Log de uso: o "L" no canto abre o log desta tela. Só para quem pode
+       consultá-lo (superusuário; depois, CONFIGURACOES/LOG_USO). #}
+    {% if pode_ver_log and request.endpoint and request.endpoint != 'static'
+          and not request.endpoint.startswith('log_uso.') %}
+      <a href="{{ url_for('log_uso.consultar', ep=request.endpoint) }}"
+         title="Log de uso desta tela"
+         style="position:fixed; left:10px; bottom:10px; z-index:900; width:24px; height:24px;
+                line-height:24px; text-align:center; border-radius:6px; font:700 13px Arial, sans-serif;
+                color:#555; background:#eee; border:1px solid #ccc; text-decoration:none; opacity:.55;"
+         onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=.55">L</a>
+    {% endif %}
 
 </body>
 </html>
