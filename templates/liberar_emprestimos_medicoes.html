@@ -92,10 +92,11 @@
 
 <div class="painel">
   <p class="dica">
-    Use isso quando uma compra programada para uma filial for descarregada em outra
-    (ex.: caminhão de Bonito I desviado para Mauriti). Depois de liberada, a compra
-    some dos pendentes da filial de origem em Informar Medições e passa a aparecer
-    nos pendentes da filial de destino.
+    Use isso quando uma compra programada para uma filial for descarregada, no todo ou
+    em parte, em outra (ex.: caminhão de Bonito I desviado para Mauriti). Informe quantos
+    litros vão para a filial de destino: eles passam a aparecer nos pendentes dela em
+    Informar Medições, e o resto continua com a filial de origem — que pode descarregar
+    ou liberar para outra filial.
   </p>
 
   <form method="post">
@@ -106,9 +107,11 @@
         <select name="id_compra" id="id_compra" required>
           <option value="">Selecione...</option>
           {% for c in compras_disponiveis %}
-            <option value="{{ c.id_compra }}">
+            <option value="{{ c.id_compra }}" data-saldo="{{ '%.2f'|format(c.saldo) }}">
               {{ c.id_compra }} — {{ c.nome_filial }} — {{ c.produto or c.cod_produto }}
-              — saldo {{ "%.0f"|format(c.saldo) }} L ({{ c.data_compra.strftime('%d/%m/%Y') }})
+              — disponível {{ "{:,.0f}".format(c.saldo).replace(",", ".") }} L
+              {%- if c.emprestado > 0 %} (já emprestados {{ "{:,.0f}".format(c.emprestado).replace(",", ".") }} L){% endif %}
+              ({{ c.data_compra.strftime('%d/%m/%Y') }})
             </option>
           {% endfor %}
         </select>
@@ -122,6 +125,13 @@
             <option value="{{ f.cod_filial }}">{{ f.cod_filial }} - {{ f.nome_filial }}</option>
           {% endfor %}
         </select>
+      </div>
+
+      <div>
+        <label for="quantidade_liberada">Litros a liberar</label>
+        <input type="text" name="quantidade_liberada" id="quantidade_liberada"
+               inputmode="decimal" required style="min-width:130px;width:130px;text-align:right;">
+        <div class="dica" id="dicaDisponivel" style="margin:4px 0 0;"></div>
       </div>
 
       <div>
@@ -144,6 +154,8 @@
         <th>Produto</th>
         <th>Filial de origem</th>
         <th>Filial de destino</th>
+        <th class="col-qtd">Liberado (L)</th>
+        <th class="col-qtd">Falta descarregar (L)</th>
         <th>Data</th>
         <th>Liberado por</th>
         <th class="col-acoes">Ações</th>
@@ -156,10 +168,12 @@
           <td>{{ e.produto or e.cod_produto }}</td>
           <td>{{ e.cod_filial_origem }} - {{ e.nome_filial_origem }}</td>
           <td>{{ e.cod_filial_destino }} - {{ e.nome_filial_destino }}</td>
+          <td class="col-qtd">{{ "{:,.0f}".format(e.quantidade_liberada).replace(",", ".") }}</td>
+          <td class="col-qtd">{{ "{:,.0f}".format([e.saldo_destino, 0]|max).replace(",", ".") }}</td>
           <td>{{ e.data_liberacao.strftime('%d/%m/%Y') }}</td>
           <td>{{ e.nome_usuario_criador or '—' }}</td>
           <td class="col-acoes">
-            <form method="post" style="display:inline;" onsubmit="return confirm('Cancelar este empréstimo?');">
+            <form method="post" style="display:inline;" onsubmit="return confirmarEnvio(this, 'Cancelar este empréstimo? Os litros voltam para a filial de origem.')">
               <input type="hidden" name="acao" value="cancelar">
               <input type="hidden" name="id_emprestimo" value="{{ e.id_emprestimo }}">
               <button type="submit" class="btn-cancelar">Cancelar</button>
@@ -167,10 +181,31 @@
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="7" style="text-align:center;color:#777;">Nenhum empréstimo ativo.</td></tr>
+        <tr><td colspan="9" style="text-align:center;color:#777;">Nenhum empréstimo ativo.</td></tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
+
+<script>
+  // Ao escolher a compra, sugere o disponível inteiro (pode diminuir).
+  (function () {
+    const sel = document.getElementById("id_compra");
+    const qtd = document.getElementById("quantidade_liberada");
+    const dica = document.getElementById("dicaDisponivel");
+    const fmt = v => Number(v).toLocaleString("pt-BR", { maximumFractionDigits: 0 });
+    sel.addEventListener("change", function () {
+      const op = sel.options[sel.selectedIndex];
+      const saldo = op ? op.dataset.saldo : "";
+      if (saldo) {
+        qtd.value = fmt(saldo);
+        dica.textContent = "disponível: " + fmt(saldo) + " L";
+      } else {
+        qtd.value = "";
+        dica.textContent = "";
+      }
+    });
+  })();
+</script>
 
 {% endblock %}

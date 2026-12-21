@@ -590,8 +590,8 @@ listava compras da própria filial, e `api_medicoes_descarregos_salvar` recusava
 
 - Tabela `emprestimos_medicoes_descarregos` (`migrations/criar_emprestimos_medicoes_descarregos.sql`):
   `id_compra`, `cod_filial_origem` (capturado no momento da liberação), `cod_filial_destino`,
-  `data_liberacao`, `status` (`ATIVO`/`CANCELADO`). Índice único parcial em `id_compra` para
-  `status='ATIVO'` — uma compra só pode estar emprestada para **uma** filial por vez.
+  `data_liberacao`, `status` (`ATIVO`/`CANCELADO`). `quantidade_liberada`. Até 21/12/2026 o
+  índice único era só `id_compra` (a compra inteira para **uma** filial); ver Liberação parcial.
 - **Isolado de `descarregos_combustiveis`**, assim como `medicoes_descarregos` já é
   (ver seção de Informar Medições/Descarrego): não baixa estoque nem compra, não é o
   mesmo "empréstimo" que `consultar_emprestimos`/`consultar_saldo_emprestimos` reportam
@@ -604,7 +604,7 @@ listava compras da própria filial, e `api_medicoes_descarregos_salvar` recusava
 - Tela `GET/POST /medicoes/emprestimos/liberar` (`liberar_emprestimos_medicoes`,
   `templates/liberar_emprestimos_medicoes.html`): escolhe uma compra `ABERTA` com saldo
   das próprias filiais, escolhe a filial de destino (também das próprias filiais) e uma
-  data (só informativa). Lista embaixo os empréstimos `ATIVO`s com botão **Cancelar**
+  data (só informativa) e os litros (ver Liberação parcial). Lista embaixo os empréstimos `ATIVO`s com botão **Cancelar**
   — cancelar é recusado se a filial de destino já tiver lançado algum descarrego em
   `medicoes_descarregos` para aquela compra (exclua lá antes).
 - `api_medicoes_descarregos_pendentes` passou a trazer, além das compras da própria
@@ -615,6 +615,20 @@ listava compras da própria filial, e `api_medicoes_descarregos_salvar` recusava
   linha quando `emprestimo` é `true`.
 - `api_medicoes_descarregos_salvar` aceita `cod_filial` diferente da compra quando
   existe empréstimo `ATIVO` para essa compra com `cod_filial_destino` igual.
+- **Liberação parcial** (21/12/2026, `migrations/emprestimos_medicoes_quantidade_parcial.sql`):
+  cada empréstimo tem `quantidade_liberada` (obrigatória, > 0; os 76 antigos receberam
+  a quantidade comprada). De uma compra de 10.000 L, 5.000 vão para uma filial e o resto
+  fica com a origem — que descarrega ou libera para outra. O índice único passou a ser
+  **compra × destino** (`uq_emprestimos_medicoes_descarregos_ativo_destino`): a mesma
+  compra pode estar em várias filiais; liberar de novo para o mesmo destino **soma** na
+  linha. O que ainda é da origem é `SQL_LIVRE_EMPRESTIMO`: comprado − liberado ativo −
+  descarregos de Operações **fora** dos destinos emprestados (o feito no destino já está
+  coberto pelo liberado, não sai duas vezes); é o limite da liberação (recusa acima dele,
+  com `FOR UPDATE` na compra) e o saldo dos pendentes da origem. O destino vê
+  `SQL_SALDO_DESTINO_EMPRESTIMO` (liberado − o que Operações já descarregou nele). A tela
+  sugere o disponível inteiro ao escolher a compra e lista Liberado / Falta descarregar.
+  Não há como **reduzir** um empréstimo: cancelar (que devolve tudo à origem) e liberar de
+  novo — e o cancelamento continua barrado se o destino já lançou descarrego.
 
 ## Informar Compras — vários pedidos no mesmo dia
 

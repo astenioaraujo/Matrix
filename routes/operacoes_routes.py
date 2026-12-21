@@ -1923,6 +1923,44 @@ def menu_medicoes():
 # ---------------------------------------
 # LIBERAR DESCARREGO DE EMPRÉSTIMO (MEDIÇÕES)
 # ---------------------------------------
+# Quantidade de uma compra que ainda é da filial de origem: o comprado, menos
+# o que foi liberado (empréstimos ATIVOS, cada um com a sua quantidade) e menos
+# o que Operações já descarregou fora dos destinos emprestados (na própria
+# origem, em coligada, em venda extra...). O descarrego de Operações feito numa
+# filial de destino já está coberto pela quantidade liberada para ela — por
+# isso não sai duas vezes. Usa o alias "cc" de compras_combustiveis.
+SQL_LIVRE_EMPRESTIMO = """
+    (cc.quantidade_comprada
+     - COALESCE((SELECT SUM(e.quantidade_liberada)
+                 FROM emprestimos_medicoes_descarregos e
+                 WHERE e.id_compra = cc.id_compra AND e.status = 'ATIVO'), 0)
+     - COALESCE((SELECT SUM(d.quantidade_descarregada)
+                 FROM descarregos_combustiveis d
+                 WHERE d.id_compra = cc.id_compra
+                   AND NOT EXISTS (
+                       SELECT 1 FROM emprestimos_medicoes_descarregos e2
+                       WHERE e2.id_compra = d.id_compra
+                         AND e2.status = 'ATIVO'
+                         AND e2.cod_filial_destino = d.cod_filial_descarga
+                   )), 0))
+"""
+
+def _litros_br(valor):
+    """1234.5 -> '1.235' (litros sem casas, separador de milhar brasileiro)."""
+    return f"{float(valor or 0):,.0f}".replace(",", ".")
+
+
+# O que falta a filial de destino descarregar de um empréstimo: o liberado,
+# menos o que Operações já descarregou nela daquela compra. Alias "emp".
+SQL_SALDO_DESTINO_EMPRESTIMO = """
+    (emp.quantidade_liberada
+     - COALESCE((SELECT SUM(d.quantidade_descarregada)
+                 FROM descarregos_combustiveis d
+                 WHERE d.id_compra = emp.id_compra
+                   AND d.cod_filial_descarga = emp.cod_filial_destino), 0))
+"""
+
+
 @operacoes_bp.route("/medicoes/emprestimos/liberar", methods=["GET", "POST"])
 @permissao_obrigatoria(
     "OPERACOES",
@@ -2008,9 +2046,15 @@ def liberar_emprestimos_medicoes():
             id_compra_txt = (request.form.get("id_compra") or "").strip()
             cod_filial_destino_txt = (request.form.get("cod_filial_destino") or "").strip()
             data_liberacao_txt = (request.form.get("data_liberacao") or "").strip()
+            quantidade_txt = (request.form.get("quantidade_liberada") or "").strip()
 
             if not id_compra_txt.isdigit() or not cod_filial_destino_txt.isdigit():
                 flash("Selecione a compra e a filial de destino.", "error")
+                return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
+
+            quantidade_liberada = round(parse_valor_br(quantidade_txt), 2)
+            if quantidade_liberada <= 0:
+                flash("Informe a quantidade a liberar (litros, maior que zero).", "error")
                 return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
 
             id_compra = int(id_compra_txt)
@@ -2056,63 +2100,97 @@ def liberar_emprestimos_medicoes():
                 flash("A filial de destino tem que ser diferente da filial da compra.", "error")
                 return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
 
-            cur.execute("""
-                SELECT 1 FROM emprestimos_medicoes_descarregos
-                WHERE id_compra = %s AND cod_empresa = %s AND status = 'ATIVO'
-            """, (id_compra, cod_empresa))
+            # A compra está travada (FOR UPDATE acima): duas liberações ao
+            # mesmo tempo não passam juntas do que sobra.
+            cur.execute(f"""
+                SELECT {SQL_LIVRE_EMPRESTIMO} AS livre
+                FROM compras_combustiveis cc
+                WHERE cc.id_compra = %s
+            """, (id_compra,))
+            livre = float(cur.fetchone()["livre"] or 0)
 
-            if cur.fetchone():
+            if quantidade_liberada > round(livre, 2) + 0.001:
                 conn.rollback()
-                flash("Essa compra já está emprestada para outra filial.", "error")
+                flash(
+                    f"Só há {_litros_br(max(livre, 0))} L dessa compra ainda com a filial de "
+                    f"origem; não dá para liberar {_litros_br(quantidade_liberada)} L.",
+                    "error",
+                )
                 return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
 
+            # Já emprestada para o mesmo destino: soma na mesma linha.
             cur.execute("""
-                INSERT INTO emprestimos_medicoes_descarregos (
-                    cod_empresa, id_compra, cod_filial_origem, cod_filial_destino,
-                    data_liberacao, status, id_usuario_criador, criado_em, atualizado_em
-                )
-                VALUES (%s, %s, %s, %s, %s, 'ATIVO', %s, NOW(), NOW())
-            """, (cod_empresa, id_compra, cod_filial_origem, cod_filial_destino,
-                  data_liberacao, id_usuario))
+                SELECT id_emprestimo FROM emprestimos_medicoes_descarregos
+                WHERE id_compra = %s AND cod_empresa = %s
+                  AND cod_filial_destino = %s AND status = 'ATIVO'
+                FOR UPDATE
+            """, (id_compra, cod_empresa, cod_filial_destino))
+            existente = cur.fetchone()
+
+            if existente:
+                cur.execute("""
+                    UPDATE emprestimos_medicoes_descarregos
+                    SET quantidade_liberada = quantidade_liberada + %s,
+                        data_liberacao = %s,
+                        atualizado_em = NOW()
+                    WHERE id_emprestimo = %s
+                """, (quantidade_liberada, data_liberacao, existente["id_emprestimo"]))
+                mensagem = (f"{_litros_br(quantidade_liberada)} L somados ao empréstimo "
+                            "que já existia para essa filial.")
+            else:
+                cur.execute("""
+                    INSERT INTO emprestimos_medicoes_descarregos (
+                        cod_empresa, id_compra, cod_filial_origem, cod_filial_destino,
+                        quantidade_liberada, data_liberacao, status, id_usuario_criador,
+                        criado_em, atualizado_em
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, 'ATIVO', %s, NOW(), NOW())
+                """, (cod_empresa, id_compra, cod_filial_origem, cod_filial_destino,
+                      quantidade_liberada, data_liberacao, id_usuario))
+                mensagem = f"Empréstimo de {_litros_br(quantidade_liberada)} L liberado."
+
+            sobra = livre - quantidade_liberada
+            if sobra > 0.001:
+                mensagem += (f" Ficam {_litros_br(sobra)} L com a filial de origem, "
+                             "que pode descarregar ou liberar para outra filial.")
 
             conn.commit()
-            flash("Empréstimo liberado com sucesso.", "success")
+            flash(mensagem, "success")
             return redirect(url_for("operacoes.liberar_emprestimos_medicoes"))
 
         # -----------------------------------
         # GET — compras disponíveis para emprestar
         # -----------------------------------
-        cur.execute("""
-            SELECT
-                cc.id_compra,
-                cc.data_compra,
-                cc.cod_filial,
-                f.nome_filial,
-                cc.cod_produto,
-                c.descricao AS produto,
-                cc.quantidade_comprada,
-                (cc.quantidade_comprada - COALESCE(SUM(d.quantidade_descarregada), 0)) AS saldo
-            FROM compras_combustiveis cc
-            JOIN filiais f ON f.cod_empresa = cc.cod_empresa AND f.cod_filial = cc.cod_filial
-            LEFT JOIN combustiveis c ON c.cod_empresa = cc.cod_empresa AND c.cod_produto = cc.cod_produto
-            LEFT JOIN descarregos_combustiveis d ON d.id_compra = cc.id_compra
-            LEFT JOIN emprestimos_medicoes_descarregos emp
-                ON emp.id_compra = cc.id_compra AND emp.status = 'ATIVO'
-            WHERE cc.cod_empresa = %s
-              AND cc.cod_filial = ANY(%s)
-              AND cc.status = 'ABERTA'
-              AND emp.id_emprestimo IS NULL
-            GROUP BY cc.id_compra, cc.data_compra, cc.cod_filial, f.nome_filial,
-                     cc.cod_produto, c.descricao, cc.quantidade_comprada
-            HAVING (cc.quantidade_comprada - COALESCE(SUM(d.quantidade_descarregada), 0)) > 0
-            ORDER BY cc.data_compra DESC, cc.id_compra DESC
+        cur.execute(f"""
+            SELECT * FROM (
+                SELECT
+                    cc.id_compra,
+                    cc.data_compra,
+                    cc.cod_filial,
+                    f.nome_filial,
+                    cc.cod_produto,
+                    c.descricao AS produto,
+                    cc.quantidade_comprada,
+                    {SQL_LIVRE_EMPRESTIMO} AS saldo,
+                    (SELECT COALESCE(SUM(e.quantidade_liberada), 0)
+                     FROM emprestimos_medicoes_descarregos e
+                     WHERE e.id_compra = cc.id_compra AND e.status = 'ATIVO') AS emprestado
+                FROM compras_combustiveis cc
+                JOIN filiais f ON f.cod_empresa = cc.cod_empresa AND f.cod_filial = cc.cod_filial
+                LEFT JOIN combustiveis c ON c.cod_empresa = cc.cod_empresa AND c.cod_produto = cc.cod_produto
+                WHERE cc.cod_empresa = %s
+                  AND cc.cod_filial = ANY(%s)
+                  AND cc.status = 'ABERTA'
+            ) x
+            WHERE x.saldo > 0
+            ORDER BY x.data_compra DESC, x.id_compra DESC
         """, (cod_empresa, codigos_filiais))
         compras_disponiveis = cur.fetchall() or []
 
         # -----------------------------------
         # GET — empréstimos ativos
         # -----------------------------------
-        cur.execute("""
+        cur.execute(f"""
             SELECT
                 emp.id_emprestimo,
                 emp.id_compra,
@@ -2124,6 +2202,8 @@ def liberar_emprestimos_medicoes():
                 cc.cod_produto,
                 c.descricao AS produto,
                 cc.quantidade_comprada,
+                emp.quantidade_liberada,
+                {SQL_SALDO_DESTINO_EMPRESTIMO} AS saldo_destino,
                 u.nome AS nome_usuario_criador,
                 emp.criado_em
             FROM emprestimos_medicoes_descarregos emp
@@ -2144,7 +2224,7 @@ def liberar_emprestimos_medicoes():
                  OR emp.cod_filial_origem = ANY(%s)
                  OR emp.cod_filial_destino = ANY(%s)
               )
-            ORDER BY emp.criado_em DESC
+            ORDER BY emp.id_compra DESC, emp.criado_em
         """, (cod_empresa, tipo_global, codigos_filiais, codigos_filiais))
         emprestimos_ativos = cur.fetchall() or []
 
@@ -7531,38 +7611,50 @@ def api_medicoes_descarregos_pendentes():
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        cur.execute("""
-            SELECT
-                cc.id_compra,
-                cc.data_compra,
-                fc.nome_fornecedor,
-                cc.quantidade_comprada,
-                cc.quantidade_comprada - COALESCE(d.total_descarregado, 0) AS saldo,
-                emp.id_emprestimo IS NOT NULL AS emprestimo,
-                fo.nome_filial AS nome_filial_origem
-            FROM compras_combustiveis cc
-            LEFT JOIN (
-                SELECT id_compra, SUM(quantidade_descarregada) AS total_descarregado
-                FROM descarregos_combustiveis
-                WHERE cod_empresa = %s
-                GROUP BY id_compra
-            ) d ON d.id_compra = cc.id_compra
+        # Pendentes da filial: as compras dela, com o que ainda não foi
+        # emprestado nem descarregado (SQL_LIVRE_EMPRESTIMO), mais as
+        # quantidades que outras filiais liberaram para ela.
+        cur.execute(f"""
+            SELECT p.*, fc.nome_fornecedor
+            FROM (
+                SELECT
+                    cc.id_compra, cc.data_compra, cc.id_fornecedor,
+                    cc.quantidade_comprada,
+                    {SQL_LIVRE_EMPRESTIMO} AS saldo,
+                    FALSE AS emprestimo,
+                    NULL::numeric AS quantidade_liberada,
+                    NULL::text AS nome_filial_origem
+                FROM compras_combustiveis cc
+                WHERE cc.cod_empresa = %s
+                  AND cc.cod_produto = %s
+                  AND cc.status = 'ABERTA'
+                  AND cc.cod_filial = %s
+
+                UNION ALL
+
+                SELECT
+                    cc.id_compra, cc.data_compra, cc.id_fornecedor,
+                    cc.quantidade_comprada,
+                    {SQL_SALDO_DESTINO_EMPRESTIMO} AS saldo,
+                    TRUE AS emprestimo,
+                    emp.quantidade_liberada,
+                    fo.nome_filial AS nome_filial_origem
+                FROM emprestimos_medicoes_descarregos emp
+                JOIN compras_combustiveis cc
+                  ON cc.cod_empresa = emp.cod_empresa AND cc.id_compra = emp.id_compra
+                LEFT JOIN filiais fo
+                  ON fo.cod_empresa = emp.cod_empresa AND fo.cod_filial = emp.cod_filial_origem
+                WHERE emp.cod_empresa = %s
+                  AND emp.status = 'ATIVO'
+                  AND emp.cod_filial_destino = %s
+                  AND cc.cod_produto = %s
+                  AND cc.status = 'ABERTA'
+            ) p
             LEFT JOIN fornecedores_combustiveis fc
-              ON fc.id_fornecedor = cc.id_fornecedor
-            LEFT JOIN emprestimos_medicoes_descarregos emp
-              ON emp.id_compra = cc.id_compra AND emp.status = 'ATIVO'
-            LEFT JOIN filiais fo
-              ON fo.cod_empresa = emp.cod_empresa AND fo.cod_filial = emp.cod_filial_origem
-            WHERE cc.cod_empresa = %s
-              AND cc.cod_produto = %s
-              AND cc.status = 'ABERTA'
-              AND cc.quantidade_comprada - COALESCE(d.total_descarregado, 0) > 0
-              AND (
-                    (emp.id_emprestimo IS NULL AND cc.cod_filial = %s)
-                 OR (emp.id_emprestimo IS NOT NULL AND emp.cod_filial_destino = %s)
-              )
-            ORDER BY cc.data_compra, cc.id_compra
-        """, (cod_empresa, cod_empresa, cod_produto, cod_filial, cod_filial))
+              ON fc.id_fornecedor = p.id_fornecedor
+            WHERE p.saldo > 0
+            ORDER BY p.data_compra, p.id_compra
+        """, (cod_empresa, cod_produto, cod_filial, cod_empresa, cod_filial, cod_produto))
         linhas = cur.fetchall() or []
     finally:
         cur.close()
@@ -7575,6 +7667,7 @@ def api_medicoes_descarregos_pendentes():
         "quantidade_comprada": float(l["quantidade_comprada"] or 0),
         "saldo": float(l["saldo"] or 0),
         "emprestimo": bool(l["emprestimo"]),
+        "quantidade_liberada": float(l["quantidade_liberada"] or 0),
         "filial_origem": l["nome_filial_origem"] or "",
     } for l in linhas]
 
