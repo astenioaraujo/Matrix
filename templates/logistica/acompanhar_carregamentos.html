@@ -3,6 +3,8 @@
 
 {% include "components/nav.html" %}
 
+{% from "logistica/_estagio_historico.html" import estilo_hist, quem_estagio %}
+{{ estilo_hist() }}
 {% set nomes_meses = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'] %}
 
 <style>
@@ -200,15 +202,18 @@
         <td><strong>{{ c.numero }}</strong></td>
         <td class="col-sit" title="{{ 'Fechado' if c.situacao == 'FECHADO' else 'Aberto' }}">{{ '🔒' if c.situacao == 'FECHADO' }}</td>
         <td onclick="event.stopPropagation()">
+          {% call quem_estagio(c) %}
           {% if pagar %}
           <span class="estagio-txt" id="est-{{ c.id_carregamento }}">{{ c.estagio }} · {{ nomes_estagio[c.estagio] }}</span>
           {% else %}
           <select class="estagio e{{ c.estagio }}" data-id="{{ c.id_carregamento }}" data-numero="{{ c.numero }}"
-                  data-atual="{{ c.estagio }}" {% if c.situacao != 'FECHADO' %}disabled title="Aberto: só muda de estágio depois de fechado"{% endif %}>
+                  data-atual="{{ c.estagio }}"
+                  {% if c.situacao != 'FECHADO' %}disabled title="Aberto: só muda de estágio depois de fechado"
+                  {% elif c.estagio_travado %}disabled title="Finalizado em {{ c.estagio_travado }}: o estágio só se altera no mesmo dia da finalização"{% endif %}>
             {% for n, nome in estagios %}<option value="{{ n }}" {% if n == c.estagio %}selected{% endif %}>{{ n }} · {{ nome }}</option>{% endfor %}
           </select>
           {% endif %}
-          <span class="quem">{% if c.estagio_em_br %}{{ c.estagio_em_br }}{% if c.nome_estagio %} · {{ c.nome_estagio }}{% endif %}{% endif %}</span>
+          {% endcall %}
         </td>
         <td class="col-qr" title="Postos com QR Code / postos do carregamento — anexe abrindo o carregamento">
           <span class="qr-conta {% if c.qtd_postos and c.qtd_qr >= c.qtd_postos %}completo{% elif c.qtd_qr %}parcial{% endif %}">{{ c.qtd_qr }}/{{ c.qtd_postos }}</span>
@@ -247,6 +252,20 @@
 
 {% if not pagar %}
 <script>
+// nova linha na tabela do mouse, marcada como a última
+function acrescentarHistorico(id, d) {
+  const corpo = document.querySelector("#pop-" + id + " tbody");
+  if (!corpo) return;
+  corpo.querySelector("tr.sem")?.remove();
+  corpo.querySelectorAll("tr.ultimo").forEach(tr => tr.classList.remove("ultimo"));
+  const tr = document.createElement("tr");
+  tr.className = "ultimo";
+  [d.estagio + " · " + d.nome_estagio, d.quando, d.nome || "—"].forEach(t => {
+    const td = document.createElement("td"); td.textContent = t; tr.append(td);
+  });
+  corpo.append(tr);
+}
+
 document.querySelectorAll("select.estagio").forEach(sel => {
   sel.addEventListener("change", async () => {
     const erro = document.getElementById("erro-estagio");
@@ -265,7 +284,12 @@ document.querySelectorAll("select.estagio").forEach(sel => {
       if (!d.ok) throw new Error(d.erro || "Não foi possível mudar o estágio.");
       sel.dataset.atual = sel.value;
       sel.className = "estagio e" + sel.value;
-      if (!d.sem_mudanca) sel.nextElementSibling.textContent = d.quando + (d.nome ? " · " + d.nome : "") + " ✔";
+      if (!d.sem_mudanca) {
+        const quem = document.getElementById("quem-" + sel.dataset.id);
+        quem.classList.remove("sem");
+        quem.textContent = (d.nome || "—") + " em " + d.curto + " ✔";
+        acrescentarHistorico(sel.dataset.id, d);
+      }
     } catch (e) {
       sel.value = sel.dataset.atual;
       erro.textContent = e.message;
@@ -440,6 +464,11 @@ async function chamar(alvo, metodo, corpo) {
   if (d.estagio) {
     const e = document.getElementById("est-" + alvo.id);
     if (e) e.textContent = d.estagio + " · " + d.nome_estagio;
+    if (d.quando) {
+      const quem = document.getElementById("quem-" + alvo.id);
+      if (quem) { quem.classList.remove("sem"); quem.textContent = (d.nome || "—") + " em " + d.curto; }
+      if (typeof acrescentarHistorico === "function") acrescentarHistorico(alvo.id, d);
+    }
   }
   rotuloBotao(alvo.botao);
   if (janela === alvo) desenhar();

@@ -506,6 +506,7 @@ def carregamentos():
         cur.execute("""
             SELECT
                 c.id_carregamento, c.numero, c.data_pedido, c.data_carregamento, c.situacao, c.estagio,
+                c.estagio_em,
                 m.nome AS motorista, f.nome_fornecedor AS distribuidora,
                 ca.placa AS placa_carreta, cv.placa AS placa_cavalo,
                 COALESCE(SUM(i.quantidade), 0) AS volume,
@@ -527,6 +528,7 @@ def carregamentos():
         lista = cur.fetchall() or []
         for c in lista:
             c["nome_estagio"] = NOMES_ESTAGIO.get(c["estagio"], "")
+        _anexar_estagios(cur, lista)
 
         # carregamentos ainda abertos em qualquer mês (não se perdem fora do filtro)
         cur.execute("""
@@ -701,6 +703,8 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, volta
         somente_leitura=somente_leitura,
         estagios=ESTAGIOS_CARREGAMENTO,
         historico_estagios=historico,
+        estagio_travado=(lambda t: t.strftime("%d/%m/%Y") if t else "")(
+            _estagio_travado(cabecalho.get("estagio"), cabecalho.get("estagio_em"))) if cabecalho else "",
         pode_estagio=somente_leitura and _pode("ACOMPANHAR_CARREGAMENTOS"),
         motivo_nao_reabre=_motivo_nao_reabre(cabecalho, len(qrcodes)) if cabecalho else None,
         # QR Code por posto, no resumo: 'anexar' (Acompanhar) ou 'ver' (Pagar)
@@ -1103,6 +1107,67 @@ def _historico_estagios(cur, id_carregamento):
     ]
 
 
+def _momento_curto(momento):
+    """'18/12 às 17h27' (hora local)."""
+    return momento.strftime("%d/%m às %Hh%M")
+
+
+def _historicos_estagio_lista(cur, ids):
+    """Para cada carregamento, os estágios por onde passou, do mais antigo ao
+    mais recente: o 1 · Lançado é o fechamento (quem fechou e quando); depois,
+    cada mudança gravada em logistica_carregamentos_estagios."""
+    if not ids:
+        return {}
+    ids = list(ids)
+    saida = {i: [] for i in ids}
+    cur.execute("""
+        SELECT id_carregamento, fechado_em, nome_fechamento
+        FROM logistica_carregamentos WHERE id_carregamento = ANY(%s)
+    """, (ids,))
+    for r in cur.fetchall():
+        if r["fechado_em"]:
+            saida[r["id_carregamento"]].append({
+                "estagio": 1, "nome_estagio": NOMES_ESTAGIO[1], "nome": r["nome_fechamento"] or "",
+                "momento": _utc_para_br(r["fechado_em"]), "fechamento": True,
+            })
+    cur.execute("""
+        SELECT id_carregamento, estagio, nome_usuario, criado_em
+        FROM logistica_carregamentos_estagios
+        WHERE id_carregamento = ANY(%s)
+        ORDER BY criado_em, id_carregamento_estagio
+    """, (ids,))
+    for r in cur.fetchall():
+        saida[r["id_carregamento"]].append({
+            "estagio": r["estagio"], "nome_estagio": NOMES_ESTAGIO.get(r["estagio"], "?"),
+            "nome": r["nome_usuario"] or "", "momento": _utc_para_br(r["criado_em"]), "fechamento": False,
+        })
+    for lista in saida.values():
+        lista.sort(key=lambda h: h["momento"])
+        for h in lista:
+            h["quando"] = h["momento"].strftime("%d/%m/%Y %H:%M")
+            h["curto"] = _momento_curto(h["momento"])
+    return saida
+
+
+def _estagio_travado(estagio, estagio_em):
+    """Finalizado só aceita mudança no mesmo dia (hora local) em que foi
+    finalizado. Devolve a data da finalização quando travado, senão None."""
+    if estagio != ESTAGIO_FINALIZADO or not estagio_em:
+        return None
+    dia = _utc_para_br(estagio_em).date()
+    return dia if dia < _hoje_br() else None
+
+
+def _anexar_estagios(cur, lista):
+    """Põe em cada carregamento da lista o histórico e a trava do estágio."""
+    hist = _historicos_estagio_lista(cur, [c["id_carregamento"] for c in lista])
+    for c in lista:
+        c["hist_estagio"] = hist.get(c["id_carregamento"], [])
+        c["ult_estagio"] = c["hist_estagio"][-1] if c["hist_estagio"] else None
+        travado = _estagio_travado(c["estagio"], c.get("estagio_em"))
+        c["estagio_travado"] = travado.strftime("%d/%m/%Y") if travado else ""
+
+
 # SQL do "pago": comprovante colado ou pagamento forçado (derivado, não é coluna)
 SQL_PAGO = "(c.comprovante_imagem IS NOT NULL OR c.pago_forcado)"
 
@@ -1150,6 +1215,7 @@ def _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=None, pagos=None):
         c["estagio_em_br"] = (_utc_para_br(c["estagio_em"]).strftime("%d/%m/%Y %H:%M")
                               if c["estagio_em"] else "")
         c["pag"] = _pagamento_json(c)
+    _anexar_estagios(cur, lista)
     return lista
 
 
@@ -1236,7 +1302,7 @@ def mudar_estagio_carregamento(id_carregamento):
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
         cur.execute("""
-            SELECT numero, situacao, estagio FROM logistica_carregamentos
+            SELECT numero, situacao, estagio, estagio_em FROM logistica_carregamentos
             WHERE id_carregamento = %s AND cod_empresa = %s
             FOR UPDATE
         """, (id_carregamento, cod_empresa))
@@ -1244,6 +1310,12 @@ def mudar_estagio_carregamento(id_carregamento):
         if not cab:
             conn.rollback()
             return {"ok": False, "erro": "Carregamento não encontrado."}, 404
+        travado = _estagio_travado(cab["estagio"], cab["estagio_em"])
+        if travado:
+            conn.rollback()
+            return {"ok": False, "erro": f"O carregamento nº {cab['numero']} foi finalizado em "
+                                         f"{travado.strftime('%d/%m/%Y')}: o estágio só se altera no "
+                                         "mesmo dia da finalização."}, 409
         if cab["situacao"] != "FECHADO":
             conn.rollback()
             return {"ok": False, "erro": f"O carregamento nº {cab['numero']} ainda está aberto: "
@@ -1278,6 +1350,7 @@ def mudar_estagio_carregamento(id_carregamento):
         "ok": True, "estagio": novo, "nome_estagio": NOMES_ESTAGIO[novo],
         "anterior": NOMES_ESTAGIO.get(cab["estagio"], ""),
         "quando": _utc_para_br(quando).strftime("%d/%m/%Y %H:%M"), "nome": nome,
+        "curto": _momento_curto(_utc_para_br(quando)),
     }
 
 
@@ -1604,7 +1677,14 @@ def pagamento_carregamento(id_carregamento):
         "pag": _pagamento_json(linha) if linha else None,
         "estagio": estagio_novo,
         "nome_estagio": NOMES_ESTAGIO.get(estagio_novo, ""),
+        **({"nome": session.get("nome_usuario", ""),
+            "quando": _hoje_hora_br().strftime("%d/%m/%Y %H:%M"),
+            "curto": _momento_curto(_hoje_hora_br())} if estagio_novo else {}),
     }
+
+
+def _hoje_hora_br():
+    return datetime.now(ZoneInfo("America/Recife")).replace(tzinfo=None)
 
 
 @logistica_bp.route("/api/precos-compra")

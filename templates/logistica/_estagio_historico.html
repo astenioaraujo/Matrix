@@ -1,0 +1,48 @@
+{# Quem mudou o estágio e quando, com a tabela de todas as mudanças ao passar
+   o mouse. Usado em Montar e em Acompanhar/Pagar Carregamentos.
+   Importar com: {% from "logistica/_estagio_historico.html" import estilo_hist, quem_estagio %} #}
+
+{% macro estilo_hist() %}
+<style>
+  .est-hist { position: relative; display: inline-block; min-width: 230px; }
+  .est-hist .quem { display: block; font-size: 11px; color: #666; margin-top: 3px; cursor: help; }
+  .est-hist .quem.sem { color: #aaa; }
+  .est-hist .trava { display: block; font-size: 11px; color: #9f2f2f; margin-top: 2px; }
+  .est-pop { display: none; position: absolute; left: 0; top: 100%; z-index: 600; margin-top: 4px;
+             background: #fff; border: 1px solid #c9b3d6; border-radius: 10px; padding: 8px 10px;
+             box-shadow: 0 8px 24px rgba(0,0,0,.18); cursor: default; }
+  .est-hist:hover .est-pop { display: block; }
+  .est-pop .tit { font-weight: 800; color: #4a148c; font-size: 12px; margin-bottom: 6px; }
+  .est-pop table { min-width: 0; border-collapse: collapse; font-size: 12px; }
+  .est-pop th, .est-pop td { border: 1px solid #e3e3e3; padding: 4px 8px; white-space: nowrap; background: #fff; }
+  .est-pop th { background: #f3e9f8; }
+  .est-pop tr.ultimo td { font-weight: 700; background: #faf5fd; }
+  .est-pop .obs { color: #888; font-weight: 400; }
+</style>
+{% endmacro %}
+
+{# c: o carregamento, com hist_estagio / ult_estagio / estagio_travado (_anexar_estagios). #}
+{% macro quem_estagio(c) %}
+<span class="est-hist">
+  {{ caller() if caller }}
+  {% if c.ult_estagio %}
+  <span class="quem" id="quem-{{ c.id_carregamento }}">{{ c.ult_estagio.nome or '—' }} em {{ c.ult_estagio.curto }}</span>
+  {% else %}
+  <span class="quem sem" id="quem-{{ c.id_carregamento }}">sem registro</span>
+  {% endif %}
+  {% if c.estagio_travado %}<span class="trava">🔒 finalizado em {{ c.estagio_travado }} — não se altera mais</span>{% endif %}
+  <span class="est-pop" id="pop-{{ c.id_carregamento }}">
+    <span class="tit" style="display:block">Carregamento nº {{ c.numero }} — mudanças de estágio</span>
+    <table>
+      <thead><tr><th>Estágio</th><th>Data e hora</th><th>Quem</th></tr></thead>
+      <tbody>
+        {% for h in c.hist_estagio %}
+        <tr class="{{ 'ultimo' if loop.last }}"><td>{{ h.estagio }} · {{ h.nome_estagio }}{% if h.fechamento %} <span class="obs">(fechamento)</span>{% endif %}</td><td>{{ h.quando }}</td><td>{{ h.nome or '—' }}</td></tr>
+        {% else %}
+        <tr class="sem"><td colspan="3" style="color:#888">Nenhuma mudança registrada.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </span>
+</span>
+{% endmacro %}

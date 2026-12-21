@@ -3,6 +3,8 @@
 
 {% include "components/nav.html" %}
 
+{% from "logistica/_estagio_historico.html" import estilo_hist, quem_estagio %}
+{{ estilo_hist() }}
 {% set nomes_meses = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'] %}
 
 <style>
@@ -113,7 +115,7 @@
       <tr onclick="window.location='{{ url_for('logistica.carregamento_form', id_carregamento=c.id_carregamento) }}'">
         <td><strong>{{ c.numero }}</strong></td>
         <td class="col-sit" title="{{ 'Fechado' if c.situacao == 'FECHADO' else 'Aberto' }}">{{ '🔒' if c.situacao == 'FECHADO' }}</td>
-        <td>{% if c.situacao == 'FECHADO' %}<span class="est {{ 'fin' if c.estagio == estagio_finalizado }}">{{ c.estagio }} · {{ c.nome_estagio }}</span>{% else %}<span style="color:#999">em montagem</span>{% endif %}</td>
+        <td>{% if c.situacao == 'FECHADO' %}{% call quem_estagio(c) %}<span class="est {{ 'fin' if c.estagio == estagio_finalizado }}">{{ c.estagio }} · {{ c.nome_estagio }}</span>{% endcall %}{% else %}<span style="color:#999">em montagem</span>{% endif %}</td>
         <td class="col-fin">{% if c.estagio == estagio_finalizado %}<span class="ok-fin" title="Finalizado">✔</span>{% endif %}</td>
         <td>{{ c.data_pedido.strftime('%d/%m/%Y') }}</td>
         <td>{{ c.data_carregamento.strftime('%d/%m/%Y') if c.data_carregamento else '—' }}</td>

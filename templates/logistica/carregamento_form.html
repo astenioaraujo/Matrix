@@ -220,13 +220,15 @@
     <div class="trilha">
       {% for n, nome in estagios %}
       <button type="button" class="etapa {% if n < cab.estagio %}feita{% elif n == cab.estagio %}atual{% endif %}"
-              data-estagio="{{ n }}" {% if not fechado or not pode_estagio %}disabled{% endif %}
+              data-estagio="{{ n }}" {% if not fechado or not pode_estagio or estagio_travado %}disabled{% endif %}
               onclick="mudarEstagio({{ n }})"><b>{{ n }}</b> {{ nome }}</button>
       {% endfor %}
     </div>
   </div>
   {% if not fechado %}
   <div class="pe-aviso">✎ Este carregamento ainda está <strong>aberto</strong> (em montagem): o estágio só muda depois de fechado.</div>
+  {% elif estagio_travado %}
+  <div class="pe-aviso">🔒 Finalizado em {{ estagio_travado }}: o estágio só se altera no mesmo dia da finalização.</div>
   {% elif pode_estagio %}
   <div class="pe-dica">Clique no estágio para mudar. Dá para voltar, se marcou errado — fica tudo no histórico.</div>
   {% endif %}
@@ -1001,7 +1003,7 @@ document.getElementById("data_pedido").addEventListener("change", async function
   if (tentouSalvar) mostrarErros(validarCarga());
 });
 
-{% if somente_leitura and fechado and pode_estagio %}
+{% if somente_leitura and fechado and pode_estagio and not estagio_travado %}
 const URL_ESTAGIO = "{{ url_for('logistica.mudar_estagio_carregamento', id_carregamento=cab.id_carregamento) }}";
 const NOMES_ESTAGIO = {{ estagios | tojson }};
 let estagioAtual = {{ cab.estagio }};
