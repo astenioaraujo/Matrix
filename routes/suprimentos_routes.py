@@ -11,7 +11,7 @@ from flask import Blueprint, flash, jsonify, redirect, render_template, request,
 from psycopg2.extras import RealDictCursor
 
 from db import get_connection
-from security_helpers import permissao_obrigatoria, usuario_tem_permissao
+from security_helpers import permissao_obrigatoria, usuario_filiais_ativas, usuario_tem_permissao
 from services.imagem import _registrar_heif, reduzir_imagem_colada
 from services.pdf_reducao import preparar_pdf_reduzido
 from services.supabase_storage import deletar_arquivo, upload_arquivo, url_publica
@@ -242,6 +242,44 @@ def _id_fornecedor(cur, cod_empresa, nome, id_compra=None):
     return cur.fetchone()[0]
 
 
+def _filiais_do_usuario():
+    """Filiais de Uso e Consumo do usuário (usuarios_filiais): o gerente lança e
+    vê só a dele, a Heloísa vê todas. None = sem recorte (superusuário)."""
+    if session.get("tipo_global") == "superusuario":
+        return None
+    return [int(c) for c in usuario_filiais_ativas(
+        session["id_usuario"], str(session["cod_empresa"]).strip())]
+
+
+def _filial_liberada(filial):
+    filiais = _filiais_do_usuario()
+    return filiais is None or filial in filiais
+
+
+# condição SQL do recorte; o parâmetro (a lista ou None) entra duas vezes
+SQL_FILIAIS = "(%s::int[] IS NULL OR {}::int = ANY(%s::int[]))"
+
+MESES_RETENCAO_NOTA_COMPRA = 6
+APROVACAO_PADRAO = "Pré-aprovado pelo orçamento"
+
+
+def _tirar_notas_vencidas(cur, cod_empresa):
+    """Notas anexadas há mais de 6 meses saem do banco; devolve os arquivos, a
+    apagar do Storage depois do commit. A compra fica. Poucas por vez, para não
+    segurar a gravação de quem está lançando."""
+    cur.execute("""
+        WITH vencidas AS (
+            SELECT id_suprimentos_compra, arquivo_nota FROM suprimentos_compras
+            WHERE cod_empresa = %s AND arquivo_nota IS NOT NULL
+              AND nota_em < now() - make_interval(months => %s)
+            ORDER BY nota_em LIMIT 20 FOR UPDATE SKIP LOCKED)
+        UPDATE suprimentos_compras c SET arquivo_nota = NULL
+        FROM vencidas v WHERE c.id_suprimentos_compra = v.id_suprimentos_compra
+        RETURNING v.arquivo_nota
+    """, (cod_empresa, MESES_RETENCAO_NOTA_COMPRA))
+    return [linha[0] for linha in cur.fetchall()]
+
+
 def _inicio_e_fim(ano, mes):
     return date(ano, mes, 1), (date(ano, mes + 1, 1) if mes < 12 else date(ano + 1, 1, 1))
 
@@ -257,11 +295,12 @@ def compras_uso_consumo():
     ano, mes = _ler_periodo(request.args) or (hoje.year, hoje.month)
     inicio, fim = _inicio_e_fim(ano, mes)
     filial = request.args.get("filial", type=int)
+    filiais = _filiais_do_usuario()
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        cur.execute("""
+        cur.execute(f"""
             SELECT f.cod_filial::int AS cod_filial, f.nome_filial, COALESCE(f.ativo, TRUE) AS ativo,
                    o.limite_gasto, o.delimitadores,
                    COALESCE(c.gasto, 0) AS gasto, COALESCE(c.qtd, 0) AS qtd
@@ -273,29 +312,31 @@ def compras_uso_consumo():
                        FROM suprimentos_compras
                        WHERE cod_empresa = %s AND data >= %s AND data < %s
                        GROUP BY cod_filial) c ON c.cod_filial = f.cod_filial::int
-            WHERE f.cod_empresa = %s
+            WHERE f.cod_empresa = %s AND {SQL_FILIAIS.format("f.cod_filial")}
             ORDER BY f.cod_filial::int
-        """, (ano, mes, cod_empresa, inicio, fim, cod_empresa))
+        """, (ano, mes, cod_empresa, inicio, fim, cod_empresa, filiais, filiais))
         postos = cur.fetchall()
-        cur.execute("""
+        cur.execute(f"""
             SELECT c.id_suprimentos_compra AS id_compra, c.cod_filial, c.data, c.valor,
-                   c.observacao, c.nome_usuario, f.nome AS fornecedor,
+                   c.arquivo_nota, c.nome_nota, c.aprovacao, c.observacao, c.nome_usuario, f.nome AS fornecedor,
                    SUM(c.valor) OVER (PARTITION BY c.cod_filial
                                       ORDER BY c.data, c.id_suprimentos_compra) AS acumulado
             FROM suprimentos_compras c
             LEFT JOIN suprimentos_fornecedores f USING (id_suprimentos_fornecedor)
             WHERE c.cod_empresa = %s AND c.data >= %s AND c.data < %s
+              AND {SQL_FILIAIS.format("c.cod_filial")}
             ORDER BY c.data, c.id_suprimentos_compra
-        """, (cod_empresa, inicio, fim))
+        """, (cod_empresa, inicio, fim, filiais, filiais))
         compras = cur.fetchall()
         # só os que têm compra: nome digitado errado e corrigido deixa de ser sugerido
-        cur.execute("""
+        cur.execute(f"""
             SELECT f.nome FROM suprimentos_fornecedores f
             WHERE f.cod_empresa = %s AND f.ativo
               AND EXISTS (SELECT 1 FROM suprimentos_compras c
-                          WHERE c.id_suprimentos_fornecedor = f.id_suprimentos_fornecedor)
+                          WHERE c.id_suprimentos_fornecedor = f.id_suprimentos_fornecedor
+                            AND {SQL_FILIAIS.format("c.cod_filial")})
             ORDER BY f.chave
-        """, (cod_empresa,))
+        """, (cod_empresa, filiais, filiais))
         fornecedores = [f["nome"] for f in cur.fetchall()]
     finally:
         cur.close()
@@ -304,12 +345,15 @@ def compras_uso_consumo():
     por_cod = {p["cod_filial"]: p for p in postos}
     if filial not in por_cod:
         filial = None
+    if len(postos) == 1:    # gerente de uma filial só: nada a escolher
+        filial = postos[0]["cod_filial"]
     compras = [c for c in compras if filial is None or c["cod_filial"] == filial]
     for c in compras:
         posto = por_cod.get(c["cod_filial"], {})
         limite = posto.get("limite_gasto")
         c["nome_filial"] = posto.get("nome_filial", c["cod_filial"])
         c["limite"] = limite
+        c["url_nota"] = url_publica(c["arquivo_nota"], bucket=BUCKET_NOTAS) if c["arquivo_nota"] else ""
         c["saldo"] = None if limite is None else limite - c["acumulado"]
     resumo = [p for p in postos if p["qtd"] or p["limite_gasto"] is not None]
     for p in resumo:
@@ -338,6 +382,8 @@ def compras_uso_consumo():
         total_limite=sum(p["limite_gasto"] or 0 for p in resumo),
         total_gasto=sum(p["gasto"] for p in resumo),
         data_sugerida=data_sugerida, hoje=hoje, br=_valor_tela,
+        aprovacao_padrao=APROVACAO_PADRAO,
+        pode_fornecedores=_pode("ORCAMENTO_USO_CONSUMO"),
         url_voltar=url_for("suprimentos.menu_uso_consumo"),
     )
 
@@ -355,6 +401,8 @@ def saldo_compra_uso_consumo():
     id_compra = request.args.get("id", type=int)
     if not data or not filial:
         return jsonify(ok=False), 400
+    if not _filial_liberada(filial):
+        return jsonify(ok=False), 403
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
@@ -398,7 +446,9 @@ def salvar_compra_uso_consumo():
         return falhar("A data da compra não pode ser futura.", "data")
     filial = request.form.get("cod_filial", type=int)
     if not filial:
-        return falhar("Escolha o posto.", "cod_filial")
+        return falhar("Escolha a filial.", "cod_filial")
+    if not _filial_liberada(filial):
+        return falhar("Você não tem acesso a essa filial.", "cod_filial", 403)
     try:
         valor = _valor_br(request.form.get("valor"))
     except ValueError:
@@ -410,44 +460,75 @@ def salvar_compra_uso_consumo():
     if len(fornecedor) > 80 or (fornecedor and not _chave_fornecedor(fornecedor)):
         return falhar("Nome do fornecedor inválido.", "fornecedor")
 
+    aprovacao = " ".join(request.form.get("aprovacao", "").split()) or None
+    if aprovacao and len(aprovacao) > 120:
+        return falhar("O texto da aprovação passa de 120 letras.", "aprovacao")
+
+    nota = request.files.get("nota")
+    caminho = nome_nota = nota_antiga = None
+    vencidas = []
+    gravou = False
     conn = get_connection()
     cur = conn.cursor()
     try:
         cur.execute("SELECT 1 FROM filiais WHERE cod_empresa = %s AND cod_filial::int = %s",
                     (cod_empresa, filial))
         if not cur.fetchone():
-            return falhar("Posto não encontrado.", "cod_filial")
+            return falhar("Filial não encontrada.", "cod_filial")
+        if texto_id:
+            cur.execute("""
+                SELECT cod_filial, arquivo_nota FROM suprimentos_compras
+                WHERE id_suprimentos_compra = %s AND cod_empresa = %s FOR UPDATE
+            """, (int(texto_id), cod_empresa))
+            atual = cur.fetchone()
+            if not atual or not _filial_liberada(atual[0]):
+                return falhar("Esse lançamento não existe mais. Recarregue a tela.", status=404)
+        if nota and nota.filename:
+            try:
+                caminho, nome_nota = _subir_nota(nota, cod_empresa)
+            except ValueError as e:
+                return falhar(str(e), "nota")
+            except Exception:
+                return falhar("Não foi possível enviar a nota. Nada foi gravado; tente de novo.", "nota", 502)
         id_fornecedor = _id_fornecedor(cur, cod_empresa, fornecedor, int(texto_id) if texto_id else None)
         if texto_id:
             cur.execute("""
                 UPDATE suprimentos_compras
                    SET data = %s, cod_filial = %s, valor = %s, observacao = %s,
-                       id_suprimentos_fornecedor = %s, atualizado_em = now()
-                 WHERE id_suprimentos_compra = %s AND cod_empresa = %s
-            """, (data, filial, valor, observacao, id_fornecedor, int(texto_id), cod_empresa))
-            if not cur.rowcount:
-                conn.rollback()
-                return falhar("Esse lançamento não existe mais. Recarregue a tela.", status=404)
+                       id_suprimentos_fornecedor = %s, aprovacao = %s, atualizado_em = now()
+                 WHERE id_suprimentos_compra = %s
+            """, (data, filial, valor, observacao, id_fornecedor, aprovacao, int(texto_id)))
+            if caminho:
+                nota_antiga = atual[1]
+                cur.execute("""
+                    UPDATE suprimentos_compras SET arquivo_nota = %s, nome_nota = %s, nota_em = now()
+                    WHERE id_suprimentos_compra = %s
+                """, (caminho, nome_nota, int(texto_id)))
         else:
             cur.execute("""
                 INSERT INTO suprimentos_compras
                     (cod_empresa, cod_filial, data, valor, observacao, id_suprimentos_fornecedor,
-                     id_usuario, nome_usuario)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                     id_usuario, nome_usuario, aprovacao, arquivo_nota, nome_nota, nota_em)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        CASE WHEN %s THEN now()::timestamp END)
             """, (cod_empresa, filial, data, valor, observacao, id_fornecedor,
-                  session["id_usuario"], session.get("nome_usuario")))
+                  session["id_usuario"], session.get("nome_usuario"), aprovacao, caminho, nome_nota, bool(caminho)))
+        vencidas = _tirar_notas_vencidas(cur, cod_empresa)
         conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+        gravou = True
     finally:
+        if not gravou:
+            conn.rollback()
+            _apagar_nota(caminho)
         cur.close()
         conn.close()
+    for arquivo in [nota_antiga, *vencidas]:
+        _apagar_nota(arquivo)
     flash("Compra alterada." if texto_id else "Compra lançada.", "success")
     filtro = request.form.get("filtro_filial", type=int)
     return jsonify(ok=True, url=url_for(
         "suprimentos.compras_uso_consumo", ano=data.year, mes=data.month, data=data.isoformat(),
-        # gravou em outro posto: tira o filtro, senão a compra não apareceria
+        # gravou em outra filial: tira o filtro, senão a compra não apareceria
         filial=filtro if filtro == filial else None))
 
 
@@ -461,13 +542,15 @@ def mudar_data_compra_uso_consumo(id_compra):
         return jsonify(ok=False, erro="Data inválida."), 400
     if data > _hoje_br():
         return jsonify(ok=False, erro="A data da compra não pode ser futura."), 400
+    filiais = _filiais_do_usuario()
     conn = get_connection()
     cur = conn.cursor()
     try:
-        cur.execute("""
+        cur.execute(f"""
             UPDATE suprimentos_compras SET data = %s, atualizado_em = now()
             WHERE id_suprimentos_compra = %s AND cod_empresa = %s
-        """, (data, id_compra, str(session["cod_empresa"]).strip()))
+              AND {SQL_FILIAIS.format("cod_filial")}
+        """, (data, id_compra, str(session["cod_empresa"]).strip(), filiais, filiais))
         alterados = cur.rowcount
         conn.commit()
     except Exception:
@@ -485,14 +568,17 @@ def mudar_data_compra_uso_consumo(id_compra):
 @permissao_obrigatoria("SUPRIMENTOS", "COMPRAS_USO_CONSUMO",
                        redirecionar_para="suprimentos.menu_suprimentos")
 def excluir_compra_uso_consumo(id_compra):
+    filiais = _filiais_do_usuario()
     conn = get_connection()
     cur = conn.cursor()
     try:
-        cur.execute("""
+        cur.execute(f"""
             DELETE FROM suprimentos_compras
             WHERE id_suprimentos_compra = %s AND cod_empresa = %s
-        """, (id_compra, str(session["cod_empresa"]).strip()))
-        removidos = cur.rowcount
+              AND {SQL_FILIAIS.format("cod_filial")}
+            RETURNING arquivo_nota
+        """, (id_compra, str(session["cod_empresa"]).strip(), filiais, filiais))
+        removida = cur.fetchone()
         conn.commit()
     except Exception:
         conn.rollback()
@@ -500,7 +586,8 @@ def excluir_compra_uso_consumo(id_compra):
     finally:
         cur.close()
         conn.close()
-    if removidos:
+    if removida:
+        _apagar_nota(removida[0])
         flash("Compra excluída.", "success")
     else:
         flash("Esse lançamento não existe mais.", "error")
@@ -510,10 +597,11 @@ def excluir_compra_uso_consumo(id_compra):
 
 
 @suprimentos_bp.route("/uso-consumo/fornecedores", methods=["GET", "POST"])
-@permissao_obrigatoria("SUPRIMENTOS", "COMPRAS_USO_CONSUMO",
+@permissao_obrigatoria("SUPRIMENTOS", "ORCAMENTO_USO_CONSUMO",
                        redirecionar_para="suprimentos.menu_suprimentos")
 def fornecedores_uso_consumo():
-    """Fornecedores sugeridos no lançamento. Excluir = parar de sugerir."""
+    """Fornecedores sugeridos no lançamento. Excluir = parar de sugerir. Vale para
+    a empresa toda, por isso é de quem cuida do orçamento, não do gerente."""
     cod_empresa = str(session["cod_empresa"]).strip()
     # de onde veio, para o Voltar cair no mesmo mês e posto
     ano, mes = _ler_periodo(request.args) or (None, None)
@@ -576,13 +664,15 @@ def relatorio_anual_uso_consumo():
     # esconderia o estouro do que já foi gasto
     ultimo_mes = 12 if ano < hoje.year else hoje.month if ano == hoje.year else 0
 
+    liberadas = _filiais_do_usuario()
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        cur.execute("""
+        cur.execute(f"""
             SELECT cod_filial::int AS cod_filial, nome_filial, COALESCE(ativo, TRUE) AS ativo
-            FROM filiais WHERE cod_empresa = %s ORDER BY cod_filial::int
-        """, (cod_empresa,))
+            FROM filiais WHERE cod_empresa = %s AND {SQL_FILIAIS.format("cod_filial")}
+            ORDER BY cod_filial::int
+        """, (cod_empresa, liberadas, liberadas))
         filiais = cur.fetchall()
         cur.execute("""
             SELECT cod_filial, EXTRACT(MONTH FROM data)::int AS mes, SUM(valor) AS gasto
@@ -623,10 +713,10 @@ def relatorio_anual_uso_consumo():
                      somar(l["meses"][i]["limite"] for l in linhas)) for i in range(12)]
     return render_template(
         "suprimentos/relatorio_anual.html",
-        titulo="Uso e Consumo", com_limite=True,
+        titulo="Uso e Consumo", com_limite=True, rotulo_ponta="FILIAL", todas_pontas="Todas as filiais",
         endpoint_lancamentos="suprimentos.lancamentos_relatorio_anual",
-        colunas=[("data", "DATA"), ("posto", "POSTO"), ("fornecedor", "FORNECEDOR"),
-                 ("observacao", "OBSERVAÇÕES"), ("valor", "VALOR (R$)")],
+        colunas=[("data", "DATA"), ("posto", "FILIAL"), ("fornecedor", "FORNECEDOR"),
+                 ("observacao", "OBSERVAÇÕES"), ("aprovacao", "APROVAÇÃO"), ("valor", "VALOR (R$)")],
         nome_empresa=session.get("nome_empresa", ""),
         ano=ano, anos=sorted(set(range(2026, hoje.year + 1)) | {ano}),
         nomes_meses=NOMES_MESES, linhas=linhas, totais=totais,
@@ -642,25 +732,28 @@ def relatorio_anual_uso_consumo():
                        redirecionar_para="suprimentos.menu_suprimentos")
 def lancamentos_relatorio_anual():
     """Compras que formam um número do relatório. Sem `mes`, o ano inteiro;
-    sem `filial`, todos os postos."""
+    sem `filial`, todas as filiais do usuário."""
     ano = request.args.get("ano", type=int)
     mes = request.args.get("mes", type=int)
     filial = request.args.get("filial", type=int)
     if not ano or not 2000 <= ano <= 2100 or (mes is not None and not 1 <= mes <= 12):
         return jsonify(ok=False), 400
     inicio, fim = _inicio_e_fim(ano, mes) if mes else (date(ano, 1, 1), date(ano + 1, 1, 1))
+    liberadas = _filiais_do_usuario()
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        cur.execute("""
-            SELECT c.data, c.cod_filial, fi.nome_filial, fo.nome AS fornecedor, c.observacao, c.valor
+        cur.execute(f"""
+            SELECT c.data, c.cod_filial, fi.nome_filial, fo.nome AS fornecedor, c.observacao, c.aprovacao, c.valor
             FROM suprimentos_compras c
             LEFT JOIN filiais fi ON fi.cod_empresa = c.cod_empresa AND fi.cod_filial::int = c.cod_filial
             LEFT JOIN suprimentos_fornecedores fo USING (id_suprimentos_fornecedor)
             WHERE c.cod_empresa = %s AND c.data >= %s AND c.data < %s
               AND (%s::int IS NULL OR c.cod_filial = %s)
+              AND {SQL_FILIAIS.format("c.cod_filial")}
             ORDER BY c.data, c.cod_filial, c.id_suprimentos_compra
-        """, (str(session["cod_empresa"]).strip(), inicio, fim, filial, filial))
+        """, (str(session["cod_empresa"]).strip(), inicio, fim, filial, filial,
+              liberadas, liberadas))
         compras = cur.fetchall()
     finally:
         cur.close()
@@ -669,7 +762,7 @@ def lancamentos_relatorio_anual():
         "data": c["data"].strftime("%d/%m/%Y"),
         "posto": f"{c['cod_filial']} - {c['nome_filial'] or ''}",
         "fornecedor": c["fornecedor"] or "", "observacao": c["observacao"] or "",
-        "valor": _valor_tela(c["valor"]),
+        "aprovacao": c["aprovacao"] or "", "valor": _valor_tela(c["valor"]),
     } for c in compras])
 
 
@@ -1054,7 +1147,7 @@ def alterar_cadastro_lubrificante(id_cadastro):
 
 # ---- registrar recebimentos
 
-BUCKET_NOTAS_LUBRIFICANTES = "suprimentos-notas"
+BUCKET_NOTAS = "suprimentos-notas"
 EXTENSOES_NOTA = {".pdf", ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
 MAX_BYTES_NOTA = 20 * 1024 * 1024
 SQL_PENDENTE_LUBRIFICANTE = "id_recebimento IS NULL AND (data_entrega IS NULL OR data_entrega > %(hoje)s)"
@@ -1078,7 +1171,7 @@ def _subir_nota(arquivo, cod_empresa):
         arquivo.stream.seek(0)
         with preparar_pdf_reduzido(arquivo, nome) as (caminho, _, _, _):
             with open(caminho, "rb") as fh:
-                return upload_arquivo(fh, "nota.pdf", cod_empresa, bucket=BUCKET_NOTAS_LUBRIFICANTES), nome
+                return upload_arquivo(fh, "nota.pdf", cod_empresa, bucket=BUCKET_NOTAS), nome
     _registrar_heif()
     try:
         from PIL import Image
@@ -1088,13 +1181,13 @@ def _subir_nota(arquivo, cod_empresa):
         raise ValueError("Não foi possível abrir essa imagem. Tente outra foto ou o PDF da nota.")
     dados, extensao = reduzir_imagem_colada(dados, extensao)
     return upload_arquivo(io.BytesIO(dados), "nota" + extensao, cod_empresa,
-                          bucket=BUCKET_NOTAS_LUBRIFICANTES), nome
+                          bucket=BUCKET_NOTAS), nome
 
 
 def _apagar_nota(caminho):
     if caminho:
         try:
-            deletar_arquivo(caminho, bucket=BUCKET_NOTAS_LUBRIFICANTES)
+            deletar_arquivo(caminho, bucket=BUCKET_NOTAS)
         except Exception:
             pass    # sobra um arquivo no Storage; o registro já está certo
 
@@ -1148,7 +1241,7 @@ def recebimentos_lubrificantes():
     for r in recebimentos:
         r["itens"] = ", ".join(f"{p} ({_quantidade_tela(q)})" for p, q in zip(r["produtos"], r["quantidades"]))
         r["diferenca"] = r["valor"] - r["valor_pedido"]
-        r["url"] = url_publica(r["arquivo"], bucket=BUCKET_NOTAS_LUBRIFICANTES) if r["arquivo"] else ""
+        r["url"] = url_publica(r["arquivo"], bucket=BUCKET_NOTAS) if r["arquivo"] else ""
     return render_template(
         "suprimentos/recebimentos_lubrificantes.html",
         nome_empresa=session.get("nome_empresa", ""),

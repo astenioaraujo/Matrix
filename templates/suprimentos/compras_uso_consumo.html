@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
 {% block content %}
+{% from "suprimentos/_zona_nota.html" import zona, zona_estilo, zona_script %}
 {% include "components/nav.html" %}
 
 <style>
@@ -89,7 +90,19 @@
   .blocos h3 { margin: 0 0 8px; font-size: 17px; }
   .btn-fornecedores { padding: 8px 12px; border: 1px solid #c7c7c7; border-radius: 8px; background: #f7f7f7;
                       color: #1f3c88; font-weight: 700; font-size: 14px; text-decoration: none; }
+  .lancar .zona { min-width: 290px; }
+  .lancar #aprovacao { width: 260px; }
+  .grade td.aprov-col { max-width: 220px; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+  .grade td.aprov-col.padrao { color: #888; font-weight: 400; }
+  .lancar .campos + .campos { margin-top: 12px; }
+  .nota-atual { font-size: 13px; color: #555; margin-top: 5px; }
+  .filial-fixa { height: 38px; display: flex; align-items: center; font-size: 15px; font-weight: 700; }
+  .grade td.nota-col { text-align: center; }
+  a.btn-linha { color: #222; text-decoration: none; display: inline-block; }
+  .btn-linha.falta { color: #c62828; }
+  .nota-vencida { color: #999; font-size: 12px; }
 </style>
+{{ zona_estilo() }}
 
 {% macro saldo_td(valor) %}
   {%- if valor is none %}<td class="saldo sem">sem limite</td>
@@ -122,15 +135,21 @@
   </select>
   <a class="btn-mes-nav" title="Mês seguinte"
      href="{{ url_for('suprimentos.compras_uso_consumo', ano=nav_seguinte[0], mes=nav_seguinte[1], filial=filial) }}">→</a>
-  <label for="filial">Posto:</label>
+  {% if postos | length > 1 %}
+  <label for="filial">Filial:</label>
   <select id="filial" name="filial" onchange="this.form.submit()">
-    <option value="">Todos</option>
+    <option value="">Todas</option>
     {% for p in postos %}
       <option value="{{ p.cod_filial }}" {% if p.cod_filial == filial %}selected{% endif %}>{{ p.cod_filial }} - {{ p.nome_filial }}</option>
     {% endfor %}
   </select>
-  <a class="btn-fornecedores" href="{{ url_for('suprimentos.fornecedores_uso_consumo', ano=ano, mes=mes, filial=filial) }}">Fornecedores</a>
+  {% endif %}
+  {% if pode_fornecedores %}<a class="btn-fornecedores" href="{{ url_for('suprimentos.fornecedores_uso_consumo', ano=ano, mes=mes, filial=filial) }}">Fornecedores</a>{% endif %}
 </form>
+
+{% if not postos %}
+<div class="flash-msg flash-error">Seu usuário não está ligado a nenhuma filial. Peça a liberação a quem cuida dos usuários.</div>
+{% else %}
 
 <form class="lancar" id="form-compra" autocomplete="off">
   <h3 id="titulo-lancar">Lançar compra</h3>
@@ -146,13 +165,19 @@
       </div>
     </div>
     <div>
-      <label for="cod_filial">Posto</label>
+      {% if postos | length == 1 %}
+      <label>Filial</label>
+      <div class="filial-fixa">{{ postos[0].cod_filial }} - {{ postos[0].nome_filial }}</div>
+      <input type="hidden" id="cod_filial" name="cod_filial" value="{{ postos[0].cod_filial }}">
+      {% else %}
+      <label for="cod_filial">Filial</label>
       <select id="cod_filial" name="cod_filial">
         <option value="">Escolha…</option>
         {% for p in postos %}
           <option value="{{ p.cod_filial }}" {% if p.cod_filial == filial %}selected{% endif %}>{{ p.cod_filial }} - {{ p.nome_filial }}</option>
         {% endfor %}
       </select>
+      {% endif %}
     </div>
     <div class="campo-forn">
       <label for="fornecedor">Fornecedor</label>
@@ -168,6 +193,17 @@
       <label for="observacao">Observações</label>
       <input type="text" id="observacao" name="observacao">
     </div>
+  </div>
+  <div class="campos">
+    <div>
+      <label for="aprovacao">Aprovação</label>
+      <input type="text" id="aprovacao" name="aprovacao" maxlength="120" value="{{ aprovacao_padrao }}">
+    </div>
+    <div>
+      <label>Notinha</label>
+      {{ zona("nota", foto=True) }}
+      <div class="nota-atual" id="nota-atual" hidden>Já tem nota: <a id="nota-ver" target="_blank" rel="noopener">👁 ver</a>. Coloque outra para trocar.</div>
+    </div>
     <button type="submit" class="btn-acao btn-salvar" id="btn-salvar">Lançar</button>
     <button type="button" class="btn-acao" id="btn-cancelar" hidden>Cancelar</button>
   </div>
@@ -182,7 +218,7 @@
     <h3>Compras de {{ nomes_meses[mes - 1] }}/{{ ano }}</h3>
     {% if compras %}
     <table class="grade">
-      <thead><tr><th>DATA</th><th>POSTO</th><th>FORNECEDOR</th><th>VALOR (R$)</th><th>LIMITE DO MÊS</th><th>SALDO DISPONÍVEL</th><th>OBSERVAÇÕES</th><th></th></tr></thead>
+      <thead><tr><th>DATA</th><th>FILIAL</th><th>FORNECEDOR</th><th>VALOR (R$)</th><th>LIMITE DO MÊS</th><th>SALDO DISPONÍVEL</th><th>OBSERVAÇÕES</th><th>APROVAÇÃO</th><th>NOTINHA</th><th></th></tr></thead>
       <tbody>
         {% for c in compras %}
         <tr>
@@ -197,11 +233,17 @@
           <td class="num">{{ br(c.limite) }}</td>
           {{ saldo_td(c.saldo) }}
           <td class="obs-col" title="{{ c.observacao or '' }}">{{ c.observacao or '' }}</td>
+          <td class="aprov-col {{ 'padrao' if c.aprovacao == aprovacao_padrao }}" title="{{ c.aprovacao or '' }}">{{ c.aprovacao or '' }}</td>
+          <td class="nota-col">
+            {% if c.url_nota %}<a class="btn-linha" href="{{ c.url_nota }}" target="_blank" rel="noopener" title="{{ c.nome_nota or '' }}">👁 Ver</a>
+            {% elif c.nome_nota %}<span class="nota-vencida" title="A nota é guardada por 6 meses">apagada (6 meses)</span>
+            {% else %}<button type="button" class="btn-linha falta anexar">📎 Anexar</button>{% endif %}
+          </td>
           <td class="acoes-linha">
             <button type="button" class="btn-linha editar" data-id="{{ c.id_compra }}" data-data="{{ c.data.isoformat() }}"
-                    data-filial="{{ c.cod_filial }}" data-valor="{{ br(c.valor) }}" data-forn="{{ c.fornecedor or '' }}" data-obs="{{ c.observacao or '' }}">Editar</button>
+                    data-filial="{{ c.cod_filial }}" data-valor="{{ br(c.valor) }}" data-forn="{{ c.fornecedor or '' }}" data-obs="{{ c.observacao or '' }}" data-aprov="{{ c.aprovacao or '' }}" data-nota="{{ c.url_nota }}">Editar</button>
             <form method="post" action="{{ url_for('suprimentos.excluir_compra_uso_consumo', id_compra=c.id_compra) }}"
-                  onsubmit="return confirmarEnvio(this, 'Excluir esta compra?')">
+                  onsubmit="return confirmarEnvio(this, 'Excluir esta compra{{ ' e a notinha dela' if c.url_nota }}?')">
               <input type="hidden" name="ano" value="{{ ano }}"><input type="hidden" name="mes" value="{{ mes }}">
               <input type="hidden" name="filial" value="{{ filial or '' }}">
               <button type="submit" class="btn-linha excluir">Excluir</button>
@@ -210,10 +252,10 @@
         </tr>
         {% endfor %}
       </tbody>
-      <tfoot><tr><td colspan="3">TOTAL ({{ compras | length }})</td><td class="num" style="color:inherit">{{ br(total_compras) }}</td><td colspan="4"></td></tr></tfoot>
+      <tfoot><tr><td colspan="3">TOTAL ({{ compras | length }})</td><td class="num" style="color:inherit">{{ br(total_compras) }}</td><td colspan="6"></td></tr></tfoot>
     </table>
     {% else %}
-    <p style="color:#666">Nenhuma compra lançada{{ ' para este posto' if filial }} no mês.</p>
+    <p style="color:#666">Nenhuma compra lançada{{ ' para esta filial' if filial }} no mês.</p>
     {% endif %}
 
     {% if sem_compra %}
@@ -228,9 +270,9 @@
 
   {% if resumo %}
   <div>
-    <h3>Situação dos postos no mês</h3>
+    <h3>Situação {{ 'da filial' if postos | length == 1 else 'das filiais' }} no mês</h3>
     <table class="grade">
-      <thead><tr><th>POSTO</th><th>LIMITE</th><th>GASTO</th><th>SALDO</th><th>% USADO</th></tr></thead>
+      <thead><tr><th>FILIAL</th><th>LIMITE</th><th>GASTO</th><th>SALDO</th><th>% USADO</th></tr></thead>
       <tbody>
         {% for p in resumo %}
         <tr {% if p.cod_filial == filial %}class="escolhido"{% endif %}>
@@ -243,17 +285,18 @@
         </tr>
         {% endfor %}
       </tbody>
-      <tfoot><tr>
+      {% if resumo | length > 1 %}<tfoot><tr>
         <td>TOTAL</td><td class="num" style="color:inherit">{{ br(total_limite) }}</td>
         <td class="num" style="color:inherit">{{ br(total_gasto) }}</td>
         {{ saldo_td(total_limite - total_gasto) }}
         <td class="num" style="color:inherit">{% if total_limite %}{{ '%.0f' | format(total_gasto / total_limite * 100) }}%{% endif %}</td>
-      </tr></tfoot>
+      </tr></tfoot>{% endif %}
     </table>
   </div>
   {% endif %}
 </div>
 
+{{ zona_script() }}
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -295,7 +338,7 @@
     const valor = paraNumero($("valor").value) || 0;
     const [, m, d] = $("data").value.split("-");
     if (situacao.limite === null) {
-      c.append(item("Gasto até " + d + "/" + m, situacao.gasto), "Posto sem limite definido neste mês.");
+      c.append(item("Gasto até " + d + "/" + m, situacao.gasto), "Filial sem limite definido neste mês.");
     } else {
       // centavos inteiros: 0,1 + 0,2 não pode virar -0,00
       const saldo = Math.round((situacao.limite - situacao.gasto) * 100) / 100;
@@ -322,7 +365,7 @@
     try {
       const r = await fetch(URL_SALDO + "?" + q);
       const j = await r.json();
-      if (n !== pedido || !j.ok) return;   // resposta atrasada de outro posto/data
+      if (n !== pedido || !j.ok) return;   // resposta atrasada de outra filial/data
       situacao = j;
       mostrarConta();
     } catch (e) { if (n === pedido) $("conta").textContent = "Não foi possível consultar o saldo."; }
@@ -397,6 +440,10 @@
     }
   });
 
+  // Notinha: colada, arrastada, fotografada ou escolhida; vai junto no Lançar
+  const zonaNota = criarZona($("nota"));
+  escutarNotas(() => zonaNota);
+
   function limparErro() {
     $("erro").textContent = "";
     form.querySelectorAll(".erro").forEach(e => e.classList.remove("erro"));
@@ -406,9 +453,19 @@
     e.preventDefault();
     if ($("btn-salvar").disabled) return;   // clique duplo não grava duas vezes
     limparErro();
+    const rotulo = $("btn-salvar").textContent;
     $("btn-salvar").disabled = true;
+    // só na compra completa: antes disso é o servidor que diz o que falta
+    if (!$("id_compra").value && !zonaNota.arquivo && $("cod_filial").value && paraNumero($("valor").value)
+        && !await confirmarGlobal("Lançar sem a notinha? Dá para anexar depois.")) {
+      $("btn-salvar").disabled = false;
+      return;
+    }
+    $("btn-salvar").textContent = "Gravando…";
+    const dados = new FormData(form);
+    if (zonaNota.arquivo) dados.append("nota", zonaNota.arquivo);
     try {
-      const r = await fetch(URL_SALVAR, { method: "POST", body: new FormData(form) });
+      const r = await fetch(URL_SALVAR, { method: "POST", body: dados });
       const j = await r.json();
       if (j.ok) { window.location.href = j.url; return; }
       $("erro").textContent = j.erro;
@@ -417,6 +474,7 @@
       $("erro").textContent = "Não foi possível gravar. Confira a conexão e veja na lista se a compra entrou antes de tentar de novo.";
     }
     $("btn-salvar").disabled = false;
+    $("btn-salvar").textContent = rotulo;
   });
 
   // Setinhas da data no grid. Vários cliques seguidos viram uma gravação só, um
@@ -484,6 +542,11 @@
     const seta = e.target.closest("[data-mover]"), b = e.target.closest(".editar");
     if (seta) moverData(seta);
     if (b) editar(b);
+    const anexar = e.target.closest(".anexar");
+    if (anexar) {   // anexar depois = editar a compra, já no quadro da nota
+      editar(anexar.closest("tr").querySelector(".editar"));
+      zonaNota.el.focus();
+    }
   });
   function editar(b) {
     limparErro();
@@ -495,6 +558,10 @@
     $("valor").value = b.dataset.valor;
     $("fornecedor").value = b.dataset.forn;
     $("observacao").value = b.dataset.obs;
+    $("aprovacao").value = b.dataset.aprov;
+    zonaNota.limpar();
+    $("nota-atual").hidden = !b.dataset.nota;
+    $("nota-ver").href = b.dataset.nota;
     $("titulo-lancar").textContent = "Editar compra";
     $("btn-salvar").textContent = "Salvar";
     $("btn-cancelar").hidden = false;
@@ -506,6 +573,8 @@
     form.reset();
     $("id_compra").value = "";
     limparErro();
+    zonaNota.limpar();
+    $("nota-atual").hidden = true;
     document.querySelectorAll("tr.editando").forEach(t => t.classList.remove("editando"));
     $("titulo-lancar").textContent = "Lançar compra";
     $("btn-salvar").textContent = "Lançar";
@@ -516,4 +585,5 @@
   buscarSaldo();
 })();
 </script>
+{% endif %}
 {% endblock %}

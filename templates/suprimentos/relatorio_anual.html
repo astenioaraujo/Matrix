@@ -64,7 +64,7 @@
 
 <table class="grade">
   <thead>
-    <tr><th>POSTO</th>{% for m in nomes_meses %}<th>{{ m[:3] | upper }}</th>{% endfor %}<th>TOTAL DO ANO</th></tr>
+    <tr><th>{{ rotulo_ponta or 'POSTO' }}</th>{% for m in nomes_meses %}<th>{{ m[:3] | upper }}</th>{% endfor %}<th>TOTAL DO ANO</th></tr>
   </thead>
   <tbody>
     {% for l in linhas %}
@@ -77,16 +77,18 @@
     </tr>
     {% endfor %}
   </tbody>
+  {% if linhas | length > 1 %}
   <tfoot>
     <tr>
       <td>TOTAL DO MÊS</td>
-      {% for c in totais %}<td class="num {{ cor(c) }}">{{ valor(c, 'Todos os postos — ' ~ nomes_meses[loop.index0] ~ '/' ~ ano, loop.index) }}</td>{% endfor %}
-      <td class="num total {{ cor(total_ano) }}">{{ valor(total_ano, 'Todos os postos — ' ~ ano) }}</td>
+      {% for c in totais %}<td class="num {{ cor(c) }}">{{ valor(c, (todas_pontas or 'Todos os postos') ~ ' — ' ~ nomes_meses[loop.index0] ~ '/' ~ ano, loop.index) }}</td>{% endfor %}
+      <td class="num total {{ cor(total_ano) }}">{{ valor(total_ano, (todas_pontas or 'Todos os postos') ~ ' — ' ~ ano) }}</td>
     </tr>
   </tfoot>
+  {% endif %}
 </table>
 
-{% if com_limite %}<div class="legenda"><b>Vermelho:</b> passou do limite de gasto. <b class="ok">Verde:</b> ficou dentro. Preto: sem limite definido. No nome do posto e no total do ano, a comparação é com a soma dos limites até o mês atual.</div>{% else %}<div class="legenda">O mês é o da data da compra.</div>{% endif %}
+{% if com_limite %}<div class="legenda"><b>Vermelho:</b> passou do limite de gasto. <b class="ok">Verde:</b> ficou dentro. Preto: sem limite definido. No nome {{ 'da filial' if rotulo_ponta == 'FILIAL' else 'do posto' }} e no total do ano, a comparação é com a soma dos limites até o mês atual.</div>{% else %}<div class="legenda">O mês é o da data da compra.</div>{% endif %}
 
 <div class="balao" id="balao" role="tooltip" hidden></div>
 

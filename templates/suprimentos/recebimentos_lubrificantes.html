@@ -1,20 +1,7 @@
 {% extends "base.html" %}
 
 {% block content %}
-{% macro zona(id) %}
-<div class="zona" id="{{ id }}" tabindex="0" role="group" aria-label="Nota fiscal: cole ou arraste a foto ou o PDF">
-  <div class="zona-vazia">
-    <b>Cole (Ctrl+V) ou arraste a nota aqui</b>
-    <span>Foto ou PDF, direto do WhatsApp</span>
-    <span class="zona-botoes"><button type="button" class="btn-linha zona-colar">📋 Colar</button>
-    <button type="button" class="zona-escolher">ou escolher arquivo</button></span>
-  </div>
-  <div class="zona-cheia" hidden><img alt="Nota colada" hidden><span class="zona-pdf" hidden>📄</span>
-    <span class="zona-nome"></span><button type="button" class="btn-linha excluir zona-tirar">Tirar</button></div>
-  <div class="zona-erro" role="alert"></div>
-  <input type="file" accept="image/*,.heic,.heif,application/pdf" hidden>
-</div>
-{% endmacro %}
+{% from "suprimentos/_zona_nota.html" import zona, zona_estilo, zona_script %}
 {% include "components/nav.html" %}
 
 <style>
@@ -52,19 +39,6 @@
   .receber input { height: 38px; box-sizing: border-box; padding: 6px 10px; border: 1px solid #c7c7c7; border-radius: 8px; font-size: 15px; font-family: inherit; background: #fff; }
   .receber #valor { width: 140px; text-align: right; font-weight: 700; }
   input.erro { border-color: #c62828 !important; background: #fdeaea !important; }
-  .zona { border: 2px dashed #9cc7a6; border-radius: 10px; background: #f6fbf7; padding: 10px 14px; min-width: 310px; min-height: 84px;
-          box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; outline: none; }
-  .zona:focus, .zona.sobre { border-color: #2e9b57; background: #e3f4e7; }
-  .zona.erro { border-color: #c62828; background: #fdeaea; }
-  .zona-vazia { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 14px; }
-  .zona-vazia span { color: #666; font-size: 13px; }
-  .zona-vazia[hidden], .zona-cheia[hidden] { display: none; }
-  .zona-escolher { border: none; background: none; color: #666; font-size: 12px; text-decoration: underline; cursor: pointer; }
-  .zona-cheia { display: flex; align-items: center; gap: 12px; font-size: 14px; }
-  .zona-cheia img { max-height: 90px; max-width: 120px; border: 1px solid #ccc; border-radius: 6px; background: #fff; }
-  .zona-pdf { font-size: 40px; }
-  .zona-nome { max-width: 200px; overflow-wrap: anywhere; }
-  .zona-erro { color: #c62828; font-weight: 600; font-size: 13px; text-align: center; }
   .jan-fundo { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.45); overflow: auto; padding: 80px 20px; }
   .jan-fundo[hidden] { display: none; }
   .jan { width: fit-content; margin: 0 auto; background: #fff; border-radius: 12px; padding: 20px 24px; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
@@ -79,6 +53,7 @@
   .btn-linha.excluir { color: #b02a37; }
   .grade form { display: inline; }
 </style>
+{{ zona_estilo() }}
 
 <div class="pagina-titulo">Lubrificantes — Registrar Recebimentos</div>
 <div class="pagina-subtitulo"><strong>Empresa:</strong> {{ nome_empresa }}</div>
@@ -170,6 +145,7 @@
   </div>
 </div>
 
+{{ zona_script() }}
 <script>
 (function () {
   const $ = id => document.getElementById(id);
@@ -213,77 +189,9 @@
   }));
   mudouData();
 
-  // ---- quadro da nota: cola (Ctrl+V em qualquer ponto da página, ou o botão),
-  // arrasta, ou escolhe o arquivo. Só guarda; quem envia é o botão de gravar.
-  const TIPOS = { "application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/heic": ".heic", "image/heif": ".heif" };
-  const EXTENSOES = /\.(pdf|jpe?g|png|webp|heic|heif)$/i;
-  function criarZona(el) {
-    const q = c => el.querySelector(c), img = q("img"), entrada = q("input");
-    const zona = { el: el, arquivo: null };
-    const erro = t => { q(".zona-erro").textContent = t; };
-    zona.por = f => {
-      erro("");
-      if (!f) return;
-      let nome = f.name || "nota";
-      if (!EXTENSOES.test(nome)) {
-        if (!TIPOS[f.type]) { erro("Só foto ou PDF."); return; }
-        nome += TIPOS[f.type];
-      }
-      if (f.size > 20 * 1024 * 1024) { erro("O arquivo passa de 20 MB."); return; }
-      zona.arquivo = f.name === nome ? f : new File([f], nome, { type: f.type });
-      const pdf = /\.pdf$/i.test(nome);
-      if (img.src) URL.revokeObjectURL(img.src);
-      img.hidden = pdf;
-      img.onerror = () => { img.hidden = true; };   // HEIC não abre no Chrome; o servidor converte
-      if (pdf) img.removeAttribute("src"); else img.src = URL.createObjectURL(f);
-      q(".zona-pdf").hidden = !pdf;
-      q(".zona-nome").textContent = nome + " (" + (f.size > 1048576 ? br(f.size / 1048576) + " MB" : Math.ceil(f.size / 1024) + " KB") + ")";
-      q(".zona-vazia").hidden = true;
-      q(".zona-cheia").hidden = false;
-      el.classList.remove("erro");
-    };
-    zona.limpar = () => {
-      zona.arquivo = null;
-      erro("");
-      q(".zona-vazia").hidden = false;
-      q(".zona-cheia").hidden = true;
-    };
-    q(".zona-tirar").addEventListener("click", zona.limpar);
-    q(".zona-escolher").addEventListener("click", () => { entrada.value = ""; entrada.click(); });
-    entrada.addEventListener("change", () => zona.por(entrada.files[0]));
-    q(".zona-colar").addEventListener("click", async () => {
-      erro("");
-      try {
-        for (const item of await navigator.clipboard.read()) {
-          const tipo = item.types.find(t => TIPOS[t]);
-          if (tipo) { zona.por(new File([await item.getType(tipo)], "nota" + TIPOS[tipo], { type: tipo })); return; }
-        }
-        erro("Não há foto copiada. Se for PDF, use Ctrl+V ou arraste.");
-      } catch (e) { erro("O navegador não deixou colar pelo botão. Use Ctrl+V."); }
-      el.focus();
-    });
-    return zona;
-  }
   const zonaDepois = criarZona($("nota-depois")), zonaNota = $("nota") ? criarZona($("nota")) : null;
   const zonaAtual = () => $("jan").hidden ? zonaNota : zonaDepois;
-  document.addEventListener("paste", e => {
-    const f = e.clipboardData && e.clipboardData.files[0], z = zonaAtual();
-    if (!f || !z) return;   // colou texto: segue normal no campo
-    e.preventDefault();
-    z.por(f);
-  });
-  // solta em qualquer ponto da página: errar o quadro abriria o PDF no lugar da tela
-  const temArquivo = e => e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
-  const realcar = sim => { const z = zonaAtual(); if (z) z.el.classList.toggle("sobre", sim); };
-  document.addEventListener("dragover", e => { if (temArquivo(e)) { e.preventDefault(); realcar(true); } });
-  document.addEventListener("dragleave", e => { if (!e.relatedTarget) realcar(false); });
-  document.addEventListener("drop", e => {
-    if (!temArquivo(e)) return;
-    e.preventDefault();
-    realcar(false);
-    const z = zonaAtual();
-    if (z) z.por(e.dataTransfer.files[0]);
-  });
+  escutarNotas(zonaAtual);
 
   // ---- anexar ou trocar a nota de um recebimento já registrado
   let idAnexo = null;
