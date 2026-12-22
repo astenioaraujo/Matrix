@@ -79,7 +79,7 @@
 <div class="aviso" id="aviso" role="status"></div>
 
 {% for c in folhas %}
-<section class="folha" data-nome="Carregamento {{ c.numero }}{{ ' - ' ~ c.motorista if c.motorista }}">
+<section class="folha" data-id="{{ c.id_carregamento }}" data-nome="Carregamento {{ c.numero }}{{ ' - ' ~ c.motorista if c.motorista }}">
   {% if faixa %}<div class="faixa">{{ faixa }}</div>{% endif %}
   <div class="cab">
     <div class="logos">
@@ -214,6 +214,19 @@ function avisar(texto, erro) {
   clearTimeout(timerAviso); timerAviso = setTimeout(() => { el.style.display = "none"; }, erro ? 7000 : 5000);
 }
 
+// Imprimiu ou copiou: marca a impressão e leva quem estava em Lançado a Impresso.
+async function marcarImpressos(quais) {
+  try {
+    const r = await fetch("{{ url_for('logistica.marcar_carregamentos_impressos') }}", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+      body: JSON.stringify({ ids: quais.map(f => Number(f.dataset.id)) }),
+    });
+    if (!(await r.json()).ok) throw 0;
+  } catch (e) { avisar("A folha saiu, mas não consegui marcar como impresso. Mude o estágio em Acompanhar Carregamentos.", true); }
+}
+// vale para a impressorinha e para o Ctrl+P / ⌘P
+window.addEventListener("afterprint", () => marcarImpressos(folhas));
+
 async function copiar(botao, quais, pronto) {
   botao.disabled = true;
   try {
@@ -221,6 +234,7 @@ async function copiar(botao, quais, pronto) {
     // a promessa vai dentro do ClipboardItem: a cópia vale pelo clique, mesmo demorando
     await navigator.clipboard.write([new ClipboardItem({ "image/png": gerarImagem(quais) })]);
     avisar(pronto);
+    marcarImpressos(quais);
     return true;
   } catch (e) {
     avisar("Não consegui copiar a imagem neste navegador. Tente pelo Google Chrome.", true);
@@ -264,7 +278,7 @@ async function copiarVarias(botao) {
   try {
     arquivos ||= await gerarArquivos();
     if (!navigator.canShare({ files: arquivos })) return await copiarProxima(botao);
-    try { await navigator.share({ files: arquivos }); }
+    try { await navigator.share({ files: arquivos }); marcarImpressos(folhas); }
     catch (e) {
       // gerar demorou e o navegador já não aceita o toque: as imagens ficam prontas para o próximo
       if (e.name === "NotAllowedError") avisar("Imagens prontas. Toque no botão de novo para enviar.");

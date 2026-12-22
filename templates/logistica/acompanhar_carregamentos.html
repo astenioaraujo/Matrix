@@ -129,9 +129,9 @@
 {% if not pagar %}
 <div class="andamento" title="Carregamentos fechados ainda não finalizados, de qualquer mês">
   <span class="tit">Em andamento:</span>
-  {% for n, nome in estagios if n < 7 %}
+  {% for n, nome in estagios if n != 7 %}
   {% set qtd = em_andamento.get(n, 0) %}
-  <span class="chip {% if not qtd %}zero{% endif %}">{{ n }} · {{ nome }}<strong>{{ qtd }}</strong></span>
+  <span class="chip {% if not qtd %}zero{% endif %}">{{ pos_estagio(n) }} · {{ nome }}<strong>{{ qtd }}</strong></span>
   {% endfor %}
 </div>
 {% endif %}
@@ -197,7 +197,7 @@
     <label>Estágio</label>
     <select name="estagio" onchange="this.form.submit()">
       <option value="">Todos</option>
-      {% for n, nome in estagios %}<option value="{{ n }}" {% if n == estagio %}selected{% endif %}>{{ n }} · {{ nome }}</option>{% endfor %}
+      {% for n, nome in estagios %}<option value="{{ n }}" {% if n == estagio %}selected{% endif %}>{{ pos_estagio(n) }} · {{ nome }}</option>{% endfor %}
     </select>
   </div>
   <div>
@@ -241,13 +241,13 @@
         <td onclick="event.stopPropagation()">
           {% call quem_estagio(c) %}
           {% if pagar %}
-          <span class="estagio-txt" id="est-{{ c.id_carregamento }}">{{ c.estagio }} · {{ nomes_estagio[c.estagio] }}</span>
+          <span class="estagio-txt" id="est-{{ c.id_carregamento }}">{{ pos_estagio(c.estagio) }} · {{ nomes_estagio[c.estagio] }}</span>
           {% else %}
           <select class="estagio e{{ c.estagio }}" data-id="{{ c.id_carregamento }}" data-numero="{{ c.numero }}"
                   data-atual="{{ c.estagio }}"
                   {% if c.situacao != 'FECHADO' %}disabled title="Aberto: só muda de estágio depois de fechado"
                   {% elif c.estagio_travado %}disabled title="Finalizado em {{ c.estagio_travado }}: o estágio só se altera no mesmo dia da finalização"{% endif %}>
-            {% for n, nome in estagios %}<option value="{{ n }}" {% if n == c.estagio %}selected{% endif %}>{{ n }} · {{ nome }}</option>{% endfor %}
+            {% for n, nome in estagios %}<option value="{{ n }}" {% if n == c.estagio %}selected{% endif %}>{{ pos_estagio(n) }} · {{ nome }}</option>{% endfor %}
           </select>
           {% endif %}
           {% endcall %}
@@ -332,7 +332,7 @@ function acrescentarHistorico(id, d) {
   corpo.querySelectorAll("tr.ultimo").forEach(tr => tr.classList.remove("ultimo"));
   const tr = document.createElement("tr");
   tr.className = "ultimo";
-  [d.estagio + " · " + d.nome_estagio, d.quando, d.nome || "—"].forEach(t => {
+  [d.pos + " · " + d.nome_estagio, d.quando, d.nome || "—"].forEach(t => {
     const td = document.createElement("td"); td.textContent = t; tr.append(td);
   });
   corpo.append(tr);

@@ -232,9 +232,9 @@
     <span class="pe-rotulo">Estágio</span>
     <div class="trilha">
       {% for n, nome in estagios %}
-      <button type="button" class="etapa {% if n < cab.estagio %}feita{% elif n == cab.estagio %}atual{% endif %}"
+      <button type="button" class="etapa {% if pos_estagio(n) < pos_estagio(cab.estagio) %}feita{% elif n == cab.estagio %}atual{% endif %}"
               data-estagio="{{ n }}" {% if not fechado or not pode_estagio or estagio_travado %}disabled{% endif %}
-              onclick="mudarEstagio({{ n }})"><b>{{ n }}</b> {{ nome }}</button>
+              onclick="mudarEstagio({{ n }})"><b>{{ pos_estagio(n) }}</b> {{ nome }}</button>
       {% endfor %}
     </div>
   </div>
@@ -261,7 +261,7 @@
 </div>
 {% elif fechado %}
 <div class="faixa-situacao fechado">
-  <span>🔒 Carregamento <strong>fechado</strong>{% if cab.fechado_em_br %} em {{ cab.fechado_em_br }}{% endif %}{% if cab.nome_fechamento %} por {{ cab.nome_fechamento }}{% endif %} — nada se altera. Estágio: <strong>{{ cab.estagio }} · {{ nome_estagio }}</strong>.</span>
+  <span>🔒 Carregamento <strong>fechado</strong>{% if cab.fechado_em_br %} em {{ cab.fechado_em_br }}{% endif %}{% if cab.nome_fechamento %} por {{ cab.nome_fechamento }}{% endif %} — nada se altera. Estágio: <strong>{{ pos_estagio(cab.estagio) }} · {{ nome_estagio }}</strong>.</span>
   {% if motivo_nao_reabre %}
   <button type="button" class="btn-reabrir" disabled title="Não pode ser reaberto: {{ motivo_nao_reabre }}">Reabrir carregamento</button>
   <span class="nao-reabre">Não reabre: {{ motivo_nao_reabre }}.</span>
@@ -1088,11 +1088,12 @@ document.getElementById("data_pedido").addEventListener("change", async function
 const URL_ESTAGIO = "{{ url_for('logistica.mudar_estagio_carregamento', id_carregamento=cab.id_carregamento) }}";
 const NOMES_ESTAGIO = {{ estagios | tojson }};
 let estagioAtual = {{ cab.estagio }};
+const posEstagio = cod => NOMES_ESTAGIO.findIndex(e => e[0] === cod) + 1;   // a ordem é a da lista, não a do código
 async function mudarEstagio(n) {
   if (n === estagioAtual) return;
   const nome = NOMES_ESTAGIO.find(e => e[0] === n)[1];
-  const atras = n < estagioAtual ? " (voltando)" : "";
-  if (!await confirmarGlobal("Mudar o carregamento nº {{ cab.numero }} para o estágio " + n + " · " + nome + atras + "?")) return;
+  const atras = posEstagio(n) < posEstagio(estagioAtual) ? " (voltando)" : "";
+  if (!await confirmarGlobal("Mudar o carregamento nº {{ cab.numero }} para o estágio " + posEstagio(n) + " · " + nome + atras + "?")) return;
   const erro = document.getElementById("pe-erro");
   erro.style.display = "none";
   try {
@@ -1105,7 +1106,7 @@ async function mudarEstagio(n) {
     estagioAtual = n;
     document.querySelectorAll(".etapa").forEach(b => {
       const e = Number(b.dataset.estagio);
-      b.className = "etapa" + (e < n ? " feita" : e === n ? " atual" : "");
+      b.className = "etapa" + (posEstagio(e) < posEstagio(n) ? " feita" : e === n ? " atual" : "");
     });
     if (d.sem_mudanca) return;
     const corpoH = document.querySelector("#tab-historico tbody");

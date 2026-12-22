@@ -12,6 +12,7 @@
   th.col-mot { width: 209px; }
   .mot-nome { display: block; width: 209px; overflow: hidden; text-overflow: ellipsis; }
   .est-hist .quem { display: block; font-size: 11px; color: #666; margin-top: 3px; cursor: help; }
+  .est-hist .impr { display: block; font-size: 11px; color: #00695c; margin-top: 2px; white-space: normal; }
   .est-hist .quem.sem { color: #aaa; }
   .est-hist .trava { display: block; font-size: 11px; color: #9f2f2f; margin-top: 2px; }
   .est-pop { display: none; position: absolute; left: 0; top: 100%; z-index: 600; margin-top: 4px;
@@ -36,6 +37,7 @@
   {% else %}
   <span class="quem sem" id="quem-{{ c.id_carregamento }}">sem registro</span>
   {% endif %}
+  {% if c.impresso_br and not (c.ult_estagio and c.ult_estagio.estagio == 8 and c.ult_estagio.curto == c.impresso_br) %}<span class="impr" title="Última vez que a folha foi impressa ou copiada">🖨 impresso {{ c.impresso_br }}{% if c.nome_impresso %} · {{ c.nome_impresso }}{% endif %}</span>{% endif %}
   {% if c.estagio_travado %}<span class="trava">🔒 finalizado em {{ c.estagio_travado }} — não se altera mais</span>{% endif %}
   <span class="est-pop" id="pop-{{ c.id_carregamento }}">
     <span class="tit" style="display:block">Carregamento nº {{ c.numero }} — mudanças de estágio</span>
@@ -43,7 +45,7 @@
       <thead><tr><th>Estágio</th><th>Data e hora</th><th>Quem</th></tr></thead>
       <tbody>
         {% for h in c.hist_estagio %}
-        <tr class="{{ 'ultimo' if loop.last }}"><td>{{ h.estagio }} · {{ h.nome_estagio }}{% if h.fechamento %} <span class="obs">(fechamento)</span>{% endif %}</td><td>{{ h.quando }}</td><td>{{ h.nome or '—' }}</td></tr>
+        <tr class="{{ 'ultimo' if loop.last }}"><td>{{ pos_estagio(h.estagio) }} · {{ h.nome_estagio }}{% if h.fechamento %} <span class="obs">(fechamento)</span>{% endif %}</td><td>{{ h.quando }}</td><td>{{ h.nome or '—' }}</td></tr>
         {% else %}
         <tr class="sem"><td colspan="3" style="color:#888">Nenhuma mudança registrada.</td></tr>
         {% endfor %}

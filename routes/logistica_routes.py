@@ -589,7 +589,7 @@ def carregamentos():
     # finalizado = estágio 7. Uma caixa só, "Não finalizados", que abre
     # marcada; desmarcada mostra todos (f=1 diz que o formulário foi enviado).
     ver_andamento = bool(request.args.get("andamento")) if request.args.get("f") else True
-    filtro_fin = f"AND c.estagio < {ESTAGIO_FINALIZADO}" if ver_andamento else ""
+    filtro_fin = f"AND c.estagio <> {ESTAGIO_FINALIZADO}" if ver_andamento else ""
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -597,7 +597,7 @@ def carregamentos():
         cur.execute("""
             SELECT
                 c.id_carregamento, c.numero, c.data_pedido, c.data_carregamento, c.situacao, c.estagio,
-                c.estagio_em,
+                c.estagio_em, c.impresso_em, c.nome_impresso,
                 m.nome AS motorista, f.nome_fornecedor AS distribuidora,
                 ca.placa AS placa_carreta, cv.placa AS placa_cavalo,
                 c.id_transportadora, t.nome_curto AS transportadora, t.nome AS transportadora_nome,
@@ -696,14 +696,14 @@ def carregamentos_transportadora():
                 UPDATE logistica_carregamentos
                 SET id_transportadora = %s, atualizado_em = NOW()
                 WHERE cod_empresa = %s AND id_carregamento = ANY(%s)
-                  AND id_transportadora IS NULL AND estagio < %s
+                  AND id_transportadora IS NULL AND estagio <> %s
             """, (id_transportadora, cod_empresa, list(marcados), ESTAGIO_FINALIZADO))
             postos = cur.rowcount
         cur.execute("""
             UPDATE logistica_carregamentos
             SET id_transportadora = NULL, atualizado_em = NOW()
             WHERE cod_empresa = %s AND id_carregamento = ANY(%s)
-              AND id_transportadora = %s AND estagio < %s
+              AND id_transportadora = %s AND estagio <> %s
         """, (cod_empresa, list(mostrados - marcados), id_transportadora, ESTAGIO_FINALIZADO))
         tirados = cur.rowcount
         conn.commit()
@@ -873,6 +873,57 @@ def imprimir_carregamentos_folhas():
         folhas=folhas,
         agora=datetime.now(ZoneInfo("America/Recife")),
     )
+
+
+@logistica_bp.route("/api/carregamentos/impressos", methods=["POST"])
+def marcar_carregamentos_impressos():
+    """A folha foi impressa ou copiada: registra quando e por quem, e quem ainda
+    estava em Lançado vai a Impresso (os que já passaram não voltam). Aberto
+    não conta: ainda está sendo montado."""
+    if "id_usuario" not in session or "cod_empresa" not in session or not _pode_imprimir():
+        return {"ok": False, "erro": "Sem permissão."}, 403
+    dados = request.get_json(silent=True) or {}
+    recebidos = dados.get("ids")
+    ids = sorted({i for i in (_inteiro(str(x)) for x in recebidos) if i}) if isinstance(recebidos, list) else []
+    if not ids:
+        return {"ok": False, "erro": "Nenhum carregamento informado."}, 400
+    cod_empresa, quem, nome = _empresa(), session.get("id_usuario"), session.get("nome_usuario", "")
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("""
+            SELECT id_carregamento, estagio FROM logistica_carregamentos
+            WHERE cod_empresa = %s AND id_carregamento = ANY(%s) AND situacao = 'FECHADO'
+              AND id_transportadora IS NOT NULL
+            ORDER BY id_carregamento
+            FOR UPDATE
+        """, (cod_empresa, ids))
+        achados = cur.fetchall() or []
+        cur.execute("""
+            UPDATE logistica_carregamentos
+            SET impresso_em = NOW(), id_usuario_impresso = %s, nome_impresso = %s
+            WHERE id_carregamento = ANY(%s)
+        """, (quem, nome, [c["id_carregamento"] for c in achados]))
+        avancam = [c["id_carregamento"] for c in achados if c["estagio"] == 1]
+        if avancam:
+            cur.execute("""
+                UPDATE logistica_carregamentos
+                SET estagio = %s, estagio_em = NOW(), id_usuario_estagio = %s, nome_estagio = %s
+                WHERE id_carregamento = ANY(%s)
+            """, (ESTAGIO_IMPRESSO, quem, nome, avancam))
+            cur.execute("""
+                INSERT INTO logistica_carregamentos_estagios
+                    (cod_empresa, id_carregamento, estagio_anterior, estagio, id_usuario, nome_usuario)
+                SELECT %s, x, 1, %s, %s, %s FROM unnest(%s::int[]) x
+            """, (cod_empresa, ESTAGIO_IMPRESSO, quem, nome, avancam))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+    return {"ok": True, "marcados": len(achados), "avancaram": len(avancam)}
 
 
 def _data_iso(texto):
@@ -1336,7 +1387,8 @@ def reabrir_carregamento(id_carregamento):
             cur.execute("""
                 UPDATE logistica_carregamentos
                 SET situacao = 'ABERTO', fechado_em = NULL, id_usuario_fechamento = NULL,
-                    nome_fechamento = NULL, atualizado_em = NOW()
+                    nome_fechamento = NULL, impresso_em = NULL, id_usuario_impresso = NULL,
+                    nome_impresso = NULL, atualizado_em = NOW()
                 WHERE id_carregamento = %s
                 RETURNING numero
             """, (id_carregamento,))
@@ -1357,8 +1409,8 @@ def _motivo_nao_reabre(cab, qtd_qr=0, qtd_comp=0):
     estágio além de Lançado, QR Code anexado ou pagamento (comprovante ou
     marcado como pago). Devolve o motivo, ou None se pode reabrir."""
     motivos = []
-    if (cab.get("estagio") or 1) > 1:
-        motivos.append(f"já está no estágio {cab['estagio']} · {NOMES_ESTAGIO.get(cab['estagio'], '')}")
+    if (cab.get("estagio") or 1) != 1:
+        motivos.append(f"já está no estágio {pos_estagio(cab['estagio'])} · {NOMES_ESTAGIO.get(cab['estagio'], '')}")
     if qtd_qr or cab.get("qr_texto") or cab.get("qr_imagem"):
         motivos.append("tem QR Code anexado")
     if cab.get("comprovante_imagem") or qtd_comp:
@@ -1430,11 +1482,21 @@ def excluir_carregamento(id_carregamento):
 # O estágio é por onde a carga anda depois de montada; não é a situação
 # (ABERTO/FECHADO), que é da montagem. Só carregamento fechado muda de estágio.
 ESTAGIOS_CARREGAMENTO = [
-    (1, "Lançado"), (2, "Pago"), (3, "Liberado"), (4, "Carregando"),
+    (1, "Lançado"), (8, "Impresso"), (2, "Pago"), (3, "Liberado"), (4, "Carregando"),
     (5, "Em trânsito"), (6, "Entregue"), (7, "Finalizado"),
 ]
+# O código é só identidade (Impresso entrou depois, com o 8): a ORDEM é a da
+# lista acima. Nunca comparar códigos com < ou > — usar pos_estagio.
 NOMES_ESTAGIO = dict(ESTAGIOS_CARREGAMENTO)
 ESTAGIO_FINALIZADO = 7
+ESTAGIO_IMPRESSO = 8
+_POSICAO_ESTAGIO = {cod: i for i, (cod, _) in enumerate(ESTAGIOS_CARREGAMENTO, 1)}
+
+
+@logistica_bp.app_template_global("pos_estagio")
+def pos_estagio(codigo):
+    """O número do estágio na tela (a posição dele na sequência)."""
+    return _POSICAO_ESTAGIO.get(codigo, 0)
 
 
 def _historico_estagios(cur, id_carregamento):
@@ -1512,6 +1574,7 @@ def _anexar_estagios(cur, lista):
         c["ult_estagio"] = c["hist_estagio"][-1] if c["hist_estagio"] else None
         travado = _estagio_travado(c["estagio"], c.get("estagio_em"))
         c["estagio_travado"] = travado.strftime("%d/%m/%Y") if travado else ""
+        c["impresso_br"] = _momento_curto(_utc_para_br(c["impresso_em"])) if c.get("impresso_em") else ""
 
 
 # SQL do "pago" (derivado, não é coluna): o número de comprovantes (por posto
@@ -1542,7 +1605,7 @@ def _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=None, pagos=None, 
         filtros.append("AND EXTRACT(YEAR FROM c.data_pedido) = %s")
         params.append(ano)
     if so_andamento:
-        filtros.append(f"AND c.estagio < {ESTAGIO_FINALIZADO}")
+        filtros.append(f"AND c.estagio <> {ESTAGIO_FINALIZADO}")
     if mes:
         filtros.append("AND EXTRACT(MONTH FROM c.data_pedido) = %s")
         params.append(mes)
@@ -1556,7 +1619,7 @@ def _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=None, pagos=None, 
     cur.execute(f"""
         SELECT
             c.id_carregamento, c.numero, c.data_pedido, c.data_carregamento, c.situacao,
-            c.estagio, c.estagio_em, c.nome_estagio,
+            c.estagio, c.estagio_em, c.nome_estagio, c.impresso_em, c.nome_impresso,
             (SELECT COUNT(*) FROM logistica_carregamentos_qrcodes q
               WHERE q.id_carregamento = c.id_carregamento AND q.imagem IS NOT NULL) AS qtd_qr_img,
             (SELECT COUNT(*) FROM logistica_carregamentos_qrcodes q
@@ -1597,7 +1660,7 @@ def _em_andamento(cur, cod_empresa):
     cur.execute("""
         SELECT estagio, COUNT(*) AS qtd
         FROM logistica_carregamentos
-        WHERE cod_empresa = %s AND situacao = 'FECHADO' AND estagio < 7
+        WHERE cod_empresa = %s AND situacao = 'FECHADO' AND estagio <> 7
         GROUP BY estagio
     """, (cod_empresa,))
     return {r["estagio"]: r["qtd"] for r in cur.fetchall()}
@@ -1725,7 +1788,7 @@ def mudar_estagio_carregamento(id_carregamento):
         conn.close()
 
     return {
-        "ok": True, "estagio": novo, "nome_estagio": NOMES_ESTAGIO[novo],
+        "ok": True, "estagio": novo, "pos": pos_estagio(novo), "nome_estagio": NOMES_ESTAGIO[novo],
         "anterior": NOMES_ESTAGIO.get(cab["estagio"], ""),
         "quando": _utc_para_br(quando).strftime("%d/%m/%Y %H:%M"), "nome": nome,
         "curto": _momento_curto(_utc_para_br(quando)),
@@ -2058,7 +2121,7 @@ def comprovante_carregamento_filial(id_carregamento, cod_filial, id_comprovante=
                     (id_carregamento,))
         pago = cur.fetchone()["pago"]
         # todos os postos pagos: Lançado vai a 2 · Pago (desfazer não volta o estágio)
-        if not remover and pago and cab["estagio"] < ESTAGIO_PAGO:
+        if not remover and pago and pos_estagio(cab["estagio"]) < pos_estagio(ESTAGIO_PAGO):
             estagio_novo = ESTAGIO_PAGO
             cur.execute("""
                 UPDATE logistica_carregamentos
@@ -2238,7 +2301,7 @@ def pagamento_carregamento(id_carregamento):
                 """, (session.get("id_usuario"), nome, id_carregamento))
             linha = cur.fetchone()
 
-            if cab["estagio"] < ESTAGIO_PAGO:
+            if pos_estagio(cab["estagio"]) < pos_estagio(ESTAGIO_PAGO):
                 estagio_novo = ESTAGIO_PAGO
                 cur.execute("""
                     UPDATE logistica_carregamentos
