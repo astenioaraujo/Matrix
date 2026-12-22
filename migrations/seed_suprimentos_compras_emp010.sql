@@ -1,0 +1,82 @@
+-- Gasto de uso e consumo da EMP010 de 09 a 11/2026, da planilha "USO E CONSUMO.xlsx".
+-- A planilha só traz o total de cada posto no mês: um lançamento por posto, no
+-- último dia do mês. As observações são as de novembro (nos outros meses a coluna
+-- traz a regra do posto, que está no orçamento). Posto que já tem compra lançada
+-- no mês não recebe a carga; rodar de novo não duplica.
+INSERT INTO suprimentos_compras (cod_empresa, cod_filial, data, valor, observacao, nome_usuario)
+SELECT 'EMP010', v.cod_filial, v.data, v.valor, v.observacao, 'Carga da planilha'
+FROM (VALUES
+    (1, DATE '2026-09-30', 829.63, 'Total do mês (planilha)'),
+    (2, DATE '2026-09-30', 229.91, 'Total do mês (planilha)'),
+    (3, DATE '2026-09-30', 465.20, 'Total do mês (planilha)'),
+    (4, DATE '2026-09-30', 782.95, 'Total do mês (planilha)'),
+    (5, DATE '2026-09-30', 640.00, 'Total do mês (planilha)'),
+    (6, DATE '2026-09-30', 75.80, 'Total do mês (planilha)'),
+    (7, DATE '2026-09-30', 409.09, 'Total do mês (planilha)'),
+    (8, DATE '2026-09-30', 1053.94, 'Total do mês (planilha)'),
+    (9, DATE '2026-09-30', 13.00, 'Total do mês (planilha)'),
+    (10, DATE '2026-09-30', 1258.44, 'Total do mês (planilha)'),
+    (11, DATE '2026-09-30', 138.00, 'Total do mês (planilha)'),
+    (12, DATE '2026-09-30', 1004.00, 'Total do mês (planilha)'),
+    (13, DATE '2026-09-30', 584.78, 'Total do mês (planilha)'),
+    (14, DATE '2026-09-30', 530.74, 'Total do mês (planilha)'),
+    (15, DATE '2026-09-30', 332.38, 'Total do mês (planilha)'),
+    (16, DATE '2026-09-30', 1273.56, 'Total do mês (planilha)'),
+    (17, DATE '2026-09-30', 662.30, 'Total do mês (planilha)'),
+    (18, DATE '2026-09-30', 877.54, 'Total do mês (planilha)'),
+    (19, DATE '2026-09-30', 56.50, 'Total do mês (planilha)'),
+    (20, DATE '2026-09-30', 99.50, 'Total do mês (planilha)'),
+    (21, DATE '2026-09-30', 1028.99, 'Total do mês (planilha)'),
+    (22, DATE '2026-09-30', 700.46, 'Total do mês (planilha)'),
+    (23, DATE '2026-09-30', 1129.85, 'Total do mês (planilha)'),
+    (1, DATE '2026-10-31', 1014.43, 'Total do mês (planilha)'),
+    (2, DATE '2026-10-31', 84.80, 'Total do mês (planilha)'),
+    (3, DATE '2026-10-31', 378.73, 'Total do mês (planilha)'),
+    (4, DATE '2026-10-31', 741.31, 'Total do mês (planilha)'),
+    (5, DATE '2026-10-31', 732.50, 'Total do mês (planilha)'),
+    (6, DATE '2026-10-31', 20.00, 'Total do mês (planilha)'),
+    (7, DATE '2026-10-31', 460.19, 'Total do mês (planilha)'),
+    (8, DATE '2026-10-31', 1080.94, 'Total do mês (planilha)'),
+    (9, DATE '2026-10-31', 1064.04, 'Total do mês (planilha)'),
+    (10, DATE '2026-10-31', 1509.00, 'Total do mês (planilha)'),
+    (11, DATE '2026-10-31', 703.00, 'Total do mês (planilha)'),
+    (12, DATE '2026-10-31', 1203.18, 'Total do mês (planilha)'),
+    (13, DATE '2026-10-31', 705.36, 'Total do mês (planilha)'),
+    (14, DATE '2026-10-31', 595.10, 'Total do mês (planilha)'),
+    (15, DATE '2026-10-31', 474.85, 'Total do mês (planilha)'),
+    (16, DATE '2026-10-31', 1131.40, 'Total do mês (planilha)'),
+    (17, DATE '2026-10-31', 497.95, 'Total do mês (planilha)'),
+    (18, DATE '2026-10-31', 1325.35, 'Total do mês (planilha)'),
+    (19, DATE '2026-10-31', 103.20, 'Total do mês (planilha)'),
+    (20, DATE '2026-10-31', 71.00, 'Total do mês (planilha)'),
+    (21, DATE '2026-10-31', 840.45, 'Total do mês (planilha)'),
+    (22, DATE '2026-10-31', 549.79, 'Total do mês (planilha)'),
+    (23, DATE '2026-10-31', 880.03, 'Total do mês (planilha)'),
+    (1, DATE '2026-11-30', 1012.54, 'Total do mês (planilha) - Compra de material de escritorio 126,00 e compra de 56 de agua.'),
+    (2, DATE '2026-11-30', 210.70, 'Total do mês (planilha)'),
+    (3, DATE '2026-11-30', 377.00, 'Total do mês (planilha)'),
+    (4, DATE '2026-11-30', 158.00, 'Total do mês (planilha)'),
+    (5, DATE '2026-11-30', 551.00, 'Total do mês (planilha)'),
+    (7, DATE '2026-11-30', 401.50, 'Total do mês (planilha) - compra de 4,20 esporadica para encardernar o caderno de aferições'),
+    (8, DATE '2026-11-30', 404.00, 'Total do mês (planilha) - compra de 4,20 esporadica para encardernar o caderno de aferições'),
+    (10, DATE '2026-11-30', 1767.54, 'Total do mês (planilha) - Gasto esporadico de R$ 1027 ( concerto da suqueira e impressora, e passagens para deixar e buscar em Patos).'),
+    (11, DATE '2026-11-30', 50.00, 'Total do mês (planilha) - so gastou dinheiro com agua no mês de Novembro'),
+    (12, DATE '2026-11-30', 948.00, 'Total do mês (planilha) - Compra de materias de limpeza pra pista - 173,20 e 5 compras no mês de agua.'),
+    (13, DATE '2026-11-30', 357.74, 'Total do mês (planilha)'),
+    (14, DATE '2026-11-30', 556.20, 'Total do mês (planilha)'),
+    (15, DATE '2026-11-30', 194.00, 'Total do mês (planilha)'),
+    (16, DATE '2026-11-30', 859.32, 'Total do mês (planilha)'),
+    (17, DATE '2026-11-30', 563.34, 'Total do mês (planilha) - teve um gasto a mais no concerto da impressora fiscal'),
+    (18, DATE '2026-11-30', 393.35, 'Total do mês (planilha)'),
+    (19, DATE '2026-11-30', 158.00, 'Total do mês (planilha) - 42,00 pagamento da papelaria para o caderno de drenagem'),
+    (20, DATE '2026-11-30', 85.00, 'Total do mês (planilha) - comprou somente agua'),
+    (21, DATE '2026-11-30', 949.16, 'Total do mês (planilha) - gasto avulso para encadernação do caderno de drenagem'),
+    (22, DATE '2026-11-30', 1224.19, 'Total do mês (planilha) - teve compra esporadica de decoração natlaina 149,82 e 10 para encadernação de aferições.'),
+    (23, DATE '2026-11-30', 706.00, 'Total do mês (planilha) - R$ 56,00 de agua para os funcionarios'),
+    (24, DATE '2026-11-30', 1487.45, 'Total do mês (planilha) - gasto avulso em grampo , encadenração do caderno de drenagem e aferições e compra do bloco de notas.')
+) AS v(cod_filial, data, valor, observacao)
+WHERE NOT EXISTS (
+    SELECT 1 FROM suprimentos_compras c
+    WHERE c.cod_empresa = 'EMP010' AND c.cod_filial = v.cod_filial
+      AND date_trunc('month', c.data) = date_trunc('month', v.data)
+);

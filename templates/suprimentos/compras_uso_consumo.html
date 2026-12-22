@@ -1,0 +1,425 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 30px; font-weight: 700; margin-bottom: 8px; }
+  .pagina-subtitulo { font-size: 18px; margin-bottom: 20px; }
+  .filtro { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; font-size: 15px; flex-wrap: wrap; }
+  .filtro label { font-weight: 700; }
+  .filtro select { padding: 8px 10px; border-radius: 8px; border: 1px solid #c7c7c7; background: #fff; font-size: 15px; }
+  .btn-mes-nav {
+    display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px;
+    border-radius: 8px; background: #c8e6c9; color: #1b5e20; font-weight: 700; font-size: 18px; text-decoration: none;
+  }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+  .flash-msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600; max-width: 800px; }
+  .flash-success { background: #e6f4ea; color: #1e6b34; }
+  .flash-error { background: #fdeaea; color: #9f2f2f; }
+
+  .grade { border-collapse: collapse; font-size: 14px; background: #fff; }
+  .grade th, .grade td { border: 1px solid #ddd; padding: 6px 10px; white-space: nowrap; }
+  .grade th { background: #f6dfe8; font-weight: 700; text-align: center; }
+  .grade tbody tr:nth-child(even) td { background: #fafafa; }
+  .grade .numero { color: #9d174d; font-size: 12px; margin-right: 6px; }
+  .grade td.num { text-align: right; color: #666; }
+  .grade tfoot td { background: #f3e8ed; font-weight: 700; border-top: 3px solid #2c2c2c; }
+  .grade td.forn-col { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+  .grade td.obs-col { max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+  .grade td.saldo { text-align: right; font-weight: 700; color: #1e6b34; }
+  .grade .negativo, .conta .negativo { color: #c62828 !important; }
+  .grade td.saldo.sem { color: #999; font-weight: 400; }
+  .grade tr.editando td { background: #fff7c2 !important; }
+  .grade a.posto { color: inherit; text-decoration: none; }
+  .grade a.posto:hover { text-decoration: underline; }
+  .grade tr.escolhido td { background: #fde7f0 !important; font-weight: 700; }
+  .grade td.acoes-linha form { display: inline; }
+  .btn-linha { border: 1px solid #ccc; background: #fff; border-radius: 6px; padding: 3px 9px; cursor: pointer; font-size: 13px; }
+  .btn-linha.excluir { color: #b02a37; }
+
+  .lancar {
+    background: #fff; border: 1px solid #ddd; border-left: 5px solid #2a8f4a; border-radius: 10px;
+    padding: 14px 16px; margin-bottom: 22px; display: inline-block;
+  }
+  .lancar h3 { margin: 0 0 10px; font-size: 17px; }
+  .lancar .campos { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+  .lancar label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 4px; }
+  .lancar input, .lancar select {
+    height: 38px; box-sizing: border-box; padding: 6px 10px; border: 1px solid #c7c7c7;
+    border-radius: 8px; font-size: 15px; background: #fff; font-family: inherit;
+  }
+  .lancar input.erro, .lancar select.erro { border-color: #c62828; background: #fdeaea; }
+  .lancar .data-nav { display: flex; gap: 2px; }
+  .seta-dia { border: none; background: none; width: 24px; height: 38px; padding: 0; color: #777;
+              font-size: 18px; font-weight: 700; cursor: pointer; border-radius: 6px; }
+  .seta-dia:hover { color: #1b5e20; background: #f0f0f0; }
+  .seta-dia:disabled { opacity: .25; cursor: default; background: none; }
+  .lancar #valor { width: 120px; text-align: right; font-weight: 700; }
+  .lancar #observacao { width: 300px; }
+  .lancar #fornecedor { width: 170px; }
+  .campo-forn { position: relative; }
+  .sugestoes {
+    position: absolute; left: 0; top: 100%; margin: 3px 0 0; padding: 4px 0; list-style: none; z-index: 50;
+    min-width: 100%; width: max-content; max-width: 340px; background: #fff; border: 1px solid #bbb;
+    border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.18); font-size: 14px;
+  }
+  .sugestoes li { padding: 7px 12px; cursor: pointer; }
+  .sugestoes li.ativa, .sugestoes li:hover { background: #e6f4ea; }
+  .btn-acao { height: 38px; padding: 0 16px; border-radius: 10px; font-weight: 700; border: 1px solid #c7c7c7;
+              background: #f7f7f7; color: #1f3c88; cursor: pointer; font-size: 14px; }
+  .btn-salvar { background: #2e9b57; color: #fff; border-color: #2e9b57; }
+  .btn-salvar:disabled { opacity: .5; cursor: default; }
+  .conta { margin-top: 12px; min-height: 22px; font-size: 15px; color: #333; }
+  .conta b { color: #1e6b34; }
+  .conta span { margin-right: 18px; }
+  .conta .regra { color: #777; font-size: 13px; }
+  .erro-lancar { color: #c62828; font-weight: 700; margin-top: 8px; }
+
+  .blocos { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; }
+  .blocos h3 { margin: 0 0 8px; font-size: 17px; }
+  .btn-fornecedores { padding: 8px 12px; border: 1px solid #c7c7c7; border-radius: 8px; background: #f7f7f7;
+                      color: #1f3c88; font-weight: 700; font-size: 14px; text-decoration: none; }
+</style>
+
+{% macro saldo_td(valor) %}
+  {%- if valor is none %}<td class="saldo sem">sem limite</td>
+  {%- else %}<td class="saldo {{ 'negativo' if valor < 0 }}">{{ br(valor) }}</td>{% endif -%}
+{% endmacro %}
+
+<div class="pagina-titulo">Uso e Consumo — Lançamento de Compras</div>
+<div class="pagina-subtitulo"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div class="flash-msg {{ 'flash-success' if category == 'success' else 'flash-error' }}">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
+
+<form class="filtro" method="get">
+  <a class="btn-mes-nav" title="Mês anterior"
+     href="{{ url_for('suprimentos.compras_uso_consumo', ano=nav_anterior[0], mes=nav_anterior[1], filial=filial) }}">←</a>
+  <label for="mes">Mês:</label>
+  <select id="mes" name="mes" onchange="this.form.submit()">
+    {% for nome in nomes_meses %}
+      <option value="{{ loop.index }}" {% if loop.index == mes %}selected{% endif %}>{{ nome }}</option>
+    {% endfor %}
+  </select>
+  <label for="ano">Ano:</label>
+  <select id="ano" name="ano" onchange="this.form.submit()">
+    {% for a in anos %}
+      <option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>
+    {% endfor %}
+  </select>
+  <a class="btn-mes-nav" title="Mês seguinte"
+     href="{{ url_for('suprimentos.compras_uso_consumo', ano=nav_seguinte[0], mes=nav_seguinte[1], filial=filial) }}">→</a>
+  <label for="filial">Posto:</label>
+  <select id="filial" name="filial" onchange="this.form.submit()">
+    <option value="">Todos</option>
+    {% for p in postos %}
+      <option value="{{ p.cod_filial }}" {% if p.cod_filial == filial %}selected{% endif %}>{{ p.cod_filial }} - {{ p.nome_filial }}</option>
+    {% endfor %}
+  </select>
+  <a class="btn-fornecedores" href="{{ url_for('suprimentos.fornecedores_uso_consumo', ano=ano, mes=mes, filial=filial) }}">Fornecedores</a>
+</form>
+
+<form class="lancar" id="form-compra" autocomplete="off">
+  <h3 id="titulo-lancar">Lançar compra</h3>
+  <input type="hidden" name="id_compra" id="id_compra">
+  <input type="hidden" name="filtro_filial" value="{{ filial or '' }}">
+  <div class="campos">
+    <div>
+      <label for="data">Data</label>
+      <div class="data-nav">
+        <button type="button" class="seta-dia" data-dias="-1" title="Voltar um dia" aria-label="Voltar um dia">↑</button>
+        <input type="date" id="data" name="data" value="{{ data_sugerida.isoformat() }}" max="{{ hoje.isoformat() }}">
+        <button type="button" class="seta-dia" data-dias="1" title="Avançar um dia" aria-label="Avançar um dia">↓</button>
+      </div>
+    </div>
+    <div>
+      <label for="cod_filial">Posto</label>
+      <select id="cod_filial" name="cod_filial">
+        <option value="">Escolha…</option>
+        {% for p in postos %}
+          <option value="{{ p.cod_filial }}" {% if p.cod_filial == filial %}selected{% endif %}>{{ p.cod_filial }} - {{ p.nome_filial }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="campo-forn">
+      <label for="fornecedor">Fornecedor</label>
+      <input type="text" id="fornecedor" name="fornecedor" maxlength="80" role="combobox"
+             aria-autocomplete="list" aria-expanded="false" aria-controls="sugestoes">
+      <ul class="sugestoes" id="sugestoes" role="listbox" hidden></ul>
+    </div>
+    <div>
+      <label for="valor">Valor (R$)</label>
+      <input type="text" inputmode="decimal" id="valor" name="valor">
+    </div>
+    <div>
+      <label for="observacao">Observações</label>
+      <input type="text" id="observacao" name="observacao">
+    </div>
+    <button type="submit" class="btn-acao btn-salvar" id="btn-salvar">Lançar</button>
+    <button type="button" class="btn-acao" id="btn-cancelar" hidden>Cancelar</button>
+  </div>
+  <div class="conta" id="conta"></div>
+  <div class="erro-lancar" id="erro" role="alert"></div>
+</form>
+
+<div class="blocos">
+  <div>
+    <h3>Compras de {{ nomes_meses[mes - 1] }}/{{ ano }}</h3>
+    {% if compras %}
+    <table class="grade">
+      <thead><tr><th>DATA</th><th>POSTO</th><th>FORNECEDOR</th><th>VALOR (R$)</th><th>LIMITE DO MÊS</th><th>SALDO DISPONÍVEL</th><th>OBSERVAÇÕES</th><th></th></tr></thead>
+      <tbody>
+        {% for c in compras %}
+        <tr>
+          <td title="Lançado por {{ c.nome_usuario or '—' }}">{{ c.data.strftime('%d/%m/%Y') }}</td>
+          <td><span class="numero">{{ c.cod_filial }}</span>{{ c.nome_filial }}</td>
+          <td class="forn-col" title="{{ c.fornecedor or '' }}">{{ c.fornecedor or '' }}</td>
+          <td class="num" style="color:inherit;font-weight:600">{{ br(c.valor) }}</td>
+          <td class="num">{{ br(c.limite) }}</td>
+          {{ saldo_td(c.saldo) }}
+          <td class="obs-col" title="{{ c.observacao or '' }}">{{ c.observacao or '' }}</td>
+          <td class="acoes-linha">
+            <button type="button" class="btn-linha editar" data-id="{{ c.id_compra }}" data-data="{{ c.data.isoformat() }}"
+                    data-filial="{{ c.cod_filial }}" data-valor="{{ br(c.valor) }}" data-forn="{{ c.fornecedor or '' }}" data-obs="{{ c.observacao or '' }}">Editar</button>
+            <form method="post" action="{{ url_for('suprimentos.excluir_compra_uso_consumo', id_compra=c.id_compra) }}"
+                  onsubmit="return confirmarEnvio(this, 'Excluir esta compra?')">
+              <input type="hidden" name="ano" value="{{ ano }}"><input type="hidden" name="mes" value="{{ mes }}">
+              <input type="hidden" name="filial" value="{{ filial or '' }}">
+              <button type="submit" class="btn-linha excluir">Excluir</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr><td colspan="3">TOTAL ({{ compras | length }})</td><td class="num" style="color:inherit">{{ br(total_compras) }}</td><td colspan="4"></td></tr></tfoot>
+    </table>
+    {% else %}
+    <p style="color:#666">Nenhuma compra lançada{{ ' para este posto' if filial }} no mês.</p>
+    {% endif %}
+  </div>
+
+  {% if resumo %}
+  <div>
+    <h3>Situação dos postos no mês</h3>
+    <table class="grade">
+      <thead><tr><th>POSTO</th><th>LIMITE</th><th>GASTO</th><th>SALDO</th><th>% USADO</th></tr></thead>
+      <tbody>
+        {% for p in resumo %}
+        <tr {% if p.cod_filial == filial %}class="escolhido"{% endif %}>
+          <td><a class="posto" title="{{ p.delimitadores or '' }}"
+                 href="{{ url_for('suprimentos.compras_uso_consumo', ano=ano, mes=mes, filial=none if p.cod_filial == filial else p.cod_filial) }}"><span class="numero">{{ p.cod_filial }}</span>{{ p.nome_filial }}</a></td>
+          <td class="num">{{ br(p.limite_gasto) }}</td>
+          <td class="num" style="color:inherit">{{ br(p.gasto) if p.qtd else '' }}</td>
+          {{ saldo_td(p.saldo) }}
+          <td class="num {{ 'negativo' if p.pct and p.pct > 100 }}">{% if p.pct is not none and p.qtd %}{{ '%.0f' | format(p.pct) }}%{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr>
+        <td>TOTAL</td><td class="num" style="color:inherit">{{ br(total_limite) }}</td>
+        <td class="num" style="color:inherit">{{ br(total_gasto) }}</td>
+        {{ saldo_td(total_limite - total_gasto) }}
+        <td class="num" style="color:inherit">{% if total_limite %}{{ '%.0f' | format(total_gasto / total_limite * 100) }}%{% endif %}</td>
+      </tr></tfoot>
+    </table>
+  </div>
+  {% endif %}
+</div>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const form = $("form-compra");
+  const URL_SALDO = "{{ url_for('suprimentos.saldo_compra_uso_consumo') }}";
+  const URL_SALVAR = "{{ url_for('suprimentos.salvar_compra_uso_consumo') }}";
+  let situacao = null, pedido = 0;
+
+  // Mesma regra de _valor_br (servidor). Inválido → NaN; vazio → null.
+  function paraNumero(texto) {
+    let t = String(texto || "").replace(/\s|R\$/g, "");
+    if (!t) return null;
+    if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+    else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "");
+    return /^\d{1,10}(\.\d*)?$/.test(t) ? parseFloat(t) : NaN;
+  }
+  const br = n => n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  function item(rotulo, valor, destaque) {
+    const s = document.createElement("span");
+    s.append(rotulo + ": ");
+    const b = document.createElement(destaque ? "b" : "strong");
+    b.textContent = br(valor);
+    if (valor < 0) b.className = "negativo";
+    s.append(b);
+    return s;
+  }
+
+  function mostrarConta() {
+    const c = $("conta");
+    c.replaceChildren();
+    if (!situacao) return;
+    const valor = paraNumero($("valor").value) || 0;
+    const [, m, d] = $("data").value.split("-");
+    if (situacao.limite === null) {
+      c.append(item("Gasto até " + d + "/" + m, situacao.gasto), "Posto sem limite definido neste mês.");
+    } else {
+      // centavos inteiros: 0,1 + 0,2 não pode virar -0,00
+      const saldo = Math.round((situacao.limite - situacao.gasto) * 100) / 100;
+      c.append(item("Limite do mês", situacao.limite), item("Gasto até " + d + "/" + m, situacao.gasto),
+               item("Saldo disponível", saldo, true));
+      if (valor) c.append(item("Depois desta compra", Math.round((saldo - valor) * 100) / 100, true));
+    }
+    if (situacao.delimitadores) {
+      const r = document.createElement("div");
+      r.className = "regra";
+      r.textContent = situacao.delimitadores;
+      c.append(r);
+    }
+  }
+
+  async function buscarSaldo() {
+    const n = ++pedido;
+    situacao = null;
+    // compra não tem data futura: em hoje, a seta de avançar apaga
+    form.querySelector('[data-dias="1"]').disabled = !$("data").value || $("data").value >= $("data").max;
+    mostrarConta();
+    if (!$("data").value || !$("cod_filial").value) return;
+    const q = new URLSearchParams({ data: $("data").value, filial: $("cod_filial").value, id: $("id_compra").value });
+    try {
+      const r = await fetch(URL_SALDO + "?" + q);
+      const j = await r.json();
+      if (n !== pedido || !j.ok) return;   // resposta atrasada de outro posto/data
+      situacao = j;
+      mostrarConta();
+    } catch (e) { if (n === pedido) $("conta").textContent = "Não foi possível consultar o saldo."; }
+  }
+
+  $("data").addEventListener("change", buscarSaldo);
+  $("cod_filial").addEventListener("change", buscarSaldo);
+  $("valor").addEventListener("input", mostrarConta);
+  $("valor").addEventListener("blur", () => {
+    const n = paraNumero($("valor").value);
+    if (n) $("valor").value = br(n);
+  });
+  form.querySelectorAll("[data-dias]").forEach(b => b.addEventListener("click", () => {
+    if (!$("data").value) return;
+    const [a, m, d] = $("data").value.split("-").map(Number);
+    const x = new Date(a, m - 1, d + Number(b.dataset.dias));
+    const iso = x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
+    if (iso > $("data").max) return;
+    $("data").value = iso;
+    buscarSaldo();
+  }));
+
+  // Fornecedor: sugere embaixo, conforme se digita, os já usados. Nome novo é
+  // aceito e passa a ser sugerido a partir da próxima compra.
+  const FORNECEDORES = {{ fornecedores | tojson }};
+  const semAcento = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim().replace(/\s+/g, " ");
+  const lista = $("sugestoes"), forn = $("fornecedor");
+  let ativa = -1;
+
+  function fecharSugestoes() {
+    lista.hidden = true;
+    ativa = -1;
+    forn.setAttribute("aria-expanded", "false");
+  }
+  function escolher(nome) { forn.value = nome; fecharSugestoes(); }
+  function sugerir() {
+    const busca = semAcento(forn.value);
+    fecharSugestoes();
+    if (!busca) return;
+    // primeiro os que começam com o texto, depois os que têm uma palavra que começa com ele
+    const comeca = [], palavra = [];
+    FORNECEDORES.forEach(n => {
+      const c = semAcento(n);
+      if (c.startsWith(busca)) comeca.push(n);
+      else if (c.includes(" " + busca)) palavra.push(n);
+    });
+    const achados = comeca.concat(palavra).slice(0, 8);
+    if (!achados.length || (achados.length === 1 && achados[0] === forn.value)) return;
+    lista.replaceChildren(...achados.map(n => {
+      const li = document.createElement("li");
+      li.textContent = n;
+      li.setAttribute("role", "option");
+      // mousedown, não click: o blur do campo fecharia a lista antes
+      li.addEventListener("mousedown", e => { e.preventDefault(); escolher(n); });
+      return li;
+    }));
+    lista.hidden = false;
+    forn.setAttribute("aria-expanded", "true");
+  }
+  forn.addEventListener("input", sugerir);
+  forn.addEventListener("blur", fecharSugestoes);
+  forn.addEventListener("keydown", e => {
+    if (lista.hidden) return;
+    const itens = Array.from(lista.children);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      ativa = (ativa + (e.key === "ArrowDown" ? 1 : ativa < 0 ? 0 : -1) + itens.length) % itens.length;
+      itens.forEach((li, i) => li.classList.toggle("ativa", i === ativa));
+    } else if (e.key === "Enter") {
+      e.preventDefault();   // com a lista aberta, Enter não lança a compra
+      escolher(ativa >= 0 ? itens[ativa].textContent : forn.value);
+    } else if (e.key === "Escape") {
+      fecharSugestoes();
+    }
+  });
+
+  function limparErro() {
+    $("erro").textContent = "";
+    form.querySelectorAll(".erro").forEach(e => e.classList.remove("erro"));
+  }
+
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    if ($("btn-salvar").disabled) return;   // clique duplo não grava duas vezes
+    limparErro();
+    $("btn-salvar").disabled = true;
+    try {
+      const r = await fetch(URL_SALVAR, { method: "POST", body: new FormData(form) });
+      const j = await r.json();
+      if (j.ok) { window.location.href = j.url; return; }
+      $("erro").textContent = j.erro;
+      if (j.campo) { $(j.campo).classList.add("erro"); $(j.campo).focus(); }
+    } catch (err) {
+      $("erro").textContent = "Não foi possível gravar. Confira a conexão e veja na lista se a compra entrou antes de tentar de novo.";
+    }
+    $("btn-salvar").disabled = false;
+  });
+
+  document.querySelectorAll(".editar").forEach(b => b.addEventListener("click", () => {
+    limparErro();
+    document.querySelectorAll("tr.editando").forEach(t => t.classList.remove("editando"));
+    b.closest("tr").classList.add("editando");
+    $("id_compra").value = b.dataset.id;
+    $("data").value = b.dataset.data;
+    $("cod_filial").value = b.dataset.filial;
+    $("valor").value = b.dataset.valor;
+    $("fornecedor").value = b.dataset.forn;
+    $("observacao").value = b.dataset.obs;
+    $("titulo-lancar").textContent = "Editar compra";
+    $("btn-salvar").textContent = "Salvar";
+    $("btn-cancelar").hidden = false;
+    form.scrollIntoView({ block: "center" });
+    $("valor").focus();
+    buscarSaldo();
+  }));
+  $("btn-cancelar").addEventListener("click", () => {
+    form.reset();
+    $("id_compra").value = "";
+    limparErro();
+    document.querySelectorAll("tr.editando").forEach(t => t.classList.remove("editando"));
+    $("titulo-lancar").textContent = "Lançar compra";
+    $("btn-salvar").textContent = "Lançar";
+    $("btn-cancelar").hidden = true;
+    buscarSaldo();
+  });
+
+  buscarSaldo();
+})();
+</script>
+{% endblock %}

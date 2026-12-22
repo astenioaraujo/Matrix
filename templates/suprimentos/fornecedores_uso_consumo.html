@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 30px; font-weight: 700; margin-bottom: 8px; }
+  .pagina-subtitulo { font-size: 18px; margin-bottom: 20px; }
+  .flash-msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600; max-width: 800px; }
+  .flash-success { background: #e6f4ea; color: #1e6b34; }
+  .flash-error { background: #fdeaea; color: #9f2f2f; }
+
+  .grade { border-collapse: collapse; font-size: 14px; background: #fff; }
+  .grade th, .grade td { border: 1px solid #ddd; padding: 6px 10px; white-space: nowrap; }
+  .grade th { background: #f6dfe8; font-weight: 700; text-align: center; }
+  .grade tbody tr:nth-child(even) td { background: #fafafa; }
+  .grade td.centro { text-align: center; }
+  .btn-linha { border: 1px solid #ccc; background: #fff; border-radius: 6px; padding: 3px 9px; cursor: pointer; font-size: 13px; color: #b02a37; }
+  .obs { font-size: 13px; color: #666; margin-bottom: 14px; }
+</style>
+
+<div class="pagina-titulo">Uso e Consumo — Fornecedores</div>
+<div class="pagina-subtitulo"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div class="flash-msg {{ 'flash-success' if category == 'success' else 'flash-error' }}">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
+
+<div class="obs">Excluir tira o fornecedor das sugestões. As compras já lançadas continuam com o nome dele.</div>
+
+{% if fornecedores %}
+<table class="grade">
+  <thead><tr><th>FORNECEDOR</th><th>COMPRAS</th><th>ÚLTIMA COMPRA</th><th></th></tr></thead>
+  <tbody>
+    {% for f in fornecedores %}
+    <tr>
+      <td>{{ f.nome }}</td>
+      <td class="centro">{{ f.compras }}</td>
+      <td class="centro">{{ f.ultima.strftime('%d/%m/%Y') }}</td>
+      <td>
+        <form method="post" onsubmit="return confirmarEnvio(this, 'Excluir este fornecedor das sugestões?')">
+          <input type="hidden" name="id_fornecedor" value="{{ f.id_fornecedor }}">
+          <button type="submit" class="btn-linha">Excluir</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p style="color:#666">Nenhum fornecedor na lista. Eles entram aqui quando são digitados numa compra.</p>
+{% endif %}
+{% endblock %}

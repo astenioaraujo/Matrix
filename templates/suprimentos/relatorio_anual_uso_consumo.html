@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 30px; font-weight: 700; margin-bottom: 8px; }
+  .pagina-subtitulo { font-size: 18px; margin-bottom: 20px; }
+  .filtro { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; font-size: 15px; flex-wrap: wrap; }
+  .filtro label { font-weight: 700; }
+  .filtro select { padding: 8px 10px; border-radius: 8px; border: 1px solid #c7c7c7; background: #fff; font-size: 15px; }
+  .btn-mes-nav {
+    display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px;
+    border-radius: 8px; background: #c8e6c9; color: #1b5e20; font-weight: 700; font-size: 18px; text-decoration: none;
+  }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+  .grade { border-collapse: collapse; font-size: 14px; background: #fff; }
+  .grade th, .grade td { border: 1px solid #ddd; padding: 6px 10px; white-space: nowrap; }
+  .grade th { background: #f6dfe8; font-weight: 700; text-align: center; }
+  .grade tbody tr:nth-child(even) td { background: #fafafa; }
+  .grade .numero { color: #9d174d; font-size: 12px; margin-right: 6px; }
+  .grade td.num { text-align: right; color: #666; }
+  .grade td.num { color: inherit; min-width: 72px; }
+  .abrir { border: none; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+  .abrir:hover, .abrir:focus-visible { text-decoration: underline; }
+  .grade td.clicavel { cursor: pointer; }
+  .grade td.clicavel:hover { background: #fff7c2 !important; }
+  .balao { position: fixed; z-index: 900; pointer-events: none; background: #222; color: #fff; padding: 7px 11px;
+           border-radius: 7px; font-size: 14px; font-weight: 600; white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
+  .balao[hidden] { display: none; }
+  .janela-fundo { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 1000; display: flex; align-items: flex-start; justify-content: center; padding: 60px 20px; overflow-y: auto; }
+  .janela-fundo[hidden] { display: none; }
+  .janela { background: #fff; border-radius: 12px; padding: 18px 22px 22px; box-shadow: 0 12px 40px rgba(0,0,0,.3); }
+  .janela-topo { display: flex; justify-content: space-between; align-items: center; gap: 30px; margin-bottom: 4px; }
+  .janela-topo h3 { margin: 0; font-size: 19px; }
+  .janela-fechar { border: none; background: #eee; border-radius: 8px; width: 34px; height: 34px; font-size: 16px; cursor: pointer; }
+  .janela-orcado { color: #555; margin-bottom: 14px; font-size: 14px; }
+  .janela .grade td.texto { white-space: normal; max-width: 420px; }
+  .grade tbody td.total { background: #f3e8ed !important; font-weight: 700; border-left: 3px solid #2c2c2c; }
+  .grade tfoot td { background: #f3e8ed; font-weight: 700; border-top: 3px solid #2c2c2c; }
+  .grade tfoot td.total { border-left: 3px solid #2c2c2c; }
+  .grade td.estourou, .grade td.estourou .numero { color: #d32f2f; font-weight: 700; }
+  .legenda { font-size: 13px; color: #666; margin-top: 12px; }
+  .grade td.dentro, .grade td.dentro .numero { color: #1e7e34; }
+  .legenda b { color: #d32f2f; }
+  .legenda b.ok { color: #1e7e34; }
+</style>
+
+{% macro cor(c) %}{% if c.gasto is not none and c.limite is not none %}{{ 'estourou' if c.estourou else 'dentro' }}{% endif %}{% endmacro %}
+{% macro dica(c) %}{% if c.limite is none %}Sem valor orçado{% else %}Orçado: R$ {{ br(c.limite) }} — {{ 'passou' if c.gasto > c.limite else 'sobrou' }} R$ {{ br((c.limite - c.gasto) | abs) }}{% endif %}{% endmacro %}
+{% macro valor(c, titulo, mes='', filial='') %}{% if c.gasto is not none %}<button type="button" class="abrir" data-dica="{{ dica(c) }}" data-titulo="{{ titulo }}" data-mes="{{ mes }}" data-filial="{{ filial }}">{{ br(c.gasto) }}</button>{% endif %}{% endmacro %}
+
+<div class="pagina-titulo">Uso e Consumo — Relatório Anual</div>
+<div class="pagina-subtitulo"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+<form class="filtro" method="get">
+  <a class="btn-mes-nav" title="Ano anterior" href="{{ url_for('suprimentos.relatorio_anual_uso_consumo', ano=ano - 1) }}">←</a>
+  <label for="ano">Ano:</label>
+  <select id="ano" name="ano" onchange="this.form.submit()">
+    {% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}
+  </select>
+  <a class="btn-mes-nav" title="Ano seguinte" href="{{ url_for('suprimentos.relatorio_anual_uso_consumo', ano=ano + 1) }}">→</a>
+</form>
+
+<table class="grade">
+  <thead>
+    <tr><th>POSTO</th>{% for m in nomes_meses %}<th>{{ m[:3] | upper }}</th>{% endfor %}<th>TOTAL DO ANO</th></tr>
+  </thead>
+  <tbody>
+    {% for l in linhas %}
+    <tr>
+      <td class="{{ cor(l.total) }}"><span class="numero">{{ l.cod_filial }}</span>{{ l.nome_filial }}</td>
+      {% for c in l.meses %}
+      <td class="num {{ cor(c) }}">{{ valor(c, l.nome_filial ~ ' — ' ~ nomes_meses[loop.index0] ~ '/' ~ ano, loop.index, l.cod_filial) }}</td>
+      {% endfor %}
+      <td class="num total {{ cor(l.total) }}">{{ valor(l.total, l.nome_filial ~ ' — ' ~ ano, '', l.cod_filial) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+  <tfoot>
+    <tr>
+      <td>TOTAL DO MÊS</td>
+      {% for c in totais %}<td class="num {{ cor(c) }}">{{ valor(c, 'Todos os postos — ' ~ nomes_meses[loop.index0] ~ '/' ~ ano, loop.index) }}</td>{% endfor %}
+      <td class="num total {{ cor(total_ano) }}">{{ valor(total_ano, 'Todos os postos — ' ~ ano) }}</td>
+    </tr>
+  </tfoot>
+</table>
+
+<div class="legenda"><b>Vermelho:</b> passou do limite de gasto. <b class="ok">Verde:</b> ficou dentro. Preto: sem limite definido. No nome do posto e no total do ano, a comparação é com a soma dos limites até o mês atual.</div>
+
+<div class="balao" id="balao" role="tooltip" hidden></div>
+
+<div class="janela-fundo" id="janela" role="dialog" aria-modal="true" aria-labelledby="janela-titulo" hidden>
+  <div class="janela">
+    <div class="janela-topo">
+      <h3 id="janela-titulo"></h3>
+      <button type="button" class="janela-fechar" id="janela-fechar" aria-label="Fechar">✕</button>
+    </div>
+    <div class="janela-orcado" id="janela-orcado"></div>
+    <div id="janela-corpo"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const janela = document.getElementById("janela"), corpo = document.getElementById("janela-corpo");
+  const URL_LANC = "{{ url_for('suprimentos.lancamentos_relatorio_anual') }}";
+  let pedido = 0, origem = null;
+
+  function celula(linha, texto, classe, tag) {
+    const c = document.createElement(tag || "td");
+    c.textContent = texto;
+    if (classe) c.className = classe;
+    linha.append(c);
+    return c;
+  }
+  function fechar() {
+    pedido++;
+    janela.hidden = true;
+    if (origem) origem.focus();
+  }
+  async function abrir(b) {
+    const n = ++pedido;
+    origem = b;
+    document.getElementById("janela-titulo").textContent = b.dataset.titulo;
+    document.getElementById("janela-orcado").textContent = b.dataset.dica;
+    corpo.textContent = "Carregando…";
+    janela.hidden = false;
+    document.getElementById("janela-fechar").focus();
+    const q = new URLSearchParams({ ano: "{{ ano }}" });
+    if (b.dataset.mes) q.set("mes", b.dataset.mes);
+    if (b.dataset.filial) q.set("filial", b.dataset.filial);
+    let j;
+    try { j = await (await fetch(URL_LANC + "?" + q)).json(); } catch (e) { j = { ok: false }; }
+    if (n !== pedido) return;   // fechou ou abriu outra antes da resposta
+    if (!j.ok) { corpo.textContent = "Não foi possível carregar os lançamentos."; return; }
+    const colunas = [["data", "DATA"], ["posto", "POSTO"], ["fornecedor", "FORNECEDOR"], ["observacao", "OBSERVAÇÕES"], ["valor", "VALOR (R$)"]]
+      .filter(c => c[0] !== "posto" || !b.dataset.filial);
+    const t = document.createElement("table");
+    t.className = "grade";
+    const topo = t.createTHead().insertRow();
+    colunas.forEach(c => celula(topo, c[1], "", "th"));
+    const tb = t.createTBody();
+    j.lancamentos.forEach(l => {
+      const tr = tb.insertRow();
+      colunas.forEach(c => celula(tr, l[c[0]], c[0] === "valor" ? "num" : c[0] === "observacao" ? "texto" : ""));
+    });
+    const pe = t.createTFoot().insertRow();
+    celula(pe, "TOTAL (" + j.lancamentos.length + ")").colSpan = colunas.length - 1;
+    celula(pe, j.total, "num");
+    corpo.replaceChildren(t);
+  }
+  // Mouse em cima da célula: o valor orçado, na hora (o title do navegador
+  // demora e só valia em cima do número). Clique: a janela.
+  const balao = document.getElementById("balao");
+  function mostrarBalao(td, b) {
+    balao.textContent = b.dataset.dica;
+    balao.hidden = false;
+    const c = td.getBoundingClientRect(), t = balao.getBoundingClientRect();
+    const x = c.left + c.width / 2 - t.width / 2;
+    balao.style.left = Math.max(8, Math.min(x, document.documentElement.clientWidth - t.width - 8)) + "px";
+    balao.style.top = (c.top > t.height + 8 ? c.top - t.height - 6 : c.bottom + 6) + "px";
+  }
+  const esconderBalao = () => { balao.hidden = true; };
+  document.querySelectorAll(".abrir").forEach(b => {
+    const td = b.closest("td");
+    td.classList.add("clicavel");
+    td.addEventListener("mouseenter", () => mostrarBalao(td, b));
+    td.addEventListener("mouseleave", esconderBalao);
+    b.addEventListener("focus", () => { if (b.matches(":focus-visible")) mostrarBalao(td, b); });
+    b.addEventListener("blur", esconderBalao);
+    td.addEventListener("click", () => { esconderBalao(); abrir(b); });
+  });
+  window.addEventListener("scroll", esconderBalao, true);
+  document.getElementById("janela-fechar").addEventListener("click", fechar);
+  janela.addEventListener("click", e => { if (e.target === janela) fechar(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !janela.hidden) fechar(); });
+})();
+</script>
+{% endblock %}

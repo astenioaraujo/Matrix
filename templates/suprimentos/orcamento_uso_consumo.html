@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 30px; font-weight: 700; margin-bottom: 8px; }
+  .pagina-subtitulo { font-size: 18px; margin-bottom: 20px; }
+  .filtro { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; font-size: 15px; flex-wrap: wrap; }
+  .filtro label { font-weight: 700; }
+  .filtro select { padding: 8px 10px; border-radius: 8px; border: 1px solid #c7c7c7; background: #fff; font-size: 15px; }
+  .btn-mes-nav {
+    display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px;
+    border-radius: 8px; background: #c8e6c9; color: #1b5e20; font-weight: 700; font-size: 18px; text-decoration: none;
+  }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+  .situacao { font-size: 14px; color: #555; margin-bottom: 14px; }
+  .flash-msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600; max-width: 800px; }
+  .flash-success { background: #e6f4ea; color: #1e6b34; }
+  .flash-error { background: #fdeaea; color: #9f2f2f; }
+
+  .grade { border-collapse: collapse; font-size: 14px; background: #fff; }
+  .grade th, .grade td { border: 1px solid #ddd; padding: 6px 10px; white-space: nowrap; }
+  .grade th { background: #f6dfe8; font-weight: 700; text-align: center; }
+  .grade tbody tr:nth-child(even) td:not(.campo) { background: #fafafa; }
+  .grade .numero { color: #9d174d; font-size: 12px; margin-right: 6px; }
+  .grade td.num { text-align: right; color: #666; }
+  .grade tbody td.campo { padding: 0; background: #fffdf2; }
+  /* Cara de planilha: o campo só se revela no foco. */
+  .grade td.campo input {
+    width: 100%; box-sizing: border-box; border: none; background: transparent;
+    padding: 7px 10px; font-size: 14px; font-family: inherit;
+  }
+  .grade td.limite { width: 160px; }
+  .grade td.limite input { text-align: right; font-weight: 600; }
+  .grade td.delim { width: 460px; }
+  .grade td.campo input:focus { outline: none; background: #fff7c2; box-shadow: inset 0 0 0 2px #e0b400; }
+  .grade td.campo input.erro { background: #fdd; box-shadow: inset 0 0 0 2px #c62828; }
+  .grade tfoot td { background: #f3e8ed; font-weight: 700; border-top: 3px solid #2c2c2c; }
+  .grade tfoot td.num { color: inherit; }
+
+  .acoes { margin-top: 18px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn-acao {
+    padding: 10px 16px; border-radius: 10px; font-weight: 700; border: 1px solid #c7c7c7;
+    background: #f7f7f7; color: #1f3c88; cursor: pointer; font-size: 14px;
+  }
+  .btn-salvar { background: #2e9b57; color: #fff; border-color: #2e9b57; }
+  .obs { font-size: 13px; color: #666; margin-top: 10px; }
+</style>
+
+<div class="pagina-titulo">Uso e Consumo — Orçamento</div>
+<div class="pagina-subtitulo"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div class="flash-msg {{ 'flash-success' if category == 'success' else 'flash-error' }}">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
+
+<form class="filtro" method="get">
+  <a class="btn-mes-nav" title="Mês anterior"
+     href="{{ url_for('suprimentos.orcamento_uso_consumo', ano=nav_anterior[0], mes=nav_anterior[1]) }}">←</a>
+  <label for="mes">Mês:</label>
+  <select id="mes" name="mes" onchange="this.form.submit()">
+    {% for nome in nomes_meses %}
+      <option value="{{ loop.index }}" {% if loop.index == mes %}selected{% endif %}>{{ nome }}</option>
+    {% endfor %}
+  </select>
+  <label for="ano">Ano:</label>
+  <select id="ano" name="ano" onchange="this.form.submit()">
+    {% for a in anos %}
+      <option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>
+    {% endfor %}
+  </select>
+  <a class="btn-mes-nav" title="Mês seguinte"
+     href="{{ url_for('suprimentos.orcamento_uso_consumo', ano=nav_seguinte[0], mes=nav_seguinte[1]) }}">→</a>
+</form>
+
+{% if not ja_informado %}
+<div class="situacao">Nenhum orçamento informado para <strong>{{ nomes_meses[mes - 1] }}/{{ ano }}</strong>.</div>
+{% endif %}
+
+<form method="post" id="form-orcamento" action="{{ url_for('suprimentos.orcamento_uso_consumo') }}">
+  <input type="hidden" name="ano" value="{{ ano }}">
+  <input type="hidden" name="mes" value="{{ mes }}">
+
+  <table class="grade">
+    <thead>
+      <tr>
+        <th>POSTO</th>
+        <th>LIMITE DE GASTO (R$)</th>
+        <th>DELIMITADORES</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for l in linhas %}
+      <tr>
+        <td><span class="numero">{{ l.cod_filial }}</span>{{ l.nome_filial }}</td>
+        <td class="campo limite">
+          <input type="text" inputmode="decimal" autocomplete="off" name="limite_{{ l.cod_filial }}"
+                 value="{{ l.valor }}" data-anterior="{{ l.valor_anterior }}" {% if l.erro %}class="erro"{% endif %}
+                 aria-label="Limite de gasto de {{ l.nome_filial }}">
+        </td>
+        <td class="campo delim">
+          <input type="text" autocomplete="off" name="delim_{{ l.cod_filial }}" value="{{ l.texto }}"
+                 data-anterior="{{ l.delimitadores_anterior or '' }}" title="{{ l.texto }}"
+                 aria-label="Delimitadores de {{ l.nome_filial }}">
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td>TOTAL</td>
+        <td class="num" id="total"></td>
+        <td></td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <div class="acoes">
+    <button type="submit" class="btn-acao btn-salvar">Salvar orçamento</button>
+    {% if tem_anterior %}
+    <button type="button" class="btn-acao" id="btn-copiar">Copiar {{ rotulo_anterior }} nos campos vazios</button>
+    {% endif %}
+  </div>
+  <div class="obs">Limite em branco = ainda não definido. Posto com os dois campos em branco fica sem orçamento no mês.</div>
+</form>
+
+<script>
+(function () {
+  const form = document.getElementById("form-orcamento");
+  const limites = Array.from(form.querySelectorAll("td.limite input"));
+  const delims = Array.from(form.querySelectorAll("td.delim input"));
+  let mudou = {{ 'true' if linhas | selectattr('erro') | list else 'false' }};
+
+  // Mesma regra de _valor_br (servidor). Inválido → NaN; vazio → null.
+  function paraNumero(texto) {
+    let t = String(texto || "").replace(/\s|R\$/g, "");
+    if (!t) return null;
+    if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+    else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "");
+    return /^\d{1,10}(\.\d*)?$/.test(t) ? parseFloat(t) : NaN;
+  }
+  const formatar = n => n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const somar = textos => formatar(textos.reduce((s, t) => s + (paraNumero(t) || 0), 0));
+
+  function recalcular() {
+    document.getElementById("total").textContent = somar(limites.map(c => c.value));
+  }
+
+  form.addEventListener("input", () => { mudou = true; recalcular(); });
+  limites.forEach(c => c.addEventListener("blur", () => {
+    const n = paraNumero(c.value);
+    c.classList.toggle("erro", Number.isNaN(n));
+    if (n !== null && !Number.isNaN(n)) c.value = formatar(n);
+  }));
+  // Enter desce para o próximo posto, na mesma coluna.
+  [limites, delims].forEach(coluna => coluna.forEach((c, i) => c.addEventListener("keydown", e => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (coluna[i + 1]) { coluna[i + 1].focus(); coluna[i + 1].select(); }
+  })));
+
+  const copiar = document.getElementById("btn-copiar");
+  if (copiar) copiar.addEventListener("click", () => {
+    limites.concat(delims).forEach(c => {
+      if (!c.value.trim() && c.dataset.anterior) { c.value = c.dataset.anterior; mudou = true; }
+    });
+    recalcular();
+  });
+
+  form.addEventListener("submit", () => { mudou = false; });
+  window.addEventListener("beforeunload", e => { if (mudou) e.preventDefault(); });
+  recalcular();
+})();
+</script>
+{% endblock %}
