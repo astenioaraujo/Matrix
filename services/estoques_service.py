@@ -410,8 +410,56 @@ COLUNA_POR_ORIGEM = {
 }
 
 
+def compras_sem_tanque_rs(cur, cod_empresa, data_base, codigos_filiais):
+    """Compra e trânsito, em R$, de produto que a filial comprou sem ter tanque.
+
+    `linhas_estoque` parte dos tanques da filial; a carga comprada por um posto
+    para descarregar em outro (Santana compra etanol para Paratibe) não tem
+    linha lá e sumia da importação de Saldos. Mesmas datas de `linhas_estoque`:
+    compra do dia anterior a `data_base` e, em trânsito, o saldo aberto das
+    compras antes dele, pelo preço da própria compra.
+    """
+    data_anterior = data_base - timedelta(days=1)
+    cur.execute("""
+        SELECT cc.cod_filial,
+               COALESCE(SUM(cc.valor_comprado)
+                   FILTER (WHERE cc.data_compra = %s), 0) AS compras_rs,
+               COALESCE(SUM((COALESCE(cc.quantidade_comprada, 0) - COALESCE(d.total, 0))
+                            * COALESCE(cc.preco_unitario, 0))
+                   FILTER (WHERE cc.data_compra < %s
+                             AND COALESCE(cc.status, 'ABERTA') = 'ABERTA'), 0) AS transito_rs
+          FROM compras_combustiveis cc
+          LEFT JOIN (
+                SELECT id_compra, SUM(COALESCE(quantidade_descarregada, 0)) AS total
+                  FROM descarregos_combustiveis
+                 WHERE cod_empresa = %s
+                 GROUP BY id_compra
+          ) d ON d.id_compra = cc.id_compra
+         WHERE cc.cod_empresa = %s
+           AND cc.cod_filial = ANY(%s)
+           AND cc.data_compra <= %s
+           AND NOT EXISTS (
+                SELECT 1
+                  FROM capacidade_tanques ct
+                  JOIN combustiveis c
+                    ON c.cod_empresa = ct.cod_empresa AND c.cod_produto = ct.cod_produto
+                 WHERE ct.cod_empresa = cc.cod_empresa
+                   AND ct.cod_filial = cc.cod_filial
+                   AND ct.cod_produto = cc.cod_produto
+                   AND COALESCE(ct.capacidade_tanque, 0) > 0
+           )
+         GROUP BY cc.cod_filial
+    """, (data_anterior, data_anterior, cod_empresa, cod_empresa,
+          list(codigos_filiais), data_anterior))
+    return cur.fetchall() or []
+
+
 def totais_estoque_rs(cur, cod_empresa, data_base, codigos_filiais):
-    """Total em R$ por filial, por origem (COMPRA/TRANSITO/ESTOQUE)."""
+    """Total em R$ por filial, por origem (COMPRA/TRANSITO/ESTOQUE).
+
+    Compra e trânsito incluem o produto sem tanque na filial, que a Consulta
+    de Estoques não mostra (ver `compras_sem_tanque_rs`).
+    """
     totais = {int(f): {origem: 0.0 for origem in COLUNA_POR_ORIGEM} for f in codigos_filiais}
 
     for linha in linhas_estoque(cur, cod_empresa, data_base, codigos_filiais):
@@ -420,6 +468,12 @@ def totais_estoque_rs(cur, cod_empresa, data_base, codigos_filiais):
             continue
         for origem, coluna in COLUNA_POR_ORIGEM.items():
             filial[origem] += float(linha.get(coluna) or 0)
+
+    for linha in compras_sem_tanque_rs(cur, cod_empresa, data_base, codigos_filiais):
+        filial = totais.get(int(linha["cod_filial"]))
+        if filial is not None:
+            filial["COMPRA"] += float(linha["compras_rs"] or 0)
+            filial["TRANSITO"] += float(linha["transito_rs"] or 0)
 
     return totais
 
