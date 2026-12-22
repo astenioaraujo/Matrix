@@ -205,12 +205,14 @@ function avisar(texto, erro) {
   clearTimeout(timerAviso); timerAviso = setTimeout(() => { el.style.display = "none"; }, erro ? 7000 : 5000);
 }
 
-async function copiar(botao, quais, pronto) {
+async function copiar(botao, quais, pronto, texto) {
   botao.disabled = true;
   try {
     if (!navigator.clipboard || !window.ClipboardItem) throw new Error("sem área de transferência");
     // a promessa vai dentro do ClipboardItem: a cópia vale pelo clique, mesmo demorando
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": gerarImagem(quais) })]);
+    const partes = { "image/png": gerarImagem(quais) };
+    if (texto) partes["text/plain"] = new Blob([texto], { type: "text/plain" });
+    await navigator.clipboard.write([new ClipboardItem(partes)]);
     avisar(pronto);
     return true;
   } catch (e) {
@@ -242,7 +244,8 @@ let proxima = 0;
 async function copiarProxima(botao) {
   const n = proxima, total = folhas.length, ultima = n + 1 === total;
   const ok = await copiar(botao, [folhas[n]], `${n + 1} de ${total}: ${folhas[n].dataset.nome} copiado. `
-    + (ultima ? "Cole; essa foi a última." : "Cole e clique de novo para a próxima."));
+    + (ultima ? "Cole; essa foi a última." : "Cole e clique de novo para a próxima."),
+    ".\r\n");     // ponto + Enter junto da imagem, para o WhatsApp não juntar uma na outra
   if (!ok) return;
   proxima = ultima ? 0 : n + 1;
   botao.querySelector("span").textContent = ultima ? "Copiar todos (imagens individuais)"
