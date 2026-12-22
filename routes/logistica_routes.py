@@ -1339,6 +1339,7 @@ def _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=None, pagos=None, 
             {SQL_PAGO} AS pago,
             m.nome AS motorista, f.nome_fornecedor AS distribuidora,
             ca.placa AS placa_carreta, cv.placa AS placa_cavalo,
+            t.nome_curto AS transportadora, t.nome AS transportadora_nome,
             COALESCE(SUM(i.quantidade), 0) AS volume,
             COALESCE(SUM(i.quantidade * i.preco_unitario), 0) AS valor,
             COUNT(DISTINCT i.cod_filial) AS qtd_postos
@@ -1347,10 +1348,11 @@ def _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=None, pagos=None, 
         LEFT JOIN fornecedores_combustiveis f ON f.id_fornecedor = c.id_fornecedor
         LEFT JOIN logistica_carretas ca ON ca.id_carreta = c.id_carreta
         LEFT JOIN logistica_cavalos cv ON cv.id_cavalo = c.id_cavalo
+        LEFT JOIN logistica_transportadoras t ON t.id_transportadora = c.id_transportadora
         LEFT JOIN logistica_carregamentos_itens i ON i.id_carregamento = c.id_carregamento
         WHERE c.cod_empresa = %s
           {" ".join(filtros)}
-        GROUP BY c.id_carregamento, m.nome, f.nome_fornecedor, ca.placa, cv.placa
+        GROUP BY c.id_carregamento, m.nome, f.nome_fornecedor, ca.placa, cv.placa, t.nome_curto, t.nome
         ORDER BY c.data_pedido DESC, c.numero DESC
     """, params)
     lista = cur.fetchall() or []

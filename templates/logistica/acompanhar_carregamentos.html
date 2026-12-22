@@ -229,6 +229,7 @@
         <th class="num">Postos</th>
         <th class="num">Volume (L)</th>
         <th class="num">Valor (R$)</th>
+        <th>Transportadora</th>
       </tr>
     </thead>
     <tbody>
@@ -270,6 +271,7 @@
         <td class="num">{{ c.qtd_postos }}</td>
         <td class="num">{{ '{:,.0f}'.format(c.volume).replace(',', '.') }}</td>
         <td class="num">{{ c.valor | br }}</td>
+        <td title="{{ c.transportadora_nome or '' }}">{{ c.transportadora or '' }}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -278,6 +280,7 @@
         <td colspan="12">TOTAL ({{ carregamentos|length }} carregamento{{ 's' if carregamentos|length > 1 }})</td>
         <td class="num">{{ '{:,.0f}'.format(total_volume).replace(',', '.') }}</td>
         <td class="num">{{ total_valor | br }}</td>
+        <td></td>
       </tr>
     </tfoot>
   </table>
