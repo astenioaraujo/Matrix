@@ -16,7 +16,7 @@ from psycopg2.extras import RealDictCursor
 
 from db import get_connection
 from security_helpers import permissao_obrigatoria, usuario_tem_permissao
-from services.imagem import preparar_foto_reduzida, reduzir_imagem_colada
+from services.imagem import preparar_foto_reduzida, reduzir_imagem_colada, reduzir_logo
 from services.pdf_reducao import preparar_pdf_reduzido
 from services.supabase_storage import (
     upload_arquivo as storage_upload,
@@ -243,8 +243,13 @@ CADASTROS_SIMPLES = {
         "ordem": "nome_curto",
         "unico": "uq_logistica_transportadoras_cnpj",
         "unico_rotulo": "esse CNPJ",
+        "logo": True,
     },
 }
+
+
+BUCKET_LOGOS = "logistica-logos"
+TAMANHO_MAXIMO_LOGO_MB = 10     # na entrada; o que se grava é a versão reduzida
 
 
 def _formatar_cnpj(texto):
@@ -283,6 +288,7 @@ def cadastro_simples(cadastro):
 
     cod_empresa = _empresa()
     tabela, pk = spec["tabela"], spec["pk"]
+    logo_novo = None                # subiu ao Storage e ainda não foi confirmado no banco
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
 
@@ -312,6 +318,36 @@ def cadastro_simples(cadastro):
                 valores.append(valor or None)
 
             nomes = [c["nome"] for c in spec["campos"]]
+
+            logo_antigo, logo_reduzido = None, None
+            if spec.get("logo"):
+                arquivo = request.files.get("logo")
+                remover = bool(request.form.get("remover_logo"))
+                if arquivo and arquivo.filename and not remover:
+                    limite = TAMANHO_MAXIMO_LOGO_MB * 1024 * 1024
+                    dados = arquivo.read(limite + 1)
+                    if len(dados) > limite:
+                        flash(f"Logo muito grande: até {TAMANHO_MAXIMO_LOGO_MB} MB.", "error")
+                        return redirect(url_for("logistica.cadastro_simples", cadastro=cadastro))
+                    logo_reduzido = reduzir_logo(dados)
+                    if not logo_reduzido:
+                        flash("Não consegui abrir o logo. Use uma imagem PNG, JPG ou WEBP.", "error")
+                        return redirect(url_for("logistica.cadastro_simples", cadastro=cadastro))
+                if id_registro and (logo_reduzido or remover):
+                    cur.execute(f"SELECT logo FROM {tabela} WHERE {pk} = %s AND cod_empresa = %s FOR UPDATE",
+                                (id_registro, cod_empresa))
+                    atual = cur.fetchone()
+                    if not atual:
+                        flash("Registro não encontrado.", "error")
+                        return redirect(url_for("logistica.cadastro_simples", cadastro=cadastro))
+                    logo_antigo = atual["logo"]
+                if logo_reduzido:
+                    logo_novo = storage_upload(io.BytesIO(logo_reduzido[0]), "logo" + logo_reduzido[1],
+                                               cod_empresa, bucket=BUCKET_LOGOS)
+                if logo_reduzido or remover:
+                    nomes.append("logo")
+                    valores.append(logo_novo)
+
             if id_registro:
                 sets = ", ".join(f"{n} = %s" for n in nomes)
                 cur.execute(f"""
@@ -326,6 +362,9 @@ def cadastro_simples(cadastro):
                 """, [cod_empresa, *valores, ativo])
 
             conn.commit()
+            logo_novo = None
+            if logo_antigo:
+                storage_deletar(logo_antigo, bucket=BUCKET_LOGOS)
             flash(f"{spec['singular'].capitalize()} {'salva' if spec.get('feminino') else 'salvo'}.", "success")
             return redirect(url_for("logistica.cadastro_simples", cadastro=cadastro))
 
@@ -338,9 +377,12 @@ def cadastro_simples(cadastro):
         lista = cur.fetchall() or []
         for r in lista:
             r["cnpj_nao_confere"] = bool(r.get("cnpj")) and not _cnpj_confere(r["cnpj"])
+            r["logo_url"] = storage_url(r["logo"], bucket=BUCKET_LOGOS) if r.get("logo") else ""
 
     except Exception as e:
         conn.rollback()
+        if logo_novo:
+            storage_deletar(logo_novo, bucket=BUCKET_LOGOS)
         if spec.get("unico") and spec["unico"] in str(e):
             flash(f"Já existe {'uma' if spec.get('feminino') else 'um'} {spec['singular']} "
                   f"com {spec.get('unico_rotulo', 'essa placa')}.", "error")
@@ -376,9 +418,14 @@ def excluir_cadastro(cadastro, id_registro):
     conn = get_connection()
     cur = conn.cursor()
     try:
-        cur.execute(f"DELETE FROM {tabela} WHERE {pk} = %s AND cod_empresa = %s",
+        tem_logo = CADASTROS_SIMPLES.get(cadastro, {}).get("logo")
+        cur.execute(f"DELETE FROM {tabela} WHERE {pk} = %s AND cod_empresa = %s"
+                    + (" RETURNING logo" if tem_logo else ""),
                     (id_registro, _empresa()))
+        apagado = cur.fetchone() if tem_logo else None
         conn.commit()
+        if apagado and apagado[0]:
+            storage_deletar(apagado[0], bucket=BUCKET_LOGOS)
         flash("Registro excluído." if cur.rowcount else "Registro não encontrado.",
               "success" if cur.rowcount else "error")
     except Exception as e:

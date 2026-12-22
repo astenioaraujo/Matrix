@@ -256,3 +256,36 @@ def reduzir_imagem_colada(dados, extensao_original, tipo="comprovante"):
     except Exception:
         pass
     return dados, extensao_original
+
+
+# ------------------------------------------------------------------
+# Logo (Logística → Transportadoras). Aparece pequeno na tela: 500 px no lado
+# maior bastam para ficar nítido. Fundo transparente é mantido (PNG de até 256
+# cores); sem transparência vira JPEG.
+# ------------------------------------------------------------------
+
+LADO_MAXIMO_LOGO = 500
+QUALIDADE_LOGO = 88
+
+
+def reduzir_logo(dados):
+    """Devolve (bytes, extensão), ou None se o arquivo não for uma imagem que
+    o Pillow abra — aqui o original nunca é gravado."""
+    import io
+    try:
+        from PIL import Image, ImageOps
+        _registrar_heif()
+        imagem = ImageOps.exif_transpose(Image.open(io.BytesIO(dados)))
+        transparente = "A" in imagem.getbands() or "transparency" in imagem.info
+        imagem = imagem.convert("RGBA" if transparente else "RGB")
+        if transparente:
+            transparente = imagem.getchannel("A").getextrema()[0] < 255
+        imagem.thumbnail((LADO_MAXIMO_LOGO, LADO_MAXIMO_LOGO), Image.LANCZOS)
+        saida = io.BytesIO()
+        if transparente:
+            imagem.quantize(256, method=Image.Quantize.FASTOCTREE).save(saida, "PNG", optimize=True)
+            return saida.getvalue(), ".png"
+        imagem.convert("RGB").save(saida, "JPEG", quality=QUALIDADE_LOGO, optimize=True)
+        return saida.getvalue(), ".jpg"
+    except Exception:
+        return None

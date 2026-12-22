@@ -28,6 +28,16 @@
     background: #fff; color: #b00020; font-weight: 700; cursor: pointer;
   }
   .nao-confere { color: #9f2f2f; font-size: 12px; font-weight: 700; margin-top: 4px; }
+  .col-logo { width: 150px; text-align: center; }
+  .logo-caixa { display: flex; align-items: center; justify-content: center; width: 140px; height: 64px;
+                margin: 0 auto; box-sizing: border-box; border: 1px dashed #b0b0b0; border-radius: 8px;
+                background: #fff; cursor: pointer; color: #777; font-size: 13px; font-weight: 700; }
+  .logo-caixa:hover { border-color: #1565c0; color: #1565c0; }
+  .logo-caixa img { max-width: 130px; max-height: 56px; object-fit: contain; }
+  .logo-caixa [hidden] { display: none; }
+  .logo-caixa input { display: none; }
+  .btn-tirar-logo { border: none; background: none; color: #b00020; font-size: 12px; cursor: pointer; margin-top: 3px; }
+  {% if spec.logo %}.painel { max-width: 1180px; }{% endif %}
   .linha-novo td { background: #fffbe6; }
   .linha-inativa input[type="text"] { color: #999; }
   .flash-msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600; max-width: 900px; }
@@ -49,13 +59,14 @@
     <thead>
       <tr>
         {% for campo in spec.campos %}<th{% if campo.largura %} style="width:{{ campo.largura }}"{% endif %}>{{ campo.rotulo }}</th>{% endfor %}
+        {% if spec.logo %}<th class="col-logo">Logo</th>{% endif %}
         <th class="col-ativo">Ativo</th>
         <th class="col-acoes">Ações</th>
       </tr>
     </thead>
     <tbody>
       <tr class="linha-novo">
-        <form method="post">
+        <form method="post"{% if spec.logo %} enctype="multipart/form-data"{% endif %}>
           {% for campo in spec.campos %}
             <td><input type="text" name="{{ campo.nome }}"
                        class="{% if campo.maiusculo %}maiusculo{% endif %}"
@@ -63,6 +74,14 @@
                        {% if campo.cnpj %}inputmode="numeric" placeholder="00.000.000/0000-00"{% endif %}
                        {% if campo.obrigatorio %}required{% endif %}></td>
           {% endfor %}
+          {% if spec.logo %}
+          <td class="col-logo">
+            <label class="logo-caixa" title="Escolher o logo">
+              <img alt="" hidden><span>+ Logo</span>
+              <input type="file" name="logo" accept="image/*" onchange="previaLogo(this)">
+            </label>
+          </td>
+          {% endif %}
           <td class="col-ativo"><input type="checkbox" name="ativo" checked></td>
           <td class="col-acoes"><button type="submit" class="btn-salvar">Adicionar</button></td>
         </form>
@@ -70,7 +89,7 @@
 
       {% for r in registros %}
       <tr class="{% if not r.ativo %}linha-inativa{% endif %}">
-        <form method="post">
+        <form method="post"{% if spec.logo %} enctype="multipart/form-data"{% endif %}>
           <input type="hidden" name="id" value="{{ r.id }}">
           {% for campo in spec.campos %}
             <td><input type="text" name="{{ campo.nome }}" value="{{ r[campo.nome] or '' }}"
@@ -78,6 +97,15 @@
                        {% if campo.obrigatorio %}required{% endif %}>
                 {% if campo.cnpj and r.cnpj_nao_confere %}<div class="nao-confere">⚠ dígito não confere</div>{% endif %}</td>
           {% endfor %}
+          {% if spec.logo %}
+          <td class="col-logo">
+            <label class="logo-caixa" title="{{ 'Trocar o logo' if r.logo_url else 'Escolher o logo' }}">
+              <img alt="Logo" {% if r.logo_url %}src="{{ r.logo_url }}"{% else %}hidden{% endif %}><span {% if r.logo_url %}hidden{% endif %}>+ Logo</span>
+              <input type="file" name="logo" accept="image/*" onchange="previaLogo(this); if (this.files.length) this.form.requestSubmit()">
+            </label>
+            {% if r.logo_url %}<button type="button" class="btn-tirar-logo" onclick="removerLogo(this)">remover</button>{% endif %}
+          </td>
+          {% endif %}
           <td class="col-ativo"><input type="checkbox" name="ativo" {% if r.ativo %}checked{% endif %}></td>
           <td class="col-acoes">
             <button type="submit" class="btn-salvar">Salvar</button>
@@ -94,4 +122,24 @@
   </table>
 </div>
 
+{% if spec.logo %}
+<script>
+  // botão comum, não submit: senão o Enter num campo da linha removeria o logo
+  async function removerLogo(botao) {
+    if (!await confirmarGlobal("Remover o logo?")) return;
+    const marca = document.createElement("input");
+    marca.type = "hidden"; marca.name = "remover_logo"; marca.value = "1";
+    botao.form.appendChild(marca);
+    botao.form.requestSubmit();
+  }
+  // mostra na hora a imagem escolhida; na linha já cadastrada, grava sozinho
+  function previaLogo(campo) {
+    if (!campo.files.length) return;
+    const caixa = campo.closest(".logo-caixa"), img = caixa.querySelector("img");
+    img.src = URL.createObjectURL(campo.files[0]);
+    img.hidden = false;
+    caixa.querySelector("span").hidden = true;
+  }
+</script>
+{% endif %}
 {% endblock %}
