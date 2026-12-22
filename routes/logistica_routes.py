@@ -802,6 +802,33 @@ def _montar_folha(c, itens):
     return c
 
 
+def _resumo_por_motorista(folhas, itens, produtos):
+    """Litros por viagem (motorista + caminhão + carreta) × combustível, das
+    folhas em tela. Gasolinas, depois diesel, depois o resto, como na planilha."""
+    nomes = {str(p["cod_produto"]).strip(): p["descricao"] for p in produtos}
+    linhas = []
+    for c in folhas:
+        litros = {}
+        for it in itens.get(c["id_carregamento"], []):
+            cod = str(it["cod_produto"] or "").strip()
+            nomes.setdefault(cod, it["descricao"] or "Sem combustível")
+            litros[cod] = litros.get(cod, Decimal(0)) + (it["quantidade"] or Decimal(0))
+        linhas.append({"numero": c["numero"], "motorista": c["motorista"], "cavalo": c["cavalo"],
+                       "carreta": c["carreta"], "litros": litros, "total": sum(litros.values(), Decimal(0))})
+
+    def ordem(cod):
+        nome = nomes[cod].upper()
+        if "GASOLINA" in nome:
+            return (0, cod)
+        return (1, nome) if "DIESEL" in nome else (2, cod)
+
+    colunas = [{"cod": cod, "nome": nomes[cod],
+                "total": sum((l["litros"].get(cod, Decimal(0)) for l in linhas), Decimal(0))}
+               for cod in sorted(nomes, key=ordem)]
+    return {"colunas": colunas, "linhas": linhas,
+            "total": sum((l["total"] for l in linhas), Decimal(0))}
+
+
 @logistica_bp.route("/carregamentos/imprimir/folhas")
 def imprimir_carregamentos_folhas():
     """As folhas dos carregamentos marcados, uma embaixo da outra."""
@@ -849,6 +876,15 @@ def imprimir_carregamentos_folhas():
         itens = {}
         for it in cur.fetchall():
             itens.setdefault(it["id_carregamento"], []).append(it)
+        # colunas do resumo: os combustíveis que a empresa já carregou alguma vez
+        cur.execute("""
+            SELECT cb.cod_produto, cb.descricao FROM combustiveis cb
+            WHERE cb.cod_empresa = %s AND EXISTS (
+                SELECT 1 FROM logistica_carregamentos_itens i
+                WHERE i.cod_empresa = cb.cod_empresa
+                  AND btrim(i.cod_produto::text) = btrim(cb.cod_produto::text))
+        """, (cod_empresa,))
+        produtos = cur.fetchall() or []
     finally:
         cur.close()
         conn.close()
@@ -871,6 +907,7 @@ def imprimir_carregamentos_folhas():
         logo_empresa=storage_url(empresa["logo"], bucket=BUCKET_LOGOS_EMPRESAS) if empresa.get("logo") else "",
         faixa=empresa.get("faixa_impressao") or "",
         folhas=folhas,
+        resumo=_resumo_por_motorista(folhas, itens, produtos),
         agora=datetime.now(ZoneInfo("America/Recife")),
     )
 

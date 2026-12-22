@@ -12,11 +12,16 @@
   @page { size: A4 portrait; margin: 8mm; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { margin: 0; background: #e9ecef; }
-  body, .folha { font-family: Arial, Helvetica, sans-serif; font-size: 10px; line-height: normal; color: #111; }
+  body, .folha, .quadro { font-family: Arial, Helvetica, sans-serif; font-size: 10px; line-height: normal; color: #111; }
   .impressora { position: fixed; top: 12px; right: 16px; width: 42px; height: 42px; border: 1px solid #b0bec5; border-radius: 10px;
                 background: #fff; font-size: 22px; line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.18); z-index: 5; }
   .impressora:hover { background: #e8f5e9; }
   .folha { width: 194mm; margin: 6mm auto; padding: 4mm; background: #fff; break-inside: avoid; page-break-inside: avoid; }
+  /* resumo do fim da página: três linhas de respiro depois da última folha */
+  .quadro { width: 194mm; margin: 20mm auto 6mm; padding: 4mm; background: #fff; break-inside: avoid; page-break-inside: avoid; }
+  .volumes tbody tr:nth-child(even) td { background: #eaf4ee; }
+  .volumes td.zero { color: #a5b3ab; }
+  .volumes tfoot td { background: #c8102e !important; color: #fff !important; font-size: 10.5px !important; border-color: #a50d26; }
   .faixa { height: 11mm; display: flex; align-items: center; justify-content: center; margin-bottom: 2.5mm;
            font-size: 24px; font-weight: 900; letter-spacing: 1px; color: #c8102e;
            background: linear-gradient(115deg, #fff 1.5%, #0b7a3b 1.5% 23%, #fff 23% 24.5%, #0b7a3b 24.5% 30%, #f1f3f2 30% 70%, #0b7a3b 70% 75.5%, #fff 75.5% 77%, #0b7a3b 77% 98.5%, #fff 98.5%); }
@@ -61,6 +66,7 @@
     body { background: #fff; }
     .impressora, .acoes, .aviso { display: none !important; }
     .folha { width: auto; margin: 0 0 3mm; padding: 0 0 2mm; border-bottom: 1px dashed #999; }
+    .quadro { width: auto; margin: 12mm 0 0; padding: 0; }
     .folha:last-of-type { border-bottom: none; margin-bottom: 0; }
   }
 </style>
@@ -147,6 +153,26 @@
 {% endfor %}
 
 {% if folhas %}
+<section class="quadro" data-nome="Resumo de litros por motorista">
+  <div class="tit">VOLUMES POR MOTORISTA / BLOCO • LITROS</div>
+  <table class="pedidos volumes">
+    <thead><tr><th>Nº</th><th>MOTORISTA</th><th>CAMINHÃO</th><th>CARRETA</th>{% for p in resumo.colunas %}<th>{{ p.nome | upper }}</th>{% endfor %}<th>TOTAL</th></tr></thead>
+    <tbody>
+      {% for l in resumo.linhas %}
+      <tr><td>{{ l.numero }}</td><td>{{ l.motorista or '—' }}</td><td>{{ l.cavalo or '—' }}</td><td>{{ l.carreta or '—' }}</td>
+          {% for p in resumo.colunas %}<td class="n{{ ' zero' if not l.litros.get(p.cod) }}">{{ litros(l.litros.get(p.cod, 0)) }} L</td>{% endfor %}
+          <td class="n"><strong>{{ litros(l.total) }} L</strong></td></tr>
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td colspan="4">TOTAL GERAL</td>{% for p in resumo.colunas %}<td class="n">{{ litros(p.total) }} L</td>{% endfor %}<td class="n">{{ litros(resumo.total) }} L</td></tr></tfoot>
+  </table>
+</section>
+<div class="acoes embaixo">
+  <button type="button" class="btn-img" onclick="copiarUm(this)">{{ ico_copiar() }}<span>Copiar imagem do resumo</span></button>
+</div>
+{% endif %}
+
+{% if folhas %}
 <script>
 // Folha → imagem PNG sem biblioteca: a folha e o CSS desta página vão para dentro
 // de um SVG (foreignObject), que é desenhado num canvas com o dobro do tamanho.
@@ -216,6 +242,8 @@ function avisar(texto, erro) {
 
 // Imprimiu ou copiou: marca a impressão e leva quem estava em Lançado a Impresso.
 async function marcarImpressos(quais) {
+  quais = quais.filter(f => f.dataset.id);      // o resumo não é um carregamento
+  if (!quais.length) return;
   try {
     const r = await fetch("{{ url_for('logistica.marcar_carregamentos_impressos') }}", {
       method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
