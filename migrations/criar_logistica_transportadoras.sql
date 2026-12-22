@@ -18,7 +18,7 @@ ALTER TABLE public.logistica_transportadoras ENABLE ROW LEVEL SECURITY;
 -- Primeira, informada pelo Jefferson. Só entra se a empresa não tiver nenhuma
 -- com esse nome, para não duplicar se o CNPJ for corrigido na tela.
 INSERT INTO public.logistica_transportadoras (cod_empresa, nome_curto, nome, cnpj)
-SELECT 'EMP010', 'Lucena', 'Lucena Transporte de Combustíveis Ltda', '11.367.062/0001-53'
+SELECT 'EMP010', 'Lucena', 'Lucena Transporte de Combustíveis Ltda', '11.367.062/0001-52'
 WHERE NOT EXISTS (
     SELECT 1 FROM public.logistica_transportadoras
     WHERE cod_empresa = 'EMP010' AND nome_curto = 'Lucena'
