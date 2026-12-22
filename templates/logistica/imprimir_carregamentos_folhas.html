@@ -56,15 +56,10 @@
   .btn-img:disabled { opacity: .55; cursor: wait; }
   .aviso { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: none; padding: 11px 18px;
            border-radius: 10px; background: #1b5e20; color: #fff; font-size: 14px; font-weight: 700; z-index: 6; }
-  .passos { position: relative; width: 194mm; margin: 4mm auto 0; padding: 12px 44px 10px 18px; background: #fff; border: 2px solid #0b7a3b;
-            border-radius: 12px; font-size: 14px; line-height: 1.5; }
-  .passos[hidden] { display: none; }
-  .passos ol { margin: 6px 0 0; padding-left: 22px; }
-  .passos .fechar { position: absolute; top: 8px; right: 10px; border: none; background: none; font-size: 24px; cursor: pointer; }
   .aviso.erro { background: #b00020; }
   @media print {
     body { background: #fff; }
-    .impressora, .acoes, .aviso, .passos { display: none !important; }
+    .impressora, .acoes, .aviso { display: none !important; }
     .folha { width: auto; margin: 0 0 3mm; padding: 0 0 2mm; border-bottom: 1px dashed #999; }
     .folha:last-of-type { border-bottom: none; margin-bottom: 0; }
   }
@@ -77,20 +72,11 @@
 {% if folhas | length > 1 %}
 <div class="acoes">
   <button type="button" class="btn-img" onclick="copiarTodos(this)" title="Todos os carregamentos juntos, numa imagem comprida">{{ ico_copiar() }}<span>Copiar todos (uma imagem só)</span></button>
-  <button type="button" class="btn-img claro" onclick="copiarVarias(this)" title="Uma imagem para cada viagem, para mandar todas juntas">{{ ico_copiar() }}<span>Copiar todos (imagens individuais)</span></button>
+  <button type="button" class="btn-img claro" onclick="copiarVarias(this)" title="Cada viagem é uma imagem: copie, cole e clique de novo para a próxima">{{ ico_copiar() }}<span>Copiar todos (imagens individuais)</span></button>
 </div>
 {% endif %}
 {% endif %}
 <div class="aviso" id="aviso" role="status"></div>
-<div class="passos" id="passos" hidden>
-  <button type="button" class="fechar" aria-label="Fechar" onclick="this.parentElement.hidden = true">×</button>
-  <strong id="passos-titulo"></strong>
-  <ol>
-    <li>Abra a pasta <b>Downloads</b>: elas são as mais recentes, "Carregamento nº - motorista".</li>
-    <li>Selecione todas: clique na primeira e, com <b>Shift</b>, na última.</li>
-    <li>Copie (<b id="tecla-c"></b>) e cole na conversa do WhatsApp (<b id="tecla-v"></b>), ou arraste para lá.</li>
-  </ol>
-</div>
 
 {% for c in folhas %}
 <section class="folha" data-nome="Carregamento {{ c.numero }}{{ ' - ' ~ c.motorista if c.motorista }}">
@@ -226,6 +212,7 @@ async function copiar(botao, quais, pronto) {
     // a promessa vai dentro do ClipboardItem: a cópia vale pelo clique, mesmo demorando
     await navigator.clipboard.write([new ClipboardItem({ "image/png": gerarImagem(quais) })]);
     avisar(pronto);
+    return true;
   } catch (e) {
     avisar("Não consegui copiar a imagem neste navegador. Tente pelo Google Chrome.", true);
   } finally { botao.disabled = false; }
@@ -237,9 +224,10 @@ function copiarUm(botao) {
 }
 function copiarTodos(botao) { copiar(botao, folhas, folhas.length + " carregamentos copiados numa imagem — é só colar."); }
 
-// Nenhum navegador põe várias imagens na área de transferência; vários ARQUIVOS,
-// sim. No celular as imagens vão juntas pelo compartilhar; no computador são
-// salvas em Downloads, de onde se copiam e colam todas de uma vez.
+// O Chrome só aceita UMA imagem por vez na área de transferência ("multiple
+// ClipboardItems is not implemented") e o cliente não quer salvar no disco.
+// Celular: todas juntas pelo compartilhar. Computador: cada clique copia uma
+// viagem e o botão passa à próxima; só avança se a cópia deu certo.
 let arquivos = null;
 async function gerarArquivos() {
   const lista = [];
@@ -250,32 +238,29 @@ async function gerarArquivos() {
   return lista;
 }
 
+let proxima = 0;
+async function copiarProxima(botao) {
+  const n = proxima, total = folhas.length, ultima = n + 1 === total;
+  const ok = await copiar(botao, [folhas[n]], `${n + 1} de ${total}: ${folhas[n].dataset.nome} copiado. `
+    + (ultima ? "Cole; essa foi a última." : "Cole e clique de novo para a próxima."));
+  if (!ok) return;
+  proxima = ultima ? 0 : n + 1;
+  botao.querySelector("span").textContent = ultima ? "Copiar todos (imagens individuais)"
+    : `Copiar a próxima imagem (${proxima + 1} de ${total})`;
+}
+
 async function copiarVarias(botao) {
+  if (!matchMedia("(pointer: coarse)").matches || !navigator.canShare) return copiarProxima(botao);
   botao.disabled = true;
   try {
     arquivos ||= await gerarArquivos();
-    if (matchMedia("(pointer: coarse)").matches && navigator.canShare && navigator.canShare({ files: arquivos })) {
-      try { await navigator.share({ files: arquivos }); }
-      catch (e) {
-        // gerar demorou e o navegador já não aceita o toque: as imagens ficam prontas para o próximo
-        if (e.name === "NotAllowedError") avisar("Imagens prontas. Toque no botão de novo para enviar.");
-        else if (e.name !== "AbortError") throw e;
-      }
-      return;
+    if (!navigator.canShare({ files: arquivos })) return await copiarProxima(botao);
+    try { await navigator.share({ files: arquivos }); }
+    catch (e) {
+      // gerar demorou e o navegador já não aceita o toque: as imagens ficam prontas para o próximo
+      if (e.name === "NotAllowedError") avisar("Imagens prontas. Toque no botão de novo para enviar.");
+      else if (e.name !== "AbortError") throw e;
     }
-    for (const arq of arquivos) {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(arq);
-      a.download = arq.name;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-      await new Promise(ok => setTimeout(ok, 300));   // o navegador descarta downloads colados
-    }
-    const tecla = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
-    document.getElementById("tecla-c").textContent = tecla + "C";
-    document.getElementById("tecla-v").textContent = tecla + "V";
-    document.getElementById("passos-titulo").textContent = `${arquivos.length} imagens salvas. Para mandar todas de uma vez:`;
-    document.getElementById("passos").hidden = false;
   } catch (e) { avisar("Não consegui gerar as imagens.", true); }
   finally { botao.disabled = false; }
 }
