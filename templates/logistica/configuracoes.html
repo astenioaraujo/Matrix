@@ -22,6 +22,7 @@
   .btn-cavalos { background: #b45309; }
   .btn-motoristas { background: #4527a0; }
   .btn-distribuidoras { background: #546e7a; }
+  .btn-transportadoras { background: #ad1457; }
   .btn-codigos { background: #2e7d32; }
   .nota { color: #555; font-size: 14px; max-width: 700px; }
 </style>
@@ -34,6 +35,7 @@
     <a class="btn-carretas" href="{{ url_for('logistica.carretas') }}">Carretas</a>
     <a class="btn-cavalos" href="{{ url_for('logistica.cadastro_simples', cadastro='cavalos') }}">Cavalos</a>
     <a class="btn-motoristas" href="{{ url_for('logistica.cadastro_simples', cadastro='motoristas') }}">Motoristas</a>
+    <a class="btn-transportadoras" href="{{ url_for('logistica.cadastro_simples', cadastro='transportadoras') }}">Transportadoras</a>
     <a class="btn-codigos" href="{{ url_for('logistica.codigos_postos') }}">Códigos dos Postos × Distribuidoras</a>
   </div>
 

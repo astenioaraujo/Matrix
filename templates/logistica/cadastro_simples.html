@@ -27,6 +27,7 @@
     padding: 8px 12px; border-radius: 8px; border: 1px solid #b00020;
     background: #fff; color: #b00020; font-weight: 700; cursor: pointer;
   }
+  .nao-confere { color: #9f2f2f; font-size: 12px; font-weight: 700; margin-top: 4px; }
   .linha-novo td { background: #fffbe6; }
   .linha-inativa input[type="text"] { color: #999; }
   .flash-msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600; max-width: 900px; }
@@ -47,7 +48,7 @@
   <table>
     <thead>
       <tr>
-        {% for campo in spec.campos %}<th>{{ campo.rotulo }}</th>{% endfor %}
+        {% for campo in spec.campos %}<th{% if campo.largura %} style="width:{{ campo.largura }}"{% endif %}>{{ campo.rotulo }}</th>{% endfor %}
         <th class="col-ativo">Ativo</th>
         <th class="col-acoes">Ações</th>
       </tr>
@@ -59,6 +60,7 @@
             <td><input type="text" name="{{ campo.nome }}"
                        class="{% if campo.maiusculo %}maiusculo{% endif %}"
                        {% if campo.cpf %}inputmode="numeric" placeholder="000.000.000-00"{% endif %}
+                       {% if campo.cnpj %}inputmode="numeric" placeholder="00.000.000/0000-00"{% endif %}
                        {% if campo.obrigatorio %}required{% endif %}></td>
           {% endfor %}
           <td class="col-ativo"><input type="checkbox" name="ativo" checked></td>
@@ -73,7 +75,8 @@
           {% for campo in spec.campos %}
             <td><input type="text" name="{{ campo.nome }}" value="{{ r[campo.nome] or '' }}"
                        class="{% if campo.maiusculo %}maiusculo{% endif %}"
-                       {% if campo.obrigatorio %}required{% endif %}></td>
+                       {% if campo.obrigatorio %}required{% endif %}>
+                {% if campo.cnpj and r.cnpj_nao_confere %}<div class="nao-confere">⚠ dígito não confere</div>{% endif %}</td>
           {% endfor %}
           <td class="col-ativo"><input type="checkbox" name="ativo" {% if r.ativo %}checked{% endif %}></td>
           <td class="col-acoes">
@@ -81,7 +84,7 @@
         </form>
             <form method="post" style="display:inline;"
                   action="{{ url_for('logistica.excluir_cadastro', cadastro=cadastro, id_registro=r.id) }}"
-                  onsubmit="return confirmarEnvio(this, 'Excluir este {{ spec.singular }}?');">
+                  onsubmit="return confirmarEnvio(this, 'Excluir {{ 'esta' if spec.feminino else 'este' }} {{ spec.singular }}?');">
               <button type="submit" class="btn-excluir">Excluir</button>
             </form>
           </td>

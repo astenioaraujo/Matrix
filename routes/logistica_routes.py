@@ -229,7 +229,42 @@ CADASTROS_SIMPLES = {
         ],
         "ordem": "nome",
     },
+    "transportadoras": {
+        "tabela": "logistica_transportadoras",
+        "pk": "id_transportadora",
+        "titulo": "Transportadoras",
+        "singular": "transportadora",
+        "feminino": True,
+        "campos": [
+            {"nome": "nome_curto", "rotulo": "Nome curto", "obrigatorio": True, "largura": "150px"},
+            {"nome": "nome", "rotulo": "Nome completo", "obrigatorio": True},
+            {"nome": "cnpj", "rotulo": "CNPJ", "obrigatorio": True, "cnpj": True, "largura": "185px"},
+        ],
+        "ordem": "nome_curto",
+        "unico": "uq_logistica_transportadoras_cnpj",
+        "unico_rotulo": "esse CNPJ",
+    },
 }
+
+
+def _formatar_cnpj(texto):
+    digitos = "".join(ch for ch in (texto or "") if ch.isdigit())
+    if len(digitos) != 14:
+        return None
+    return f"{digitos[:2]}.{digitos[2:5]}.{digitos[5:8]}/{digitos[8:12]}-{digitos[12:]}"
+
+
+def _cnpj_confere(texto):
+    """Dígitos verificadores do CNPJ. Só avisa na tela, não barra a gravação."""
+    numeros = [int(ch) for ch in (texto or "") if ch.isdigit()]
+    if len(numeros) != 14:
+        return False
+    for tamanho in (12, 13):
+        pesos = [(tamanho - 1 - i) % 8 + 2 for i in range(tamanho)]
+        resto = sum(n * p for n, p in zip(numeros, pesos)) % 11
+        if numeros[tamanho] != (0 if resto < 2 else 11 - resto):
+            return False
+    return True
 
 
 def _formatar_cpf(texto):
@@ -266,6 +301,11 @@ def cadastro_simples(cadastro):
                         flash("CPF inválido: precisa ter 11 dígitos.", "error")
                         return redirect(url_for("logistica.cadastro_simples", cadastro=cadastro))
                     valor = formatado
+                if campo.get("cnpj") and valor:
+                    valor = _formatar_cnpj(valor)
+                    if not valor:
+                        flash("CNPJ inválido: precisa ter 14 dígitos.", "error")
+                        return redirect(url_for("logistica.cadastro_simples", cadastro=cadastro))
                 if campo.get("obrigatorio") and not valor:
                     flash(f"Informe o campo {campo['rotulo']}.", "error")
                     return redirect(url_for("logistica.cadastro_simples", cadastro=cadastro))
@@ -286,7 +326,7 @@ def cadastro_simples(cadastro):
                 """, [cod_empresa, *valores, ativo])
 
             conn.commit()
-            flash(f"{spec['singular'].capitalize()} salvo.", "success")
+            flash(f"{spec['singular'].capitalize()} {'salva' if spec.get('feminino') else 'salvo'}.", "success")
             return redirect(url_for("logistica.cadastro_simples", cadastro=cadastro))
 
         cur.execute(f"""
@@ -296,11 +336,14 @@ def cadastro_simples(cadastro):
             ORDER BY ativo DESC, {spec['ordem']}
         """, (cod_empresa,))
         lista = cur.fetchall() or []
+        for r in lista:
+            r["cnpj_nao_confere"] = bool(r.get("cnpj")) and not _cnpj_confere(r["cnpj"])
 
     except Exception as e:
         conn.rollback()
         if spec.get("unico") and spec["unico"] in str(e):
-            flash(f"Já existe um {spec['singular']} com essa placa.", "error")
+            flash(f"Já existe {'uma' if spec.get('feminino') else 'um'} {spec['singular']} "
+                  f"com {spec.get('unico_rotulo', 'essa placa')}.", "error")
         else:
             flash(f"Erro ao salvar: {e}", "error")
         return redirect(url_for("logistica.cadastro_simples", cadastro=cadastro))
