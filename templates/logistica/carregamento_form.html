@@ -756,6 +756,8 @@ function montarResumo(porPosto, totQtd, totValor) {
 // ---------- impressão: a folha sai do jeito que a tela está ----------
 let NUMERO_CARREGAMENTO = {{ (cab.numero if cab and cab.numero else none) | tojson }};
 const NOME_EMPRESA = {{ nome_empresa | tojson }};
+// escolhida na lista de Montar (Selecionar Transportadora); aqui só sai na folha
+const TRANSPORTADORA = {{ ({'nome': cab.transportadora_nome, 'cnpj': cab.transportadora_cnpj} if cab and cab.transportadora_nome else none) | tojson }};
 const NOME_USUARIO = {{ session.get('nome_usuario', '') | tojson }};
 
 function montarImpressao() {
@@ -823,7 +825,8 @@ function montarImpressao() {
       <div><span>Carreta</span><strong>${carreta ? esc(carreta.placa) + " — " + fmt(carreta.capacidade, 0) + " L" : "—"}</strong></div>
       <div><span>Tanques da carreta</span><strong>${carreta ? carreta.tanques.map(t => fmt(t, 0)).join(" · ") : "—"}</strong></div>
       <div><span>Cavalo</span><strong>${esc(textoSelecionado("id_cavalo"))}</strong></div>
-      <div><span>Observação</span><strong>${esc(obs || "—")}</strong></div>
+      <div><span>Transportadora</span><strong>${TRANSPORTADORA ? esc(TRANSPORTADORA.nome) : "—"}</strong>${TRANSPORTADORA && TRANSPORTADORA.cnpj ? "<br>CNPJ " + esc(TRANSPORTADORA.cnpj) : ""}</div>
+      <div style="grid-column: 1 / -1"><span>Observação</span><strong>${esc(obs || "—")}</strong></div>
     </div>
     <div class="fi-secao">Composição do carregamento</div>
     <table>

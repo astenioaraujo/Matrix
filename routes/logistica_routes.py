@@ -719,8 +719,10 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, volta
         cabecalho, itens = None, []
         if id_carregamento:
             cur.execute("""
-                SELECT * FROM logistica_carregamentos
-                WHERE id_carregamento = %s AND cod_empresa = %s
+                SELECT c.*, t.nome AS transportadora_nome, t.cnpj AS transportadora_cnpj
+                FROM logistica_carregamentos c
+                LEFT JOIN logistica_transportadoras t ON t.id_transportadora = c.id_transportadora
+                WHERE c.id_carregamento = %s AND c.cod_empresa = %s
             """, (id_carregamento, cod_empresa))
             cabecalho = cur.fetchone()
             if not cabecalho:
