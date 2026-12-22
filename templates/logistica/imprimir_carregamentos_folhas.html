@@ -69,7 +69,7 @@
 {% if folhas | length > 1 %}
 <div class="acoes">
   <button type="button" class="btn-img" onclick="copiarTodos(this)" title="Todos os carregamentos juntos, numa imagem comprida">📋 Copiar todos (uma imagem só)</button>
-  <button type="button" class="btn-img claro" onclick="baixarTodos(this)" title="Um arquivo de imagem para cada carregamento">⬇ Baixar todos (uma imagem cada)</button>
+  <button type="button" class="btn-img claro" onclick="baixarTodos(this)" title="Um arquivo de imagem para cada viagem (motorista, carreta e cavalo)">⬇ Baixar todos (uma imagem por viagem)</button>
 </div>
 {% endif %}
 {% endif %}
@@ -136,7 +136,7 @@
 </section>
 <div class="acoes embaixo">
   {% if not c.transportadora %}<span class="sem-transp">⚠ Sem transportadora: o logo dela não aparece. Marque em Montar Carregamentos → Selecionar Transportadora.</span>{% endif %}
-  <button type="button" class="btn-img" onclick="copiarUm(this)">📋 Copiar imagem</button>
+  <button type="button" class="btn-img" onclick="copiarUm(this)">📋 Copiar imagem desta viagem</button>
 </div>
 {% else %}
 <p style="text-align:center;font-size:15px">Nenhum carregamento encontrado.</p>
