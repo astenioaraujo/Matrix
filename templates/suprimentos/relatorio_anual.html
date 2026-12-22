@@ -47,19 +47,19 @@
 </style>
 
 {% macro cor(c) %}{% if c.gasto is not none and c.limite is not none %}{{ 'estourou' if c.estourou else 'dentro' }}{% endif %}{% endmacro %}
-{% macro dica(c) %}{% if c.limite is none %}Sem valor orçado{% else %}Orçado: R$ {{ br(c.limite) }} — {{ 'passou' if c.gasto > c.limite else 'sobrou' }} R$ {{ br((c.limite - c.gasto) | abs) }}{% endif %}{% endmacro %}
+{% macro dica(c) %}{% if not com_limite %}{{ qtd(c.quantidade) }} {{ "unidade" if c.quantidade == 1 else "unidades" }} em {{ c.linhas }} {{ "lançamento" if c.linhas == 1 else "lançamentos" }}{% elif c.limite is none %}Sem valor orçado{% else %}Orçado: R$ {{ br(c.limite) }} — {{ 'passou' if c.gasto > c.limite else 'sobrou' }} R$ {{ br((c.limite - c.gasto) | abs) }}{% endif %}{% endmacro %}
 {% macro valor(c, titulo, mes='', filial='') %}{% if c.gasto is not none %}<button type="button" class="abrir" data-dica="{{ dica(c) }}" data-titulo="{{ titulo }}" data-mes="{{ mes }}" data-filial="{{ filial }}">{{ br(c.gasto) }}</button>{% endif %}{% endmacro %}
 
-<div class="pagina-titulo">Uso e Consumo — Relatório Anual</div>
+<div class="pagina-titulo">{{ titulo }} — Relatório Anual</div>
 <div class="pagina-subtitulo"><strong>Empresa:</strong> {{ nome_empresa }}</div>
 
 <form class="filtro" method="get">
-  <a class="btn-mes-nav" title="Ano anterior" href="{{ url_for('suprimentos.relatorio_anual_uso_consumo', ano=ano - 1) }}">←</a>
+  <a class="btn-mes-nav" title="Ano anterior" href="{{ url_for(request.endpoint, ano=ano - 1) }}">←</a>
   <label for="ano">Ano:</label>
   <select id="ano" name="ano" onchange="this.form.submit()">
     {% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}
   </select>
-  <a class="btn-mes-nav" title="Ano seguinte" href="{{ url_for('suprimentos.relatorio_anual_uso_consumo', ano=ano + 1) }}">→</a>
+  <a class="btn-mes-nav" title="Ano seguinte" href="{{ url_for(request.endpoint, ano=ano + 1) }}">→</a>
 </form>
 
 <table class="grade">
@@ -86,7 +86,7 @@
   </tfoot>
 </table>
 
-<div class="legenda"><b>Vermelho:</b> passou do limite de gasto. <b class="ok">Verde:</b> ficou dentro. Preto: sem limite definido. No nome do posto e no total do ano, a comparação é com a soma dos limites até o mês atual.</div>
+{% if com_limite %}<div class="legenda"><b>Vermelho:</b> passou do limite de gasto. <b class="ok">Verde:</b> ficou dentro. Preto: sem limite definido. No nome do posto e no total do ano, a comparação é com a soma dos limites até o mês atual.</div>{% else %}<div class="legenda">O mês é o da data da compra.</div>{% endif %}
 
 <div class="balao" id="balao" role="tooltip" hidden></div>
 
@@ -104,7 +104,7 @@
 <script>
 (function () {
   const janela = document.getElementById("janela"), corpo = document.getElementById("janela-corpo");
-  const URL_LANC = "{{ url_for('suprimentos.lancamentos_relatorio_anual') }}";
+  const URL_LANC = "{{ url_for(endpoint_lancamentos) }}";
   let pedido = 0, origem = null;
 
   function celula(linha, texto, classe, tag) {
@@ -134,7 +134,8 @@
     try { j = await (await fetch(URL_LANC + "?" + q)).json(); } catch (e) { j = { ok: false }; }
     if (n !== pedido) return;   // fechou ou abriu outra antes da resposta
     if (!j.ok) { corpo.textContent = "Não foi possível carregar os lançamentos."; return; }
-    const colunas = [["data", "DATA"], ["posto", "POSTO"], ["fornecedor", "FORNECEDOR"], ["observacao", "OBSERVAÇÕES"], ["valor", "VALOR (R$)"]]
+    const NUMEROS = ["quantidade", "unitario", "valor"];
+    const colunas = {{ colunas | tojson }}
       .filter(c => c[0] !== "posto" || !b.dataset.filial);
     const t = document.createElement("table");
     t.className = "grade";
@@ -143,14 +144,14 @@
     const tb = t.createTBody();
     j.lancamentos.forEach(l => {
       const tr = tb.insertRow();
-      colunas.forEach(c => celula(tr, l[c[0]], c[0] === "valor" ? "num" : c[0] === "observacao" ? "texto" : ""));
+      colunas.forEach(c => celula(tr, l[c[0]], NUMEROS.includes(c[0]) ? "num" : c[0] === "observacao" ? "texto" : ""));
     });
     const pe = t.createTFoot().insertRow();
     celula(pe, "TOTAL (" + j.lancamentos.length + ")").colSpan = colunas.length - 1;
     celula(pe, j.total, "num");
     corpo.replaceChildren(t);
   }
-  // Mouse em cima da célula: o valor orçado, na hora (o title do navegador
+  // Mouse em cima da célula: o valor orçado (ou a quantidade), na hora (o title do navegador
   // demora e só valia em cima do número). Clique: a janela.
   const balao = document.getElementById("balao");
   function mostrarBalao(td, b) {

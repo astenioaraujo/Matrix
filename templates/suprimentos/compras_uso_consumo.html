@@ -82,6 +82,9 @@
   .aviso-data { font-weight: 600; color: #1e6b34; margin-bottom: 10px; }
   .aviso-data:empty { display: none; }
   .aviso-data.falhou { color: #c62828; }
+  .sem-compra { margin-top: 76px; }  /* dois dedos abaixo das compras */
+  .sem-compra th, .sem-compra td, .sem-compra .numero { color: #c62828; }
+  .sem-compra td { font-weight: 600; }
   .blocos { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; }
   .blocos h3 { margin: 0 0 8px; font-size: 17px; }
   .btn-fornecedores { padding: 8px 12px; border: 1px solid #c7c7c7; border-radius: 8px; background: #f7f7f7;
@@ -211,6 +214,15 @@
     </table>
     {% else %}
     <p style="color:#666">Nenhuma compra lançada{{ ' para este posto' if filial }} no mês.</p>
+    {% endif %}
+
+    {% if sem_compra %}
+    <table class="grade sem-compra">
+      <thead><tr><th>SEM COMPRA EM {{ nomes_meses[mes - 1] | upper }}/{{ ano }} ({{ sem_compra | length }})</th></tr></thead>
+      <tbody>
+        {% for p in sem_compra %}<tr><td><span class="numero">{{ p.cod_filial }}</span>{{ p.nome_filial }} não fez compra</td></tr>{% endfor %}
+      </tbody>
+    </table>
     {% endif %}
   </div>
 

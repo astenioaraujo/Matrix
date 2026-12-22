@@ -21,6 +21,7 @@
   }
   .menu-botoes a:hover { transform: translateY(-2px); filter: brightness(0.95); }
   .btn-uso-consumo { background: #9d174d; }
+  .btn-lubrificantes { background: #a67c00; }
 </style>
 
 <div class="card">
@@ -36,9 +37,14 @@
     {% endfor %}
   {% endwith %}
 
-  {% if pode.USO_CONSUMO %}
+  {% if pode.USO_CONSUMO or pode.LUBRIFICANTES %}
   <div class="menu-botoes">
+    {% if pode.USO_CONSUMO %}
     <a class="btn-uso-consumo" href="{{ url_for('suprimentos.menu_uso_consumo') }}">Uso e Consumo</a>
+    {% endif %}
+    {% if pode.LUBRIFICANTES %}
+    <a class="btn-lubrificantes" href="{{ url_for('suprimentos.menu_lubrificantes') }}">Lubrificantes</a>
+    {% endif %}
   </div>
   {% else %}
   <p style="color:#666;">Nenhuma opção disponível ainda.</p>

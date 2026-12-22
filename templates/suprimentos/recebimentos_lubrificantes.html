@@ -1,0 +1,254 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 30px; font-weight: 700; margin-bottom: 8px; }
+  .pagina-subtitulo { font-size: 18px; margin-bottom: 20px; }
+  .filtro { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; font-size: 15px; }
+  .filtro label { font-weight: 700; }
+  .filtro input { height: 38px; box-sizing: border-box; padding: 6px 10px; border-radius: 8px; border: 1px solid #c7c7c7; font-size: 15px; font-family: inherit; }
+  .btn-mes-nav { width: 38px; height: 38px; border: none; border-radius: 8px; background: #c8e6c9; color: #1b5e20; font-weight: 700; font-size: 18px; cursor: pointer; }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+  .btn-mes-nav:disabled { opacity: .35; cursor: default; }
+  .flash-msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600; max-width: 800px; }
+  .flash-success { background: #e6f4ea; color: #1e6b34; }
+  .flash-error { background: #fdeaea; color: #9f2f2f; }
+  h3 { margin: 0 0 8px; font-size: 17px; }
+  .grade { border-collapse: collapse; font-size: 14px; background: #fff; }
+  .grade th, .grade td { border: 1px solid #ddd; padding: 6px 10px; white-space: nowrap; }
+  .grade th { background: #f6dfe8; font-weight: 700; text-align: center; }
+  .grade tbody tr:nth-child(even) td { background: #fafafa; }
+  .grade .numero { color: #9d174d; font-size: 12px; margin-right: 6px; }
+  .grade td.valor { text-align: right; font-weight: 600; }
+  .grade td.centro { text-align: center; }
+  .grade td.itens { white-space: normal; max-width: 380px; }
+  .grade tfoot td { background: #f3e8ed; font-weight: 700; border-top: 3px solid #2c2c2c; }
+  #pendentes tbody tr { cursor: pointer; }
+  #pendentes tr.marcado td { background: #e3f4e7 !important; }
+  #pendentes tr.outro { opacity: .4; cursor: default; }
+  #pendentes input { width: 17px; height: 17px; cursor: inherit; }
+  .maior { color: #c62828; } .menor { color: #1e6b34; }
+  .sem-nota { color: #c62828; font-weight: 600; margin-right: 8px; }
+  .receber { background: #fff; border: 1px solid #ddd; border-left: 5px solid #2a8f4a; border-radius: 10px;
+             padding: 14px 16px; margin: 16px 0 28px; display: inline-block; position: sticky; bottom: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.12); }
+  .receber .campos { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
+  .receber label.rotulo { display: block; font-size: 13px; font-weight: 700; margin-bottom: 4px; }
+  .receber input { height: 38px; box-sizing: border-box; padding: 6px 10px; border: 1px solid #c7c7c7; border-radius: 8px; font-size: 15px; font-family: inherit; background: #fff; }
+  .receber #valor { width: 140px; text-align: right; font-weight: 700; }
+  input.erro { border-color: #c62828 !important; background: #fdeaea !important; }
+  .resumo { font-size: 15px; margin-bottom: 10px; color: #333; }
+  .erro-texto { color: #c62828; font-weight: 700; margin-top: 8px; }
+  .btn-salvar { height: 38px; padding: 0 18px; border-radius: 10px; font-weight: 700; border: none; background: #2e9b57; color: #fff; cursor: pointer; font-size: 14px; }
+  .btn-salvar:disabled { opacity: .5; cursor: default; }
+  .btn-linha { display: inline-block; border: 1px solid #ccc; background: #fff; border-radius: 6px; padding: 3px 9px; cursor: pointer; font-size: 13px; color: #222; text-decoration: none; }
+  .btn-linha.excluir { color: #b02a37; }
+  .grade form { display: inline; }
+</style>
+
+<div class="pagina-titulo">Lubrificantes — Registrar Recebimentos</div>
+<div class="pagina-subtitulo"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div class="flash-msg {{ 'flash-success' if category == 'success' else 'flash-error' }}">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
+
+<div class="filtro">
+  <button type="button" class="btn-mes-nav" data-dias="-1" title="Dia anterior" aria-label="Dia anterior">←</button>
+  <label for="data">Data do recebimento:</label>
+  <input type="date" id="data" name="data" form="form-receber" value="{{ data.isoformat() }}" max="{{ hoje.isoformat() }}">
+  <button type="button" class="btn-mes-nav" data-dias="1" title="Dia seguinte" aria-label="Dia seguinte">→</button>
+</div>
+
+<h3>Pedidos pendentes ({{ pendentes | length }})</h3>
+{% if pendentes %}
+<table class="grade" id="pendentes">
+  <thead><tr><th>CHEGOU</th><th>POSTO</th><th>COMPRA</th><th>PREVISÃO</th><th>FORNECEDOR</th><th>PRODUTO</th><th>MARCA</th><th>QTD.</th><th>VALOR DO PEDIDO (R$)</th></tr></thead>
+  <tbody>
+    {% for c in pendentes %}
+    <tr data-grupo="{{ c.cod_filial }}/{{ c.id_fornecedor or '' }}" data-valor="{{ c.valor_total }}">
+      <td class="centro"><input type="checkbox" name="pedido" form="form-receber" value="{{ c.id }}" aria-label="Chegou: {{ c.nome_filial }}, {{ c.produto }}"></td>
+      <td><span class="numero">{{ c.cod_filial }}</span>{{ c.nome_filial }}</td>
+      <td>{{ c.data_compra.strftime('%d/%m/%Y') }}</td>
+      <td>{{ c.data_entrega.strftime('%d/%m/%Y') if c.data_entrega else '' }}</td>
+      <td>{{ c.fornecedor or '' }}</td><td>{{ c.produto }}</td><td>{{ c.marca or '' }}</td>
+      <td class="valor">{{ qtd(c.quantidade) }}</td><td class="valor">{{ br(c.valor_total) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<div>
+<form class="receber" id="form-receber" autocomplete="off">
+  <div class="resumo" id="resumo"></div>
+  <div class="campos">
+    <div><label class="rotulo" for="valor">Valor da nota (R$)</label><input type="text" inputmode="decimal" id="valor" name="valor"></div>
+    <div><label class="rotulo" for="nota">Nota fiscal (foto ou PDF)</label><input type="file" id="nota" name="nota" accept="image/*,.heic,.heif,application/pdf"></div>
+    <button type="submit" class="btn-salvar" id="btn-salvar">Registrar recebimento</button>
+  </div>
+  <div class="erro-texto" id="erro" role="alert"></div>
+</form>
+</div>
+{% else %}
+<p style="color:#666; margin-bottom: 28px">Nenhum pedido pendente. Os pedidos entram aqui pelo Lançamento de Compras, enquanto não têm entrega.</p>
+{% endif %}
+
+<div id="recebidos">
+  <h3>Recebimentos de {{ rotulo_mes }}</h3>
+  {% if recebimentos %}
+  <table class="grade">
+    <thead><tr><th>DATA</th><th>POSTO</th><th>FORNECEDOR</th><th>PRODUTOS (QTD.)</th><th>PEDIDO (R$)</th><th>NOTA (R$)</th><th>DIFERENÇA</th><th>NOTA FISCAL</th><th></th></tr></thead>
+    <tbody>
+      {% for r in recebimentos %}
+      <tr>
+        <td title="Registrado por {{ r.nome_usuario or '—' }}">{{ r.data.strftime('%d/%m/%Y') }}</td>
+        <td><span class="numero">{{ r.cod_filial }}</span>{{ r.nome_filial }}</td>
+        <td>{{ r.fornecedor or '' }}</td><td class="itens">{{ r.itens }}</td>
+        <td class="valor">{{ br(r.valor_pedido) }}</td><td class="valor">{{ br(r.valor) }}</td>
+        <td class="valor {{ 'maior' if r.diferenca > 0 else 'menor' }}">{% if r.diferenca %}{{ '+' if r.diferenca > 0 }}{{ br(r.diferenca) }}{% endif %}</td>
+        <td>
+          {% if r.url %}<a class="btn-linha" href="{{ r.url }}" target="_blank" rel="noopener" title="{{ r.nome_arquivo or '' }}">👁 Ver</a>{% else %}<span class="sem-nota">Sem nota</span>{% endif %}
+          <button type="button" class="btn-linha anexar" data-id="{{ r.id }}">{{ 'Trocar' if r.url else '📎 Anexar' }}</button>
+        </td>
+        <td><form method="post" action="{{ url_for('suprimentos.desfazer_recebimento_lubrificante', id_recebimento=r.id) }}"
+                  onsubmit="return confirmarEnvio(this, 'Desfazer este recebimento? Os pedidos voltam para os pendentes{{ ' e a nota anexada é apagada' if r.url }}.')">
+          <input type="hidden" name="data" value="{{ r.data.isoformat() }}">
+          <button type="submit" class="btn-linha excluir">Desfazer</button></form></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td colspan="4">TOTAL ({{ recebimentos | length }})</td><td class="valor">{{ br(total_pedido) }}</td><td class="valor">{{ br(total_valor) }}</td><td colspan="3"></td></tr></tfoot>
+  </table>
+  {% else %}<p style="color:#666">Nenhum recebimento registrado no mês.</p>{% endif %}
+</div>
+<div class="erro-texto" id="erro-anexo" role="alert"></div>
+<input type="file" id="nota-depois" accept="image/*,.heic,.heif,application/pdf" hidden>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const URL_TELA = "{{ url_for('suprimentos.recebimentos_lubrificantes') }}";
+  const URL_SALVAR = "{{ url_for('suprimentos.salvar_recebimento_lubrificante') }}";
+  const URL_NOTA = "{{ url_for('suprimentos.anexar_nota_lubrificante', id_recebimento=0) }}";
+  const br = n => n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const form = $("form-receber"), campoData = $("data"), HOJE = campoData.max;
+
+  // Mesma regra de _valor_br (servidor). Inválido → NaN; vazio → null.
+  function paraNumero(texto) {
+    let t = String(texto || "").replace(/\s|R\$/g, "");
+    if (!t) return null;
+    if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+    else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "");
+    return /^\d{1,10}(\.\d*)?$/.test(t) ? parseFloat(t) : NaN;
+  }
+
+  // ---- data: muda só a lista do mês, sem perder o que já foi marcado
+  let mesNaTela = campoData.value.slice(0, 7), pedido = 0;
+  async function mudouData() {
+    document.querySelector('[data-dias="1"]').disabled = !campoData.value || campoData.value >= HOJE;
+    const mes = campoData.value.slice(0, 7), n = ++pedido;
+    if (!campoData.value || campoData.value > HOJE || mes < "2000" || mes === mesNaTela) return;
+    try {
+      const html = await (await fetch(URL_TELA + "?data=" + campoData.value)).text();
+      if (n !== pedido) return;
+      const novo = new DOMParser().parseFromString(html, "text/html").getElementById("recebidos");
+      $("recebidos").replaceWith(document.adoptNode(novo));
+      mesNaTela = mes;
+    } catch (e) { $("erro-anexo").textContent = "Não foi possível carregar os recebimentos do mês."; }
+  }
+  campoData.addEventListener("change", mudouData);
+  document.querySelectorAll("[data-dias]").forEach(b => b.addEventListener("click", () => {
+    const [a, m, d] = (campoData.value || HOJE).split("-").map(Number);
+    const x = new Date(a, m - 1, d + Number(b.dataset.dias));
+    const iso = x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
+    if (iso > HOJE) return;
+    campoData.value = iso;
+    mudouData();
+  }));
+  mudouData();
+
+  // ---- anexar ou trocar a nota de um recebimento já registrado
+  let idAnexo = null, enviandoNota = false;
+  document.addEventListener("click", e => {
+    const b = e.target.closest(".anexar");
+    if (!b || enviandoNota) return;
+    idAnexo = b.dataset.id;
+    $("nota-depois").value = "";
+    $("nota-depois").click();
+  });
+  $("nota-depois").addEventListener("change", async () => {
+    if (!$("nota-depois").files.length) return;
+    enviandoNota = true;
+    $("erro-anexo").textContent = "Enviando a nota…";
+    const dados = new FormData();
+    dados.append("nota", $("nota-depois").files[0]);
+    try {
+      const j = await (await fetch(URL_NOTA.replace("/0/", "/" + idAnexo + "/"), { method: "POST", body: dados })).json();
+      if (j.ok) { location.href = URL_TELA + "?data=" + campoData.value; return; }
+      $("erro-anexo").textContent = j.erro;
+    } catch (e) { $("erro-anexo").textContent = "Não foi possível enviar a nota. Confira a conexão."; }
+    enviandoNota = false;
+  });
+
+  if (!form) return;   // sem pedido pendente
+
+  // ---- pedidos marcados: uma nota é de um posto e de um fornecedor só
+  const linhas = Array.from(document.querySelectorAll("#pendentes tbody tr"));
+  let valorMexido = false;
+  const somaPedidos = () => linhas.filter(l => l.querySelector("input").checked)
+    .reduce((s, l) => s + Math.round(parseFloat(l.dataset.valor) * 100), 0) / 100;
+  function resumir() {
+    const marcadas = linhas.filter(l => l.querySelector("input").checked), soma = somaPedidos();
+    const v = paraNumero($("valor").value), dif = v ? Math.round((v - soma) * 100) / 100 : 0;
+    $("resumo").textContent = !marcadas.length ? "Marque na lista o que chegou. Vários produtos na mesma nota: marque todos." :
+      (marcadas.length === 1 ? "1 pedido marcado" : marcadas.length + " pedidos marcados") + " · valor do pedido: R$ " + br(soma) +
+      (dif ? " · a nota está R$ " + br(Math.abs(dif)) + (dif > 0 ? " acima" : " abaixo") : "");
+  }
+  function marcou() {
+    const primeira = linhas.find(l => l.querySelector("input").checked);
+    linhas.forEach(l => {
+      const c = l.querySelector("input"), outro = primeira && l.dataset.grupo !== primeira.dataset.grupo;
+      c.disabled = !!outro;
+      l.classList.toggle("outro", !!outro);
+      l.classList.toggle("marcado", c.checked);
+      l.title = outro ? "De outro posto ou fornecedor: registre em outra nota" : "";
+    });
+    if (!valorMexido) $("valor").value = primeira ? br(somaPedidos()) : "";   // sugestão, até digitarem
+    resumir();
+  }
+  linhas.forEach(l => {
+    const c = l.querySelector("input");
+    c.addEventListener("change", marcou);
+    l.addEventListener("click", e => { if (e.target !== c && !c.disabled) { c.checked = !c.checked; marcou(); } });
+  });
+  $("valor").addEventListener("input", () => { valorMexido = $("valor").value.trim() !== ""; resumir(); });
+  $("valor").addEventListener("blur", () => { const n = paraNumero($("valor").value); if (n) $("valor").value = br(n); });
+  marcou();
+
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    const b = $("btn-salvar");
+    if (b.disabled) return;   // clique duplo não grava duas vezes
+    $("erro").textContent = "";
+    document.querySelectorAll("input.erro").forEach(i => i.classList.remove("erro"));
+    if (!linhas.some(l => l.querySelector("input").checked)) { $("erro").textContent = "Marque o pedido que chegou."; return; }
+    b.disabled = true;
+    if (!$("nota").files.length && !await confirmarGlobal("Registrar sem a nota fiscal? Dá para anexar depois.")) { b.disabled = false; return; }
+    b.textContent = "Gravando…";
+    try {
+      const j = await (await fetch(URL_SALVAR, { method: "POST", body: new FormData(form) })).json();
+      if (j.ok) { location.href = URL_TELA + "?data=" + campoData.value; return; }
+      $("erro").textContent = j.erro;
+      if (j.campo) { $(j.campo).classList.add("erro"); $(j.campo).focus(); }
+    } catch (err) {
+      $("erro").textContent = "Não foi possível gravar. Confira a conexão e veja se o recebimento entrou antes de tentar de novo.";
+    }
+    b.disabled = false;
+    b.textContent = "Registrar recebimento";
+  });
+})();
+</script>
+{% endblock %}

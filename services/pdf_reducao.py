@@ -25,6 +25,9 @@ import tempfile
 DPI_PDF_REDUZIDO = 130
 QUALIDADE_PDF_REDUZIDO = 70
 MAX_PAGINAS_REDUCAO = 40
+# Foto salva como PDF vem com página enorme (3000 pontos): a 130 dpi a imagem
+# cresceria em vez de encolher. A4 a 130 dpi tem 1520 px e não é afetada.
+LADO_MAXIMO_PAGINA = 1600
 
 
 def _reduzir(caminho_entrada, caminho_saida):
@@ -40,7 +43,7 @@ def _reduzir(caminho_entrada, caminho_saida):
         for indice in range(len(origem)):
             pagina = origem[indice]
             largura, altura = pagina.get_size()
-            bitmap = pagina.render(scale=escala)
+            bitmap = pagina.render(scale=min(escala, LADO_MAXIMO_PAGINA / max(largura, altura)))
             imagem = bitmap.to_pil().convert("RGB")
             bitmap.close()
             pagina.close()

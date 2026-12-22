@@ -1,0 +1,699 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 30px; font-weight: 700; margin-bottom: 8px; }
+  .pagina-subtitulo { font-size: 18px; margin-bottom: 20px; }
+  .filtro { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; font-size: 15px; flex-wrap: wrap; }
+  .filtro label { font-weight: 700; }
+  .filtro select { padding: 8px 10px; border-radius: 8px; border: 1px solid #c7c7c7; background: #fff; font-size: 15px; }
+  .btn-mes-nav {
+    display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px;
+    border-radius: 8px; background: #c8e6c9; color: #1b5e20; font-weight: 700; font-size: 18px; text-decoration: none;
+  }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+  .flash-msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600; max-width: 800px; }
+  .flash-success { background: #e6f4ea; color: #1e6b34; }
+  .flash-error { background: #fdeaea; color: #9f2f2f; }
+
+  .grade { border-collapse: collapse; font-size: 14px; background: #fff; }
+  .grade th, .grade td { border: 1px solid #ddd; padding: 6px 10px; white-space: nowrap; }
+  .grade th { background: #f6dfe8; font-weight: 700; text-align: center; }
+  .grade tbody tr:nth-child(even) td { background: #fafafa; }
+  .grade .numero { color: #9d174d; font-size: 12px; margin-right: 6px; }
+  .grade td.num { text-align: right; color: #666; }
+  .grade tfoot td { background: #f3e8ed; font-weight: 700; border-top: 3px solid #2c2c2c; }
+  .grade td.forn-col { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+  .grade td.obs-col { max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+  .grade td.saldo { text-align: right; font-weight: 700; color: #1e6b34; }
+  .grade .negativo, .conta .negativo { color: #c62828 !important; }
+  .grade td.saldo.sem { color: #999; font-weight: 400; }
+  .grade tr.editando td { background: #fff7c2 !important; }
+  .grade a.posto { color: inherit; text-decoration: none; }
+  .grade a.posto:hover { text-decoration: underline; }
+  .grade tr.escolhido td { background: #fde7f0 !important; font-weight: 700; }
+  .grade td.acoes-linha form { display: inline; }
+  .btn-linha { border: 1px solid #ccc; background: #fff; border-radius: 6px; padding: 3px 9px; cursor: pointer; font-size: 13px; }
+  .btn-linha.excluir { color: #b02a37; }
+
+  .lancar {
+    background: #fff; border: 1px solid #ddd; border-left: 5px solid #2a8f4a; border-radius: 10px;
+    padding: 14px 16px; margin-bottom: 22px; display: inline-block;
+  }
+  .lancar h3 { margin: 0 0 10px; font-size: 17px; }
+  .lancar .campos { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+  .lancar label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 4px; }
+  .lancar input, .lancar select {
+    height: 38px; box-sizing: border-box; padding: 6px 10px; border: 1px solid #c7c7c7;
+    border-radius: 8px; font-size: 15px; background: #fff; font-family: inherit;
+  }
+  .lancar input.erro, .lancar select.erro { border-color: #c62828; background: #fdeaea; }
+  .lancar .data-nav { display: flex; gap: 2px; }
+  .seta-dia { border: none; background: none; width: 24px; height: 38px; padding: 0; color: #777;
+              font-size: 18px; font-weight: 700; cursor: pointer; border-radius: 6px; }
+  .seta-dia:hover { color: #1b5e20; background: #f0f0f0; }
+  .seta-dia:disabled { opacity: .25; cursor: default; background: none; }
+  .campo-forn { position: relative; }
+  .sugestoes {
+    position: absolute; left: 0; top: 100%; margin: 3px 0 0; padding: 4px 0; list-style: none; z-index: 50;
+    min-width: 100%; width: max-content; max-width: 340px; background: #fff; border: 1px solid #bbb;
+    border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.18); font-size: 14px;
+  }
+  .sugestoes li { padding: 7px 12px; cursor: pointer; }
+  .sugestoes li.ativa, .sugestoes li:hover { background: #e6f4ea; }
+  .btn-acao { height: 38px; padding: 0 16px; border-radius: 10px; font-weight: 700; border: 1px solid #c7c7c7;
+              background: #f7f7f7; color: #1f3c88; cursor: pointer; font-size: 14px; }
+  .btn-salvar { background: #2e9b57; color: #fff; border-color: #2e9b57; }
+  .btn-salvar:disabled { opacity: .5; cursor: default; }
+  .conta { margin-top: 12px; min-height: 22px; font-size: 15px; color: #333; }
+  .conta b { color: #1e6b34; }
+  .conta span { margin-right: 18px; }
+  .conta .regra { color: #777; font-size: 13px; }
+  .erro-lancar { color: #c62828; font-weight: 700; margin-top: 8px; }
+
+  .grade td.data-col { padding: 2px 4px; }
+  .grade .seta-dia { height: 28px; font-size: 16px; }
+  .grade td.data-col.mudando span { color: #1b5e20; font-weight: 700; }
+  .aviso-data { font-weight: 600; color: #1e6b34; margin-bottom: 10px; }
+  .aviso-data:empty { display: none; }
+  .aviso-data.falhou { color: #c62828; }
+  .blocos { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; }
+  .blocos h3 { margin: 0 0 8px; font-size: 17px; }
+  .blocos { flex-direction: column; }
+  .lancar #fornecedor { width: 160px; } .lancar #produto { width: 270px; } .lancar #marca { width: 130px; }
+  .lancar #quantidade { width: 80px; } .lancar #valor_total, .lancar #unitario { width: 115px; }
+  .lancar #quantidade, .lancar #valor_total, .lancar #unitario { text-align: right; font-weight: 700; }
+  .lancar #observacao { width: 240px; }
+  .icone-cad { width: 38px; height: 38px; border: 1px solid #c7c7c7; border-radius: 8px; background: #fff; font-size: 19px; cursor: pointer; padding: 0; }
+  .icone-cad:hover { background: #e6f4ea; }
+  .cad-fundo { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.45); overflow: auto; padding: 60px 20px; }
+  .cad-fundo[hidden] { display: none; }
+  .cad-caixa { position: relative; width: fit-content; min-width: 380px; margin: 0 auto; background: #fff; border-radius: 12px;
+               padding: 20px 24px; box-sizing: border-box; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
+  .cad-caixa h3 { margin: 0 50px 14px 0; font-size: 19px; }
+  .cad-caixa .grade { width: 100%; }
+  .cad-caixa .grade input { height: 30px; width: 300px; box-sizing: border-box; padding: 3px 8px; border: 1px solid #999; border-radius: 6px; font-size: 14px; }
+  .cad-caixa .btn-linha:disabled { opacity: .35; cursor: default; }
+  .cad-fechar { position: absolute; right: 16px; top: 14px; width: 34px; height: 34px; border: 1px solid #ccc; border-radius: 8px; background: #f7f7f7; cursor: pointer; font-size: 15px; }
+  .cad-caixa .erro-item { color: #c62828; font-weight: 600; font-size: 13px; margin-left: 8px; }
+  .campo-forn input { padding-right: 28px; }
+  .abrir-lista { position: absolute; right: 2px; bottom: 2px; width: 26px; height: 34px; border: none; background: none;
+                 color: #666; font-size: 15px; cursor: pointer; }
+  .abrir-lista:hover { color: #1b5e20; }
+  .sugestoes { max-height: 320px; overflow-y: auto; max-width: 460px; }
+  .sugestoes li { display: flex; align-items: center; gap: 6px; padding: 3px 6px 3px 12px; }
+  .sugestoes li .nome { flex: 1; padding: 4px 8px 4px 0; }
+  .sugestoes li.vazia { color: #777; cursor: default; padding: 8px 12px; }
+  .sugestoes li button { border: 1px solid #ccc; background: #fff; border-radius: 6px; padding: 3px 8px; font-size: 12px; cursor: pointer; }
+  .sugestoes li button.excluir { color: #b02a37; }
+  .lancar .sugestoes li input { height: 30px; width: 230px; padding: 3px 8px; font-size: 14px; }
+  .sugestoes .erro-item { color: #c62828; font-weight: 600; font-size: 12px; }
+  .lancar .campos + .campos { margin-top: 12px; }
+  .filtro .caixa { font-weight: 600; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .filtro .apagado { opacity: .4; }
+  .grade td.valor { text-align: right; font-weight: 600; }
+  .grade td.produto-col { max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+  .pendente { border: 1px solid #e6b800; background: #fff7d6; color: #7a5c00; border-radius: 6px; padding: 2px 8px;
+              font-size: 13px; font-weight: 600; cursor: pointer; }
+</style>
+
+<div class="pagina-titulo">Lubrificantes — Lançamento de Compras</div>
+<div class="pagina-subtitulo"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div class="flash-msg {{ 'flash-success' if category == 'success' else 'flash-error' }}">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
+
+{% set apagado = 'apagado' if pendentes %}
+<form class="filtro" method="get" id="filtro">
+  <a class="btn-mes-nav {{ apagado }}" title="Mês anterior"
+     href="{{ url_for('suprimentos.compras_lubrificantes', ano=nav_anterior[0], mes=nav_anterior[1], filial=filial) }}">←</a>
+  <label for="mes">Mês:</label>
+  <select id="mes" name="mes" class="{{ apagado }}" onchange="sairDosPendentes(this.form)">
+    {% for nome in nomes_meses %}
+      <option value="{{ loop.index }}" {% if loop.index == mes %}selected{% endif %}>{{ nome }}</option>
+    {% endfor %}
+  </select>
+  <label for="ano">Ano:</label>
+  <select id="ano" name="ano" class="{{ apagado }}" onchange="sairDosPendentes(this.form)">
+    {% for a in anos %}
+      <option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>
+    {% endfor %}
+  </select>
+  <a class="btn-mes-nav {{ apagado }}" title="Mês seguinte"
+     href="{{ url_for('suprimentos.compras_lubrificantes', ano=nav_seguinte[0], mes=nav_seguinte[1], filial=filial) }}">→</a>
+  <label for="filial">Posto:</label>
+  <select id="filial" name="filial" onchange="this.form.submit()">
+    <option value="">Todos</option>
+    {% for p in postos %}
+      <option value="{{ p.cod_filial }}" {% if p.cod_filial == filial %}selected{% endif %}>{{ p.cod_filial }} - {{ p.nome_filial }}</option>
+    {% endfor %}
+  </select>
+  <label class="caixa" title="De qualquer mês">
+    <input type="checkbox" id="pendentes" name="pendentes" value="1" {% if pendentes %}checked{% endif %} onchange="this.form.submit()">
+    Só entregas pendentes (<span id="qtd-pendentes">{{ qtd_pendentes }}</span>)
+  </label>
+  <button type="button" class="icone-cad" data-cadastro="fornecedor" data-titulo="Fornecedores" title="Cadastro de fornecedores" aria-label="Cadastro de fornecedores">🚚</button>
+  <button type="button" class="icone-cad" data-cadastro="produto" data-titulo="Produtos" title="Cadastro de produtos" aria-label="Cadastro de produtos">🛢️</button>
+  <button type="button" class="icone-cad" data-cadastro="marca" data-titulo="Marcas" title="Cadastro de marcas" aria-label="Cadastro de marcas">🏷️</button>
+</form>
+
+<form class="lancar" id="form-compra" autocomplete="off">
+  <h3 id="titulo-lancar">Lançar compra</h3>
+  <input type="hidden" name="id_compra" id="id_compra">
+  <div class="campos">
+    <div>
+      <label for="data_compra">Data da compra</label>
+      <div class="data-nav">
+        <button type="button" class="seta-dia" data-campo="data_compra" data-dias="-1" title="Voltar um dia" aria-label="Voltar um dia">↑</button>
+        <input type="date" id="data_compra" name="data_compra" value="{{ data_sugerida.isoformat() }}" max="{{ hoje.isoformat() }}">
+        <button type="button" class="seta-dia" data-campo="data_compra" data-dias="1" title="Avançar um dia" aria-label="Avançar um dia">↓</button>
+      </div>
+    </div>
+    <div>
+      <label for="data_entrega" title="Em branco enquanto não souber; data futura vale como previsão">Data da entrega</label>
+      <div class="data-nav">
+        <button type="button" class="seta-dia" data-campo="data_entrega" data-dias="-1" title="Voltar um dia" aria-label="Voltar um dia">↑</button>
+        <input type="date" id="data_entrega" name="data_entrega">
+        <button type="button" class="seta-dia" data-campo="data_entrega" data-dias="1" title="Avançar um dia" aria-label="Avançar um dia">↓</button>
+      </div>
+    </div>
+    <div>
+      <label for="cod_filial">Posto</label>
+      <select id="cod_filial" name="cod_filial">
+        <option value="">Escolha…</option>
+        {% for p in postos %}
+          <option value="{{ p.cod_filial }}" {% if p.cod_filial == filial %}selected{% endif %}>{{ p.cod_filial }} - {{ p.nome_filial }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% macro sugerido(id, rotulo) %}
+    <div class="campo-forn">
+      <label for="{{ id }}">{{ rotulo }}</label>
+      <input type="text" id="{{ id }}" name="{{ id }}" maxlength="120" role="combobox" data-sugere="{{ id }}"
+             aria-autocomplete="list" aria-expanded="false" aria-controls="sug-{{ id }}">
+      <button type="button" class="abrir-lista" tabindex="-1" title="Ver a lista, alterar ou excluir" aria-label="Lista de {{ rotulo }}">▾</button>
+      <ul class="sugestoes" id="sug-{{ id }}" role="listbox" hidden></ul>
+    </div>
+    {% endmacro %}
+    {{ sugerido("fornecedor", "Fornecedor") }}
+  </div>
+  <div class="campos">
+    {{ sugerido("produto", "Produto / descrição") }}
+    {{ sugerido("marca", "Marca") }}
+    <div>
+      <label for="quantidade">Quantidade</label>
+      <input type="text" inputmode="decimal" id="quantidade" name="quantidade">
+    </div>
+    <div>
+      <label for="unitario" title="Digite o total ou o unitário: o outro é calculado">Unitário (R$)</label>
+      <input type="text" inputmode="decimal" id="unitario">
+    </div>
+    <div>
+      <label for="valor_total">Valor total (R$)</label>
+      <input type="text" inputmode="decimal" id="valor_total" name="valor_total">
+    </div>
+    <div>
+      <label for="observacao">Observações</label>
+      <input type="text" id="observacao" name="observacao">
+    </div>
+    <button type="submit" class="btn-acao btn-salvar" id="btn-salvar">Lançar</button>
+    <button type="button" class="btn-acao" id="btn-cancelar" hidden>Cancelar</button>
+  </div>
+  <div class="erro-lancar" id="erro" role="alert"></div>
+</form>
+
+<div class="aviso-data" id="aviso" role="status"></div>
+
+<div class="blocos" id="blocos" data-pendentes="{{ qtd_pendentes }}">
+  <script type="application/json" id="sugestoes-json">{{ sugestoes | tojson }}</script>
+  <div>
+    <h3>{% if pendentes %}Entregas pendentes, de todos os meses{% else %}Compras de {{ nomes_meses[mes - 1] }}/{{ ano }}{% endif %}</h3>
+    {% if compras %}
+    <table class="grade">
+      <thead><tr><th>COMPRA</th><th>ENTREGA</th><th>POSTO</th><th>FORNECEDOR</th><th>PRODUTO</th><th>MARCA</th><th>QTD.</th><th>UNITÁRIO (R$)</th><th>TOTAL (R$)</th><th>OBSERVAÇÕES</th><th></th></tr></thead>
+      <tbody>
+        {% for c in compras %}
+        <tr>
+          <td class="data-col" data-id="{{ c.id_lubrificante_compra }}" data-data="{{ c.data_compra.isoformat() }}" data-nome="{{ c.nome_filial }}, {{ c.produto }}">
+            <button type="button" class="seta-dia" data-mover="-1" title="Voltar um dia" aria-label="Voltar um dia">↑</button>
+            <span title="Lançado por {{ c.nome_usuario or '—' }}">{{ c.data_compra.strftime('%d/%m/%Y') }}</span>
+            <button type="button" class="seta-dia" data-mover="1" title="Avançar um dia" aria-label="Avançar um dia" {% if c.data_compra >= hoje %}disabled{% endif %}>↓</button>
+          </td>
+          <td style="text-align:center">{% if c.pendente %}<button type="button" class="pendente" title="Clique para informar a entrega">{{ 'Prevista ' ~ c.data_entrega.strftime('%d/%m/%Y') if c.data_entrega else 'Pendente' }}</button>{% else %}{{ c.data_entrega.strftime('%d/%m/%Y') }}{% endif %}</td>
+          <td><span class="numero">{{ c.cod_filial }}</span>{{ c.nome_filial }}</td>
+          <td class="forn-col" title="{{ c.fornecedor or '' }}">{{ c.fornecedor or '' }}</td>
+          <td class="produto-col" title="{{ c.produto }}">{{ c.produto }}</td>
+          <td>{{ c.marca or '' }}</td>
+          <td class="valor">{{ qtd(c.quantidade) }}</td>
+          <td class="num">{{ br(c.valor_unitario) }}</td>
+          <td class="valor">{{ br(c.valor_total) }}</td>
+          <td class="obs-col" title="{{ c.observacao or '' }}">{{ c.observacao or '' }}</td>
+          <td class="acoes-linha">
+            <button type="button" class="btn-linha editar" data-id_compra="{{ c.id_lubrificante_compra }}" data-data_compra="{{ c.data_compra.isoformat() }}"
+                    data-data_entrega="{{ c.data_entrega.isoformat() if c.data_entrega else '' }}" data-cod_filial="{{ c.cod_filial }}"
+                    data-fornecedor="{{ c.fornecedor or '' }}" data-produto="{{ c.produto }}" data-marca="{{ c.marca or '' }}"
+                    data-quantidade="{{ qtd(c.quantidade) }}" data-valor_total="{{ br(c.valor_total) }}" data-observacao="{{ c.observacao or '' }}">Editar</button>
+            <form method="post" action="{{ url_for('suprimentos.excluir_compra_lubrificante', id_compra=c.id_lubrificante_compra) }}"
+                  onsubmit="return confirmarEnvio(this, 'Excluir esta compra?')">
+              <input type="hidden" name="ano" value="{{ ano }}"><input type="hidden" name="mes" value="{{ mes }}">
+              <input type="hidden" name="filial" value="{{ filial or '' }}"><input type="hidden" name="pendentes" value="{{ '1' if pendentes }}">
+              <button type="submit" class="btn-linha excluir">Excluir</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr><td colspan="6">TOTAL ({{ compras | length }})</td><td class="valor">{{ qtd(total_quantidade) }}</td><td></td><td class="valor">{{ br(total_valor) }}</td><td colspan="2"></td></tr></tfoot>
+    </table>
+    {% else %}
+    <p style="color:#666">{{ 'Nenhuma entrega pendente' if pendentes else 'Nenhuma compra lançada no mês' }}{{ ' para este posto' if filial }}.</p>
+    {% endif %}
+  </div>
+
+  {% if resumo %}
+  <div>
+    <h3>Resumo por posto</h3>
+    <table class="grade">
+      <thead><tr><th>POSTO</th><th>QTD.</th><th>TOTAL (R$)</th><th>LANÇAMENTOS</th><th>A ENTREGAR</th></tr></thead>
+      <tbody>
+        {% for p in resumo %}
+        <tr {% if p.cod_filial == filial %}class="escolhido"{% endif %}>
+          <td><a class="posto" href="{{ url_for('suprimentos.compras_lubrificantes', ano=ano, mes=mes, filial=none if p.cod_filial == filial else p.cod_filial, pendentes='1' if pendentes else none) }}"><span class="numero">{{ p.cod_filial }}</span>{{ p.nome_filial }}</a></td>
+          <td class="valor">{{ qtd(p.quantidade) }}</td><td class="valor">{{ br(p.valor) }}</td>
+          <td class="num">{{ p.linhas }}</td><td class="num">{{ p.pendentes or '' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr><td>TOTAL</td><td class="valor">{{ qtd(total.quantidade) }}</td><td class="valor">{{ br(total.valor) }}</td>
+        <td class="valor">{{ total.linhas }}</td><td class="valor">{{ total.pendentes or '' }}</td></tr></tfoot>
+    </table>
+  </div>
+  {% endif %}
+</div>
+
+<div class="cad-fundo" id="cad" hidden>
+  <div class="cad-caixa" role="dialog" aria-modal="true" aria-labelledby="cad-titulo">
+    <button type="button" class="cad-fechar" id="cad-fechar" aria-label="Fechar">✕</button>
+    <h3 id="cad-titulo"></h3>
+    <div class="aviso-data" id="cad-aviso" role="status"></div>
+    <table class="grade"><thead><tr><th>NOME</th><th>COMPRAS</th><th></th></tr></thead><tbody id="cad-linhas"></tbody></table>
+  </div>
+</div>
+
+<script>
+// mexer no mês é sair da lista de pendentes, que é de todos os meses
+function sairDosPendentes(f) { document.getElementById("pendentes").checked = false; f.submit(); }
+
+(function () {
+  const $ = id => document.getElementById(id);
+  const form = $("form-compra"), HOJE = $("data_compra").max;
+  const URL_SALVAR = "{{ url_for('suprimentos.salvar_compra_lubrificante') }}";
+  const URL_DATA = "{{ url_for('suprimentos.mudar_data_compra_lubrificante', id_compra=0) }}";
+  const MES_TELA = "{{ '' if pendentes else '%04d-%02d' | format(ano, mes) }}";
+  const dataBR = iso => iso.split("-").reverse().join("/");
+  const br = n => n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  // Mesma regra de _valor_br (servidor). Inválido → NaN; vazio → null.
+  function paraNumero(texto) {
+    let t = String(texto || "").replace(/\s|R\$/g, "");
+    if (!t) return null;
+    if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+    else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "");
+    return /^\d{1,10}(\.\d*)?$/.test(t) ? parseFloat(t) : NaN;
+  }
+  function somarDias(iso, dias) {
+    const [a, m, d] = iso.split("-").map(Number);
+    const x = new Date(a, m - 1, d + dias);
+    return x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
+  }
+
+  // ---- datas do lançamento
+  function ajustarSetas() {
+    form.querySelector('[data-campo="data_compra"][data-dias="1"]').disabled = $("data_compra").value >= HOJE;
+  }
+  $("data_compra").addEventListener("change", ajustarSetas);
+  form.querySelectorAll("[data-dias]").forEach(b => b.addEventListener("click", () => {
+    const campo = $(b.dataset.campo);
+    // entrega em branco: a primeira seta põe hoje
+    const iso = campo.value ? somarDias(campo.value, Number(b.dataset.dias)) : HOJE;
+    if (campo.max && iso > campo.max) return;
+    campo.value = iso;
+    ajustarSetas();
+  }));
+
+  // ---- total × unitário: vale o que foi digitado, o outro é calculado.
+  // Só o total é gravado.
+  let digitado = "valor_total";
+  function calcular() {
+    const q = paraNumero($("quantidade").value), outro = digitado === "unitario" ? "valor_total" : "unitario";
+    const v = paraNumero($(digitado).value);
+    if (!q || !v) { if (digitado === "unitario" || !v) $(outro).value = ""; return; }
+    $(outro).value = br(digitado === "unitario" ? Math.round(v * q * 100) / 100 : v / q);
+  }
+  ["valor_total", "unitario"].forEach(id => {
+    $(id).addEventListener("input", () => { digitado = id; calcular(); });
+    $(id).addEventListener("blur", () => { const n = paraNumero($(id).value); if (n) $(id).value = br(n); });
+  });
+  $("quantidade").addEventListener("input", calcular);
+
+  // ---- fornecedor, produto e marca: a lista aparece ao digitar (só o que casa)
+  // ou na setinha ▾ (inteira). Em cada nome, Alterar e Excluir mexem no cadastro.
+  let SUGESTOES = JSON.parse($("sugestoes-json").textContent);
+  const URL_CADASTRO = "{{ url_for('suprimentos.alterar_cadastro_lubrificante', id_cadastro=0) }}";
+  const semAcento = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim().replace(/\s+/g, " ");
+  const seguro = t => { const d = document.createElement("div"); d.textContent = t; return d.innerHTML; };
+  const compras = n => n === 1 ? "1 compra" : n + " compras";
+  const fecharListas = [];
+
+  async function mexerCadastro(id, dados) {
+    try {
+      return await (await fetch(URL_CADASTRO.replace(/0$/, id), { method: "POST", body: new URLSearchParams(dados) })).json();
+    } catch (e) { return { ok: false, erro: "Não foi possível gravar. Confira a conexão." }; }
+  }
+  function botao(texto, classe, acao) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = texto;
+    b.className = classe;
+    b.addEventListener("click", e => { e.stopPropagation(); acao(); });
+    return b;
+  }
+
+  // Alterar e excluir: usados na setinha ▾ e na telinha dos ícones. `tipo` é o id
+  // do campo; `redesenhar` refaz a lista de quem chamou.
+  function recado(texto, falhou) {
+    const alvo = $("cad").hidden ? $("aviso") : $("cad-aviso");
+    alvo.textContent = texto;
+    alvo.classList.toggle("falhou", !!falhou);
+  }
+  function pecasDeEdicao(tipo, o, redesenhar) {
+    const caixaNome = document.createElement("input"), erro = document.createElement("span");
+    let ocupado = false;
+    caixaNome.type = "text";
+    caixaNome.maxLength = 120;
+    caixaNome.value = o.nome;
+    caixaNome.setAttribute("aria-label", "Nome novo");
+    erro.className = "erro-item";
+    async function gravar(juntar) {
+      const novo = caixaNome.value.trim().replace(/\s+/g, " ");
+      if (!novo) { erro.textContent = "Informe o nome"; return; }
+      if (novo === o.nome) { redesenhar(); return; }
+      const j = await mexerCadastro(o.id, juntar ? { nome: novo, juntar: "1" } : { nome: novo });
+      if (j.existente) {
+        if (await confirmarGlobal("Já existe <b>" + seguro(j.existente) + "</b>. Juntar os dois? " +
+            (j.usos ? "Passa para ele o que está em " + compras(j.usos) + " com o nome <b>" + seguro(o.nome) + "</b>. " : "") +
+            "Não dá para separar depois.")) await gravar(true);
+        return;
+      }
+      if (!j.ok) { erro.textContent = j.erro; return; }
+      if (semAcento($(tipo).value) === semAcento(o.nome)) $(tipo).value = j.nome;   // o que está no lançamento
+      recado("“" + o.nome + "” agora é “" + j.nome + "”" + (j.usos ? ", em " + compras(j.usos) : "") + ".");
+      await relerQuadros();
+      redesenhar();
+    }
+    const umaVez = async () => { if (ocupado) return; ocupado = true; await gravar(); ocupado = false; };
+    caixaNome.addEventListener("keydown", e => {
+      e.stopPropagation();
+      if (e.key === "Enter") { e.preventDefault(); umaVez(); }   // não lança a compra
+      if (e.key === "Escape") redesenhar();
+    });
+    return { caixa: caixaNome, erro: erro, salvar: botao("Salvar", "btn-linha", umaVez),
+             cancelar: botao("Cancelar", "btn-linha", redesenhar),
+             focar: () => { caixaNome.focus(); caixaNome.select(); } };
+  }
+  async function excluirNome(tipo, o, redesenhar) {
+    if (!await confirmarGlobal("Excluir <b>" + seguro(o.nome) + "</b> do cadastro?")) return;
+    const j = await mexerCadastro(o.id, { excluir: "1" });
+    recado(j.ok ? "“" + o.nome + "” foi excluído." : j.erro, !j.ok);
+    await relerQuadros();
+    redesenhar();
+  }
+
+  // ---- telinha dos três ícones
+  let tipoCad = null, iconeCad = null;
+  function desenharCadastro() {
+    const itens = SUGESTOES[tipoCad];
+    $("cad-linhas").replaceChildren(...itens.map(o => {
+      const tr = document.createElement("tr"), [n, q, a] = [0, 1, 2].map(() => tr.appendChild(document.createElement("td")));
+      n.textContent = o.nome;
+      q.textContent = o.usos || "";
+      q.style.textAlign = "center";
+      const ex = botao("Excluir", "btn-linha excluir", () => excluirNome(tipoCad, o, desenharCadastro));
+      ex.disabled = o.usos > 0;
+      if (o.usos) ex.title = "Tem compra lançada: não pode ser excluído";
+      a.append(botao("Alterar", "btn-linha", () => {
+        const p = pecasDeEdicao(tipoCad, o, desenharCadastro);
+        n.replaceChildren(p.caixa, p.erro);
+        a.replaceChildren(p.salvar, " ", p.cancelar);
+        p.focar();
+      }), " ", ex);
+      return tr;
+    }));
+    if (!itens.length) {
+      const td = $("cad-linhas").insertRow().insertCell();
+      td.colSpan = 3;
+      td.style.color = "#777";
+      td.textContent = "Nada cadastrado ainda. Os nomes entram aqui ao lançar compras.";
+    }
+  }
+  function fecharCadastro() { $("cad").hidden = true; if (iconeCad) iconeCad.focus(); }
+  document.querySelectorAll(".icone-cad").forEach(b => b.addEventListener("click", () => {
+    tipoCad = b.dataset.cadastro;
+    iconeCad = b;
+    $("cad-titulo").textContent = b.dataset.titulo;
+    $("cad").hidden = false;
+    recado("");
+    desenharCadastro();
+    $("cad-fechar").focus();
+  }));
+  $("cad-fechar").addEventListener("click", fecharCadastro);
+  $("cad").addEventListener("mousedown", e => { if (e.target === $("cad")) fecharCadastro(); });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && !$("cad").hidden && $("modalConfirmacaoGlobal").style.display !== "flex") fecharCadastro();
+  });
+
+  form.querySelectorAll("[data-sugere]").forEach(campo => {
+    const lista = $("sug-" + campo.id), caixa = campo.closest(".campo-forn");
+    let ativa = -1, completa = false;
+    const fechar = () => { lista.hidden = true; ativa = -1; campo.setAttribute("aria-expanded", "false"); };
+    const escolher = nome => { campo.value = nome; fechar(); };
+    fecharListas.push(alvo => { if (!caixa.contains(alvo)) fechar(); });
+
+    function achar() {
+      const todos = SUGESTOES[campo.id], busca = semAcento(campo.value);
+      if (completa) return todos;
+      if (!busca) return [];
+      const comeca = todos.filter(o => semAcento(o.nome).startsWith(busca));
+      return comeca.concat(todos.filter(o => !comeca.includes(o) && semAcento(o.nome).includes(" " + busca))).slice(0, 8);
+    }
+    function mostrar() {
+      const achados = achar();
+      ativa = -1;
+      if (!achados.length && !completa) { fechar(); return; }
+      lista.replaceChildren(...achados.map(linha));
+      if (!achados.length) {
+        const li = document.createElement("li");
+        li.className = "vazia";
+        li.textContent = "Nada cadastrado ainda. Digite o nome e lance a compra.";
+        lista.append(li);
+      }
+      lista.hidden = false;
+      campo.setAttribute("aria-expanded", "true");
+    }
+    function linha(o) {
+      const li = document.createElement("li"), nome = document.createElement("span");
+      li.setAttribute("role", "option");
+      li.dataset.nome = o.nome;
+      nome.className = "nome";
+      nome.textContent = o.nome;
+      li.append(nome, botao("Alterar", "", () => editarNome(li, o)));
+      if (!o.usos) li.append(botao("Excluir", "excluir", () => excluirNome(campo.id, o, mostrar)));
+      li.addEventListener("click", () => { if (!li.querySelector("input")) { escolher(o.nome); campo.focus(); } });
+      return li;
+    }
+    function editarNome(li, o) {
+      const p = pecasDeEdicao(campo.id, o, mostrar);
+      li.replaceChildren(p.caixa, p.salvar, p.cancelar, p.erro);
+      p.focar();
+    }
+
+    caixa.querySelector(".abrir-lista").addEventListener("click", () => {
+      if (!lista.hidden && completa) { fechar(); return; }
+      completa = true;
+      mostrar();
+      campo.focus();
+    });
+    campo.addEventListener("input", () => { completa = false; mostrar(); });
+    campo.addEventListener("keydown", e => {
+      if (e.key === "Tab") { fechar(); return; }
+      if (lista.hidden) {
+        if (e.key === "ArrowDown") { e.preventDefault(); completa = true; mostrar(); }
+        return;
+      }
+      const itens = Array.from(lista.querySelectorAll("li[data-nome]"));
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && itens.length) {
+        e.preventDefault();
+        ativa = (ativa + (e.key === "ArrowDown" ? 1 : ativa < 0 ? 0 : -1) + itens.length) % itens.length;
+        itens.forEach((li, i) => li.classList.toggle("ativa", i === ativa));
+        itens[ativa].scrollIntoView({ block: "nearest" });
+      } else if (e.key === "Enter") {
+        e.preventDefault();   // com a lista aberta, Enter não lança a compra
+        escolher(ativa >= 0 ? itens[ativa].dataset.nome : campo.value);
+      } else if (e.key === "Escape") fechar();
+    });
+  });
+  // clique fora fecha — menos no modal de confirmação, que faz parte da conversa
+  document.addEventListener("mousedown", e => {
+    if (e.target.closest(".campo-forn, .lancar, .blocos, .filtro")) fecharListas.forEach(f => f(e.target));
+  });
+
+  // ---- quadros relidos sem recarregar a página
+  function avisar(texto, falhou) {
+    $("aviso").textContent = texto;
+    $("aviso").classList.toggle("falhou", !!falhou);
+  }
+  async function relerQuadros() {
+    try {
+      const pagina = new DOMParser().parseFromString(await (await fetch(location.href)).text(), "text/html");
+      $("blocos").replaceWith(document.adoptNode(pagina.getElementById("blocos")));
+      SUGESTOES = JSON.parse($("sugestoes-json").textContent);
+      $("qtd-pendentes").textContent = $("blocos").dataset.pendentes;
+      marcarEditando();
+    } catch (e) { avisar("Não foi possível atualizar a lista. Recarregue a página.", true); }
+  }
+  function marcarEditando() {
+    document.querySelectorAll("tr.editando").forEach(t => t.classList.remove("editando"));
+    const id = $("id_compra").value, b = id && document.querySelector('.editar[data-id_compra="' + id + '"]');
+    if (b) b.closest("tr").classList.add("editando");
+  }
+
+  // ---- lançar e editar
+  function limparErro() {
+    $("erro").textContent = "";
+    form.querySelectorAll(".erro").forEach(e => e.classList.remove("erro"));
+  }
+  // data, entrega, posto e fornecedor ficam: a mesma compra costuma ter vários produtos
+  function proximoProduto() {
+    ["id_compra", "produto", "marca", "quantidade", "valor_total", "unitario", "observacao"].forEach(id => { $(id).value = ""; });
+    digitado = "valor_total";
+    $("titulo-lancar").textContent = "Lançar compra";
+    $("btn-salvar").textContent = "Lançar";
+    $("btn-cancelar").hidden = true;
+    limparErro();
+    marcarEditando();
+  }
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    if ($("btn-salvar").disabled) return;   // clique duplo não grava duas vezes
+    limparErro();
+    avisar("");
+    const unit = paraNumero($("unitario").value);
+    if (digitado === "unitario" && Number.isNaN(unit)) {
+      $("erro").textContent = "Confira o valor unitário: não é um número válido.";
+      $("unitario").classList.add("erro");
+      $("unitario").focus();
+      return;
+    }
+    $("btn-salvar").disabled = true;
+    try {
+      const dados = new FormData(form);
+      let j = await (await fetch(URL_SALVAR, { method: "POST", body: dados })).json();
+      if (j.novos) {
+        const nomes = j.novos.map(n => n.rotulo + ": <b>" + seguro(n.nome) + "</b>").join("<br>");
+        if (!await confirmarGlobal("Ainda não existe no cadastro:<br>" + nomes + "<br><br>Quer incluir?")) {
+          $("erro").textContent = "Nada foi gravado. Corrija ou escolha um nome da lista.";
+          j.novos.forEach(n => $(n.campo).classList.add("erro"));
+          $(j.novos[0].campo).focus();
+          $("btn-salvar").disabled = false;
+          return;
+        }
+        j.novos.forEach(n => dados.set("incluir_" + n.campo, n.nome));
+        j = await (await fetch(URL_SALVAR, { method: "POST", body: dados })).json();
+      }
+      if (j.ok) {
+        const editou = $("id_compra").value, iso = $("data_compra").value;
+        avisar((editou ? "Compra alterada." : "Compra lançada.") +
+               (MES_TELA && iso.slice(0, 7) !== MES_TELA ? " É de " + dataBR(iso) + " e está na lista daquele mês." : ""));
+        proximoProduto();
+        await relerQuadros();
+        $("produto").focus();
+      } else {
+        $("erro").textContent = j.erro;
+        if (j.campo) { $(j.campo).classList.add("erro"); $(j.campo).focus(); }
+      }
+    } catch (err) {
+      $("erro").textContent = "Não foi possível gravar. Confira a conexão e veja na lista se a compra entrou antes de tentar de novo.";
+    }
+    $("btn-salvar").disabled = false;
+  });
+  function editar(b, foco) {
+    limparErro();
+    Object.keys(b.dataset).forEach(k => { $(k).value = b.dataset[k]; });
+    digitado = "valor_total";
+    calcular();
+    ajustarSetas();
+    marcarEditando();
+    $("titulo-lancar").textContent = "Editar compra";
+    $("btn-salvar").textContent = "Salvar";
+    $("btn-cancelar").hidden = false;
+    form.scrollIntoView({ block: "center" });
+    $(foco || "produto").focus();
+  }
+  $("btn-cancelar").addEventListener("click", () => { form.reset(); proximoProduto(); ajustarSetas(); });
+
+  // ---- setinhas da data no grid: vários cliques viram uma gravação só
+  const mudancas = new Map();
+  let relogio = null, gravando = false;
+  const mandarData = (id, iso, extra) => fetch(URL_DATA.replace("/0/", "/" + id + "/"),
+    Object.assign({ method: "POST", body: new URLSearchParams({ data: iso }) }, extra));
+  function moverData(b) {
+    if (gravando) return;
+    const td = b.closest("td"), iso = somarDias(td.dataset.data, Number(b.dataset.mover));
+    if (iso > HOJE) return;
+    td.dataset.data = iso;
+    td.classList.add("mudando");
+    td.querySelector("span").textContent = dataBR(iso);
+    td.querySelector('[data-mover="1"]').disabled = iso >= HOJE;
+    mudancas.set(td.dataset.id, { iso: iso, nome: td.dataset.nome });
+    clearTimeout(relogio);
+    relogio = setTimeout(gravarDatas, 900);
+  }
+  async function gravarDatas() {
+    gravando = true;
+    const recados = [];
+    let falhou = false;
+    for (const [id, m] of Array.from(mudancas)) {
+      mudancas.delete(id);
+      let j;
+      try { j = await (await mandarData(id, m.iso)).json(); }
+      catch (e) { j = { ok: false, erro: "não foi possível gravar a data. Confira a conexão." }; }
+      if (!j.ok) { falhou = true; recados.push(m.nome + ": " + j.erro); continue; }
+      if (MES_TELA && m.iso.slice(0, 7) !== MES_TELA) recados.push(m.nome + " passou para " + dataBR(m.iso) + " e está na lista daquele mês.");
+      if ($("id_compra").value === id) { $("data_compra").value = m.iso; ajustarSetas(); }
+    }
+    avisar(recados.join(" "), falhou);
+    await relerQuadros();
+    gravando = false;
+  }
+  window.addEventListener("pagehide", () => {
+    clearTimeout(relogio);
+    mudancas.forEach((m, id) => mandarData(id, m.iso, { keepalive: true }));
+    mudancas.clear();
+  });
+
+  // no document porque os quadros são trocados a cada gravação
+  document.addEventListener("click", e => {
+    const seta = e.target.closest("[data-mover]"), b = e.target.closest(".editar"), p = e.target.closest(".pendente");
+    if (seta) moverData(seta);
+    if (b) editar(b);
+    if (p) editar(p.closest("tr").querySelector(".editar"), "data_entrega");
+  });
+  ajustarSetas();
+})();
+</script>
+{% endblock %}
