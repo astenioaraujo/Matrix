@@ -4,7 +4,9 @@
 {% include "components/nav.html" %}
 {% include "moda/_estilo.html" %}
 
-{% macro link(a, m) %}{{ url_for('vendas.moda_faturamento', ano=a, mes=m, filial=filial or None) }}{% endmacro %}
+{% macro link(a, m) %}{{ url_for('vendas.moda_faturamento', ano=a, mes=m, filial=filiais_sel or None) }}{% endmacro %}
+{# Com uma filial só, a coluna Filial das notas não diz nada. #}
+{% set uma_filial = filiais_sel|length == 1 %}
 {% macro pct(v) %}{% if v is none %}<span class="cinza">—</span>{% else %}{{ fmt(v, 1) }}%{% endif %}{% endmacro %}
 {% macro val(v) %}{% if v %}{{ fmt(v) }}{% else %}<span class="cinza">—</span>{% endif %}{% endmacro %}
 
@@ -40,25 +42,18 @@
   <div class="pagina-subtitulo">{{ nome_empresa }}</div>
   {% include "eletropostos/_flash.html" %}
 
-  <form method="get" class="filtros">
+  <form method="get" class="filtros" autocomplete="off">
     <div>
       <label>Mês</label>
-      <select name="mes">{% for m in range(1, 13) %}<option value="{{ m }}" {% if m == mes %}selected{% endif %}>{{ meses[m] }}</option>{% endfor %}</select>
+      <select name="mes" onchange="this.form.submit()">{% for m in range(1, 13) %}<option value="{{ m }}" {% if m == mes %}selected{% endif %}>{{ meses[m] }}</option>{% endfor %}</select>
     </div>
     <div>
       <label>Ano</label>
-      <input type="number" name="ano" value="{{ ano }}" style="width:90px">
+      <select name="ano" onchange="this.form.submit()">{% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}</select>
     </div>
     {% if filiais|length > 1 %}
-    <div>
-      <label>Filial</label>
-      <select name="filial">
-        <option value="">Todas</option>
-        {% for f in filiais %}<option value="{{ f.cod_filial }}" {% if f.cod_filial == filial %}selected{% endif %}>{{ f.cod_filial }} · {{ f.nome_filial }}</option>{% endfor %}
-      </select>
-    </div>
+    {% with ff_filiais = filiais, ff_sel = filiais_sel, ff_rotulo = "Filial" %}{% include "components/filtro_filiais.html" %}{% endwith %}
     {% endif %}
-    <button class="btn btn-primario" type="submit">Filtrar</button>
     {% if pode_importar %}<a class="btn" href="{{ url_for('vendas.moda_faturamento_importar') }}">Importar faturamento</a>{% endif %}
   </form>
 
@@ -71,7 +66,7 @@
   </div>
 
   {% if not notas %}
-  <div class="aviso aviso-amarelo">Nenhum faturamento importado em {{ nome_mes }}/{{ ano }}{% if filial %} nesta filial{% endif %}.</div>
+  <div class="aviso aviso-amarelo">Nenhum faturamento importado em {{ nome_mes }}/{{ ano }}{% if filiais_sel %} {{ "nesta filial" if uma_filial else "nestas filiais" }}{% endif %}.</div>
   {% else %}
 
   {# Visual do quadro de combustíveis; conteúdo do antigo "Serviço × Produto".
@@ -133,12 +128,12 @@
   <div class="bloco">
     <div class="bloco-titulo">Notas fiscais <span class="nota">(clique na nota para ver os itens)</span></div>
     <table class="grade">
-      <tr><th>Nota</th><th class="esq">Emissão</th>{% if not filial %}<th class="esq">Filial</th>{% endif %}<th class="esq">Cliente</th><th class="esq">Classificação</th><th>Itens</th><th>Peças</th><th>Valor (R$)</th></tr>
+      <tr><th>Nota</th><th class="esq">Emissão</th>{% if not uma_filial %}<th class="esq">Filial</th>{% endif %}<th class="esq">Cliente</th><th class="esq">Classificação</th><th>Itens</th><th>Peças</th><th>Valor (R$)</th></tr>
       {% for n in notas %}
       <tr class="clicavel" onclick="alternarNota('{{ n.cod_filial }}-{{ n.nota }}')">
         <td>{{ n.nota }}</td>
         <td class="esq">{{ n.emissao.strftime('%d/%m/%Y') }}</td>
-        {% if not filial %}<td class="esq">{{ nomes_filiais.get(n.cod_filial, n.cod_filial) }}</td>{% endif %}
+        {% if not uma_filial %}<td class="esq">{{ nomes_filiais.get(n.cod_filial, n.cod_filial) }}</td>{% endif %}
         <td class="esq">{{ n.cliente }}</td>
         <td class="esq">{{ n.classificacoes }}</td>
         <td>{{ n.itens|length }}</td><td>{{ fmt(n.pecas, 0) }}</td><td>{{ fmt(n.valor) }}</td>
@@ -146,13 +141,13 @@
       {% for i in n.itens %}
       <tr class="item nota-{{ n.cod_filial }}-{{ n.nota }}" style="display:none">
         <td></td>
-        <td class="esq" colspan="{{ 3 if not filial else 2 }}">{{ i.produto }}</td>
+        <td class="esq" colspan="{{ 3 if not uma_filial else 2 }}">{{ i.produto }}</td>
         <td class="esq">R$ {{ fmt(i.valor_unitario) }} / peça</td>
         <td></td><td>{{ fmt(i.quantidade, 0) }}</td><td>{{ fmt(i.valor_total) }}</td>
       </tr>
       {% endfor %}
       {% endfor %}
-      <tr class="total"><td></td><td class="esq" colspan="{{ 4 if not filial else 3 }}">TOTAL — {{ notas|length }} notas</td><td>{{ total.itens }}</td><td>{{ fmt(total.pecas, 0) }}</td><td>{{ fmt(total.valor) }}</td></tr>
+      <tr class="total"><td></td><td class="esq" colspan="{{ 4 if not uma_filial else 3 }}">TOTAL — {{ notas|length }} notas</td><td>{{ total.itens }}</td><td>{{ fmt(total.pecas, 0) }}</td><td>{{ fmt(total.valor) }}</td></tr>
     </table>
   </div>
   {% endif %}

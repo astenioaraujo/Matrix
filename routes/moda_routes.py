@@ -338,14 +338,14 @@ def moda_faturamento_importar():
 # =========================
 # CONSULTAR FATURAMENTO
 # =========================
-def _meses_com_faturamento(cur, cod_empresa, filial):
+def _meses_com_faturamento(cur, cod_empresa, filiais):
     cur.execute(f"""
         SELECT DISTINCT EXTRACT(YEAR FROM emissao)::int AS ano,
                         EXTRACT(MONTH FROM emissao)::int AS mes
         FROM moda_faturamento_itens
-        WHERE cod_empresa = %s {"AND cod_filial = %s" if filial else ""}
+        WHERE cod_empresa = %s {"AND cod_filial = ANY(%s)" if filiais else ""}
         ORDER BY 1, 2
-    """, (cod_empresa, filial) if filial else (cod_empresa,))
+    """, (cod_empresa, filiais) if filiais else (cod_empresa,))
     return [(r["ano"], r["mes"]) for r in cur.fetchall()]
 
 
@@ -376,7 +376,8 @@ def _fechar(acc, total_valor):
 @permissao_obrigatoria("VENDAS", "CONSULTAR_MODA_FATURAMENTO", redirecionar_para="vendas.menu_moda")
 def moda_faturamento():
     cod_empresa = _cod_empresa()
-    filial = request.args.get("filial", type=int)
+    # `filial` repetido na URL = várias filiais; nenhuma = todas.
+    filiais_pedidas = set(request.args.getlist("filial", type=int))
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -387,16 +388,17 @@ def moda_faturamento():
         """, (cod_empresa,))
         com_dados = {int(r["cod_filial"]) for r in cur.fetchall()}
         filiais = [f for f in filiais_todas if f["cod_filial"] in com_dados]
-        if filial not in com_dados:
-            filial = None
+        filiais_sel = sorted(filiais_pedidas & com_dados)
 
-        meses = _meses_com_faturamento(cur, cod_empresa, filial)
+        meses = _meses_com_faturamento(cur, cod_empresa, filiais_sel)
         ano = request.args.get("ano", type=int)
         mes = request.args.get("mes", type=int)
         if not ano or not mes or not (1 <= mes <= 12):
             ano, mes = meses[-1] if meses else (date.today().year, date.today().month)
         anteriores = [m for m in meses if m < (ano, mes)]
         seguintes = [m for m in meses if m > (ano, mes)]
+        anos = sorted({a for a, _ in _meses_com_faturamento(cur, cod_empresa, [])}
+                      | {ano, date.today().year})
 
         cur.execute(f"""
             SELECT cod_filial, nota, cliente, produto, quantidade, valor_unitario,
@@ -404,10 +406,10 @@ def moda_faturamento():
             FROM moda_faturamento_itens
             WHERE cod_empresa = %s
               AND emissao BETWEEN %s AND %s
-              {"AND cod_filial = %s" if filial else ""}
+              {"AND cod_filial = ANY(%s)" if filiais_sel else ""}
             ORDER BY emissao, nota, linha_arquivo
         """, (cod_empresa, date(ano, mes, 1), date(ano, mes, calendar.monthrange(ano, mes)[1]))
-             + ((filial,) if filial else ()))
+             + ((filiais_sel,) if filiais_sel else ()))
         itens = cur.fetchall()
 
         # Nome do quadro-resumo: o nome fantasia, como no quadro de combustíveis.
@@ -505,7 +507,8 @@ def moda_faturamento():
         ano=ano, mes=mes, nome_mes=MESES[mes], meses=MESES,
         anterior=anteriores[-1] if anteriores else None,
         seguinte=seguintes[0] if seguintes else None,
-        filiais=filiais, filial=filial, nomes_filiais=nomes_filiais,
+        anos=anos,
+        filiais=filiais, filiais_sel=filiais_sel, nomes_filiais=nomes_filiais,
         tipos=tipos,
         resumo=resumo,
         importado_em=importado_em,

@@ -41,16 +41,17 @@
   }
 
   .tabela-wrap {
-    overflow-x: auto;
+    display: inline-block;
+    min-width: 100%;
+    box-sizing: border-box;
     border: 1px solid #d9d9d9;
     border-radius: 8px;
     background: #fff;
   }
 
   table {
-    width: 100%;
     border-collapse: collapse;
-    min-width: 980px;
+    min-width: 100%;
   }
 
   th, td {
@@ -166,6 +167,7 @@
         <th class="col-cnpj">CNPJ</th>
         <th class="col-lanc">Lanç.</th>
         <th class="col-ativo">Ativo</th>
+        {% if mostrar_industria %}<th class="col-ativo" title="Entra no Resultado da Indústria">Indústria</th>{% endif %}
         <th class="col-acoes">Ações</th>
       </tr>
     </thead>
@@ -199,6 +201,13 @@
         <td class="col-ativo">
             <input type="checkbox" name="ativo" {% if filial.ativo %}checked{% endif %}>
         </td>
+
+        {% if mostrar_industria %}
+        <td class="col-ativo">
+            <input type="hidden" name="tem_industria" value="1">
+            <input type="checkbox" name="industria" {% if filial.industria %}checked{% endif %}>
+        </td>
+        {% endif %}
 
         <td class="col-acoes">
             <button type="submit" class="btn-salvar">Salvar</button>

@@ -28,6 +28,7 @@ from routes.pdv_routes import pdv_bp
 from routes.classes_routes import classes_bp
 from routes.logistica_routes import logistica_bp
 from routes.suprimentos_routes import suprimentos_bp
+from routes.industria_routes import industria_bp
 
 
 def formatar_numero_br(valor):
@@ -117,6 +118,7 @@ app.register_blueprint(pdv_bp)
 app.register_blueprint(classes_bp)
 app.register_blueprint(logistica_bp)
 app.register_blueprint(suprimentos_bp)
+app.register_blueprint(industria_bp)
 from routes.log_uso_routes import log_uso_bp
 app.register_blueprint(log_uso_bp)
 

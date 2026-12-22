@@ -27,6 +27,7 @@ def selecionar_sistema():
         pode_vendas = True
         pode_logistica = True
         pode_suprimentos = True
+        pode_industria = True
         pode_configuracoes = True
         pode_compliance = True
         pode_vistorias = True
@@ -45,6 +46,7 @@ def selecionar_sistema():
         pode_vendas = usuario_tem_permissao(id_usuario, cod_empresa, "VENDAS", "MENU")
         pode_logistica = usuario_tem_permissao(id_usuario, cod_empresa, "LOGISTICA", "MENU")
         pode_suprimentos = usuario_tem_permissao(id_usuario, cod_empresa, "SUPRIMENTOS", "MENU")
+        pode_industria = usuario_tem_permissao(id_usuario, cod_empresa, "INDUSTRIA", "MENU")
         pode_configuracoes = usuario_tem_permissao(id_usuario, cod_empresa, "CONFIGURACOES", "MENU")
         pode_compliance = usuario_tem_permissao(id_usuario, cod_empresa, "COMPLIANCE", "MENU")
         pode_vistorias = usuario_tem_permissao(id_usuario, cod_empresa, "VISTORIAS", "MENU")
@@ -73,6 +75,7 @@ def selecionar_sistema():
         pode_vendas=pode_vendas,
         pode_logistica=pode_logistica,
         pode_suprimentos=pode_suprimentos,
+        pode_industria=pode_industria,
         pode_compliance=pode_compliance,
         pode_vistorias=pode_vistorias,
         pode_rh=pode_rh,

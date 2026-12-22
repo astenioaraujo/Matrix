@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+{% include "eletropostos/_estilo.html" %}
+
+{% macro link(p) %}{{ url_for('industria.resultado', ano=p[0], mes=p[1]) }}{% endmacro %}
+
+{% macro tabela(titulos, linhas, qtds=none) %}
+  <table class="resultado">
+    <tr>
+      <th rowspan="2">{{ periodo }}</th>
+      {% for t in titulos %}<th colspan="2" class="filial inicio">{{ t }}</th>{% endfor %}
+      <th colspan="2" class="filial inicio">TOTAL</th>
+    </tr>
+    <tr>{% for _ in range(titulos|length + 1) %}<th class="inicio">Valor (R$)</th><th>Por peça (R$)</th>{% endfor %}</tr>
+    {% if qtds %}
+    <tr class="linha-pecas"><td>Peças faturadas</td>{% for q in qtds %}<td colspan="2" class="inicio{% if loop.last %} total{% endif %}">{{ fmt(q, 0) }}</td>{% endfor %}</tr>
+    {% endif %}
+    {% for l in linhas %}
+    <tr {% if loop.last %}class="final"{% endif %}>
+      <td>{{ l.nome }}</td>
+      {% for c in l.celulas %}
+      <td class="inicio{% if loop.last %} total{% endif %}{% if c.valor < 0 %} negativo{% endif %}">{{ fmt(c.valor) }}</td>
+      <td class="{% if loop.last %}total{% endif %}{% if c.valor < 0 %} negativo{% endif %}">{{ fmt(c.por_peca) }}</td>
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </table>
+{% endmacro %}
+
+<style>
+  .btn-mes-nav { width: 38px; height: 38px; box-sizing: border-box; border: 1px solid #c7c7c7; border-radius: 9px; background: #c8e6c9; color: #111;
+                 font-size: 18px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+  table.resultado { border-collapse: collapse; background: #fff; font-size: 18px; margin-top: 20px; }
+  table.resultado th, table.resultado td { border: 1px solid #ddd; padding: 10px 18px; text-align: right; white-space: nowrap; }
+  table.resultado th { background: #e4edd6; font-size: 14px; }
+  table.resultado th:first-child, table.resultado td:first-child { text-align: left; }
+  table.resultado th.filial { text-align: center; font-size: 16px; }
+  table.resultado .inicio { border-left: 3px solid #2c2c2c; }
+  table.resultado td.total { font-weight: 700; background: #faf7dd; }
+  table.resultado .negativo { color: #c62828; }
+  /* Quantidade, não dinheiro: centralizada, menor e em azul claro. */
+  table.resultado tr.linha-pecas td { font-size: 15px; color: #4a90c2; }
+  table.resultado tr.linha-pecas td:not(:first-child) { text-align: center; }
+  table.resultado tr.final td { font-weight: 800; background: #faf7dd; border-top: 2px solid #444; }
+  .fm { position: relative; }
+  .fm-botao { padding: 6px 8px; border: 1px solid #bbb; border-radius: 6px; background: #fff; color: #111; font-size: 14px;
+              font-family: inherit; cursor: pointer; min-width: 120px; text-align: left; display: flex; justify-content: space-between; gap: 10px; }
+  .fm-caixa { display: none; position: absolute; top: 100%; left: 0; z-index: 700; margin-top: 4px; background: #fff;
+              border: 1px solid #bbb; border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.18); padding: 8px 12px; }
+  .fm-caixa.aberta { display: block; }
+  .filtros .fm-caixa label { display: flex; gap: 8px; align-items: center; font-size: 14px; color: #111; padding: 4px 0;
+                             margin: 0; white-space: nowrap; cursor: pointer; }
+  .filtros .fm-caixa label.fm-todos { border-bottom: 1px solid #eee; margin-bottom: 3px; }
+  .pecas { margin-top: 18px; font-size: 17px; }
+</style>
+
+<div class="card" style="width:max-content;min-width:100%;box-sizing:border-box">
+  <div class="pagina-titulo">🏭 Resultado da Indústria</div>
+  <div class="pagina-subtitulo">{{ nome_empresa }}</div>
+  {% include "eletropostos/_flash.html" %}
+
+  <form method="get" class="filtros" autocomplete="off">
+    <a class="btn-mes-nav" title="{{ 'Mês anterior' if meses|length == 1 else 'Mesmos meses do ano anterior' }}" href="{{ link(anterior) }}">←</a>
+    <div class="fm" id="fm">
+      <label>Meses</label>
+      <button type="button" class="fm-botao" id="fm-botao"><span>{% if meses|length == 12 %}Todos{% elif meses|length == 1 %}{{ nomes_meses[meses[0] - 1] }}{% else %}{{ meses|length }} meses{% endif %}</span> ▾</button>
+      <div class="fm-caixa" id="fm-caixa">
+        <label class="fm-todos"><input type="checkbox" id="fm-todos" {% if meses|length == 12 %}checked{% endif %}> Selecionar todos</label>
+        {% for nome in nomes_meses %}
+        <label><input type="checkbox" class="fm-mes" name="mes" value="{{ loop.index }}" {% if loop.index in meses %}checked{% endif %}> {{ nome }}</label>
+        {% endfor %}
+      </div>
+    </div>
+    <div>
+      <label>Ano</label>
+      <select name="ano" onchange="this.form.submit()">{% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}</select>
+    </div>
+    <a class="btn-mes-nav" title="{{ 'Mês seguinte' if meses|length == 1 else 'Mesmos meses do ano seguinte' }}" href="{{ link(seguinte) }}">→</a>
+  </form>
+
+  {% if not filiais %}<div class="aviso aviso-amarelo">Nenhuma filial marcada como Indústria. Marque em Configurações → Filiais.</div>{% else %}
+  {% if sem_dados %}<div class="aviso aviso-amarelo">Nada importado em {{ periodo }}.</div>{% endif %}
+  {% if falta_faturamento %}<div class="aviso aviso-amarelo">Sem faturamento da indústria em {{ falta_faturamento }}/{{ ano }}: só os custos entram na conta, e o resultado fica menor do que é.</div>{% endif %}
+  {% if falta_caixa %}<div class="aviso aviso-amarelo">Sem fluxo de caixa importado em {{ falta_caixa }}/{{ ano }}: só o faturamento entra na conta, e o resultado fica maior do que é.</div>{% endif %}
+  {% endif %}
+
+  <div class="pecas">Peças faturadas: <strong>{{ fmt(pecas, 0) }}</strong></div>
+  {% set titulos_filiais = namespace(itens=[]) %}
+  {% for f in filiais %}{% set titulos_filiais.itens = titulos_filiais.itens + [f.cod_filial ~ ' · ' ~ f.nome_filial] %}{% endfor %}
+  {{ tabela(titulos_filiais.itens, linhas) }}
+  <div class="nota">Só a indústria{% if filiais %} ({% for f in filiais %}{{ f.nome_filial }}{% if not loop.last %} + {% endif %}{% endfor %}){% endif %}, sem as lojas.<br>
+    Faturamento e peças: Vendas → Moda. Custos: fluxo de caixa. Por peça: dividido pelas peças da indústria inteira, em todas as colunas.
+    {% if dividendos %}<br>Antecipação de dividendos do período (R$ {{ fmt(dividendos) }}) fica fora da conta.{% endif %}</div>
+
+  {% if por_tipo %}
+  <div class="bloco">
+    <div class="bloco-titulo" style="color:#3f6212">Por tipo de venda <span class="nota">(rateio experimental)</span></div>
+    {% if por_tipo.produto_sem_rateio %}<div class="aviso aviso-amarelo">Só houve facção no período: o custo do produto (R$ {{ fmt(por_tipo.produto_sem_rateio) }}) ficou fora deste quadro.</div>{% endif %}
+    {{ tabela(por_tipo.titulos, por_tipo.linhas, por_tipo.pecas) }}
+    <div class="nota">Custo do produto: dividido entre Private Label e Produto Próprio, na proporção das peças; a facção não tem.<br>
+      Despesas e saídas não operacionais: divididas entre todos, na proporção das peças.<br>
+      Por peça: dividido pelas peças do próprio tipo.</div>
+  </div>
+  {% endif %}
+</div>
+
+<script>
+// Meses em caixinhas: filtra sozinho pouco depois do último clique, para dar
+// tempo de marcar vários, e recarrega com a caixa aberta. Pelo menos um mês
+// fica marcado; desmarcar "Selecionar todos" deixa só o mês de antes.
+(function () {
+  const fm = document.getElementById('fm'), caixa = document.getElementById('fm-caixa');
+  const todos = document.getElementById('fm-todos'), meses = [...document.querySelectorAll('.fm-mes')];
+  const ABERTA = 'industria-meses-aberta', ULTIMO = 'industria-ultimo-mes';
+  let espera;
+  if (sessionStorage.getItem(ABERTA)) { caixa.classList.add('aberta'); sessionStorage.removeItem(ABERTA); }
+  const marcados = () => meses.filter(m => m.checked);
+  if (marcados().length === 1) sessionStorage.setItem(ULTIMO, marcados()[0].value);
+  const aplicar = () => {
+    clearTimeout(espera);
+    espera = setTimeout(() => { sessionStorage.setItem(ABERTA, '1'); fm.closest('form').submit(); }, 700);
+  };
+  document.getElementById('fm-botao').addEventListener('click', () => caixa.classList.toggle('aberta'));
+  todos.addEventListener('change', () => {
+    const fica = sessionStorage.getItem(ULTIMO) || '1';
+    meses.forEach(m => { m.checked = todos.checked || m.value === fica; });
+    aplicar();
+  });
+  meses.forEach(m => m.addEventListener('change', () => {
+    if (!marcados().length) { m.checked = true; return; }
+    todos.checked = marcados().length === meses.length;
+    aplicar();
+  }));
+  document.addEventListener('click', ev => { if (!fm.contains(ev.target)) caixa.classList.remove('aberta'); });
+})();
+</script>
+{% endblock %}

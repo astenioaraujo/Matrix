@@ -100,6 +100,7 @@
   .btn-pdv { background: #0f9d58; }
   .btn-logistica { background: #0e7490; }
   .btn-suprimentos { background: #9d174d; }
+  .btn-industria { background: #3f6212; }
 
   @media (max-width: 700px) {
     .pagina-wrap {
@@ -213,6 +214,13 @@
         <a class="btn-sistema btn-suprimentos" href="{{ url_for('suprimentos.menu_suprimentos') }}">
           <div class="btn-icone">📦</div>
           <div>Suprimentos</div>
+        </a>
+      {% endif %}
+
+      {% if pode_industria %}
+        <a class="btn-sistema btn-industria" href="{{ url_for('industria.menu_industria') }}">
+          <div class="btn-icone">🏭</div>
+          <div>Indústria</div>
         </a>
       {% endif %}
 

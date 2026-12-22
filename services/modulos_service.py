@@ -24,6 +24,8 @@ MODULOS_SISTEMA = [
      "cor": "#0e7490", "endpoint": "logistica.menu_logistica", "blueprints": ["logistica"]},
     {"chave": "suprimentos", "sigla": "SUP", "sistema": "SUPRIMENTOS", "nome": "Suprimentos", "icone": "📦",
      "cor": "#9d174d", "endpoint": "suprimentos.menu_suprimentos", "blueprints": ["suprimentos"]},
+    {"chave": "industria", "sigla": "IND", "sistema": "INDUSTRIA", "nome": "Indústria", "icone": "🏭",
+     "cor": "#3f6212", "endpoint": "industria.menu_industria", "blueprints": ["industria"]},
     {"chave": "compliance", "sigla": "COM", "sistema": "COMPLIANCE", "nome": "Compliance", "icone": "🛡️",
      "cor": "#4b5563", "endpoint": "compliance.menu_compliance", "blueprints": ["compliance"]},
     {"chave": "vistorias", "sigla": "VIS", "sistema": "VISTORIAS", "nome": "Vistorias", "icone": "📝",

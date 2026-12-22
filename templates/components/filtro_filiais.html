@@ -1,0 +1,51 @@
+{# Filtro de filiais em caixinhas, dentro de um <form class="filtros"> GET.
+   Defina ff_filiais (cod_filial, nome_filial), ff_sel (lista de códigos; vazia
+   = todas) e ff_rotulo. Manda `filial` repetido na URL. Um por página. #}
+<style>
+  .ff { position: relative; }
+  .ff-botao { padding: 6px 8px; border: 1px solid #bbb; border-radius: 6px; background: #fff; color: #111; font-size: 14px;
+              font-family: inherit; cursor: pointer; min-width: 170px; text-align: left; display: flex; justify-content: space-between; gap: 10px; }
+  .ff-caixa { display: none; position: absolute; top: 100%; left: 0; z-index: 700; margin-top: 4px; background: #fff;
+              border: 1px solid #bbb; border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.18); padding: 8px 12px; }
+  .ff-caixa.aberta { display: block; }
+  .filtros .ff-caixa label { display: flex; gap: 8px; align-items: center; font-size: 14px; color: #111; padding: 5px 0;
+                             margin: 0; white-space: nowrap; cursor: pointer; }
+  .filtros .ff-caixa label.ff-todas { border-bottom: 1px solid #eee; margin-bottom: 3px; }
+</style>
+    <div class="ff" id="ff">
+      <label>{{ ff_rotulo }}</label>
+      <button type="button" class="ff-botao" id="ff-botao">
+        <span>{% for f in ff_filiais if f.cod_filial in ff_sel %}{{ f.cod_filial }} · {{ f.nome_filial }}{% if not loop.last %}, {% endif %}{% else %}Todas{% endfor %}</span> ▾
+      </button>
+      <div class="ff-caixa" id="ff-caixa">
+        <label class="ff-todas"><input type="checkbox" id="ff-todas" {% if not ff_sel %}checked{% endif %}> Todas</label>
+        {% for f in ff_filiais %}
+        <label><input type="checkbox" class="ff-filial" name="filial" value="{{ f.cod_filial }}" {% if f.cod_filial in ff_sel %}checked{% endif %}> {{ f.cod_filial }} · {{ f.nome_filial }}</label>
+        {% endfor %}
+      </div>
+    </div>
+<script>
+  // Cada clique já filtra. "Todas" = sem filtro; marcar uma
+  // desmarca "Todas", e desmarcar a última volta a "Todas". A página recarrega
+  // com a caixa aberta, para marcar a próxima; clicar fora fecha.
+  (function () {
+    const ff = document.getElementById('ff');
+    if (!ff) return;
+    const caixa = document.getElementById('ff-caixa'), todas = document.getElementById('ff-todas');
+    const filiais = [...document.querySelectorAll('.ff-filial')];
+    const CHAVE = 'filtro-filiais-aberto:' + location.pathname;
+    if (sessionStorage.getItem(CHAVE)) { caixa.classList.add('aberta'); sessionStorage.removeItem(CHAVE); }
+    const aplicar = () => { sessionStorage.setItem(CHAVE, '1'); ff.closest('form').submit(); };
+    document.getElementById('ff-botao').addEventListener('click', () => caixa.classList.toggle('aberta'));
+    todas.addEventListener('change', () => {
+      if (!todas.checked) { todas.checked = true; return; }   // desmarca-se marcando uma filial
+      filiais.forEach(c => { c.checked = false; });
+      aplicar();
+    });
+    filiais.forEach(c => c.addEventListener('change', () => {
+      todas.checked = !filiais.some(x => x.checked);
+      aplicar();
+    }));
+    document.addEventListener('click', ev => { if (!ff.contains(ev.target)) caixa.classList.remove('aberta'); });
+  })();
+</script>

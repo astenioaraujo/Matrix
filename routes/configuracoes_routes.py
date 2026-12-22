@@ -2,6 +2,8 @@ from flask import Blueprint, render_template, session, redirect, url_for, reques
 import psycopg2
 from psycopg2.extras import RealDictCursor
 
+from services.vendas_ramos_service import ramos_da_empresa
+
 configuracoes_bp = Blueprint("configuracoes", __name__, url_prefix="/configuracoes")
 
 
@@ -47,6 +49,7 @@ def config_filiais():
                 f.nome_filial_importacao,
                 f.cnpj,
                 f.ativo,
+                f.industria,
                 COUNT(l.id_lancamento) AS qt_lancamentos
             FROM filiais f
             LEFT JOIN lancamentos l
@@ -58,7 +61,8 @@ def config_filiais():
                 f.nome_filial,
                 f.nome_filial_importacao,
                 f.cnpj,
-                f.ativo
+                f.ativo,
+                f.industria
             ORDER BY f.cod_filial
         """, (cod_empresa,))
         filiais = cur.fetchall()
@@ -71,6 +75,7 @@ def config_filiais():
         nome_empresa=session.get("nome_empresa", ""),
         cod_empresa=cod_empresa,
         filiais=filiais,
+        mostrar_industria=ramos_da_empresa(cod_empresa)["moda"],
         url_voltar=url_for("configuracoes.menu_configuracoes"),
         texto_voltar="← Voltar"
     )
@@ -136,6 +141,9 @@ def config_filiais_salvar():
     nome_filial_importacao = (request.form.get("nome_filial_importacao") or "").strip()
     cnpj = (request.form.get("cnpj") or "").strip()
     ativo = request.form.get("ativo") == "on"
+    # Só a empresa de moda tem a coluna na tela; sem ela, fica como está.
+    industria = (request.form.get("industria") == "on"
+                 if "tem_industria" in request.form else None)
 
     if cnpj:
         digitos = "".join(ch for ch in cnpj if ch.isdigit())
@@ -159,7 +167,8 @@ def config_filiais_salvar():
                 nome_filial = %s,
                 nome_filial_importacao = %s,
                 cnpj = %s,
-                ativo = %s
+                ativo = %s,
+                industria = COALESCE(%s, industria)
             WHERE cod_empresa = %s
               AND cod_filial = %s
         """, (
@@ -168,6 +177,7 @@ def config_filiais_salvar():
             nome_filial_importacao if nome_filial_importacao else None,
             cnpj or None,
             ativo,
+            industria,
             cod_empresa,
             cod_filial_original
         ))
