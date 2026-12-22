@@ -9,7 +9,8 @@
 <style>
   @page { size: A4 portrait; margin: 8mm; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  body { margin: 0; background: #e9ecef; font-family: Arial, Helvetica, sans-serif; font-size: 10px; color: #111; }
+  body { margin: 0; background: #e9ecef; }
+  body, .folha { font-family: Arial, Helvetica, sans-serif; font-size: 10px; line-height: normal; color: #111; }
   .impressora { position: fixed; top: 12px; right: 16px; width: 42px; height: 42px; border: 1px solid #b0bec5; border-radius: 10px;
                 background: #fff; font-size: 22px; line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.18); z-index: 5; }
   .impressora:hover { background: #e8f5e9; }
@@ -17,20 +18,20 @@
   .faixa { height: 11mm; display: flex; align-items: center; justify-content: center; margin-bottom: 2.5mm;
            font-size: 24px; font-weight: 900; letter-spacing: 1px; color: #c8102e;
            background: linear-gradient(115deg, #fff 1.5%, #0b7a3b 1.5% 23%, #fff 23% 24.5%, #0b7a3b 24.5% 30%, #f1f3f2 30% 70%, #0b7a3b 70% 75.5%, #fff 75.5% 77%, #0b7a3b 77% 98.5%, #fff 98.5%); }
-  .cab { display: grid; grid-template-columns: 44mm 1fr 62mm; gap: 3mm; align-items: stretch; margin-bottom: 2.5mm; }
-  .logos { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.5mm; }
-  .logos img { max-width: 42mm; object-fit: contain; }
-  .logos .emp { max-height: 24mm; } .logos .tra { max-height: 13mm; }
+  .cab { display: grid; grid-template-columns: 69mm 1fr 50mm; gap: 2.5mm; align-items: stretch; margin-bottom: 2.5mm; }
+  .logos { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1mm; }
+  .logos img { max-width: 69mm; object-fit: contain; }
+  .logos .emp { max-height: 22mm; } .logos .tra { width: 69mm; max-height: 26mm; margin: -2.5mm 0 -2mm; }
   .logos .nome { font-size: 15px; font-weight: 900; color: #0b5c2e; text-align: center; }
   table { border-collapse: collapse; width: 100%; }
-  .dados th { background: #0b7a3b; color: #fff; text-align: left; width: 27mm; font-size: 10px; }
+  .dados th { background: #0b7a3b; color: #fff; text-align: left; width: 25mm; font-size: 9.5px; }
   .dados td { background: #eaf4ee; font-size: 11px; }
   .dados th, .dados td { border: 1px solid #b7d3c2; padding: 3px 6px; height: 5.4mm; }
   .dados tr.frete td { background: #fdf0c4; font-weight: 700; }
   .resumo { align-self: start; }
   .resumo th, .resumo tfoot td { background: #07512a; color: #fff; }
   .resumo th { padding: 4px 6px; font-size: 10px; }
-  .resumo td { border: 1px solid #b7d3c2; padding: 3px 6px; background: #eaf4ee; }
+  .resumo td { border: 1px solid #b7d3c2; padding: 3px 4px; font-size: 9.5px; background: #eaf4ee; }
   .resumo tfoot td { font-weight: 800; }
   .n { text-align: right; white-space: nowrap; }
   .tit { background: #07512a; color: #fff; font-weight: 800; text-align: center; padding: 4px; font-size: 11px; }
@@ -43,20 +44,39 @@
   .obs { margin-top: 1.5mm; color: #333; }
   .selo { color: #c62828; border: 2px solid #c62828; border-radius: 5px; padding: 2px 6px; font-weight: 800; }
   .rod { display: flex; justify-content: space-between; align-items: center; margin-top: 2mm; font-size: 8.5px; color: #666; }
+  .acoes { width: 194mm; margin: 5mm auto 0; display: flex; gap: 10px; justify-content: center; align-items: center; }
+  .acoes.embaixo { margin: -3mm auto 9mm; justify-content: flex-end; }
+  .btn-img { padding: 9px 16px; border: 1px solid #0b7a3b; border-radius: 8px; background: #0b7a3b; color: #fff;
+             font-weight: 700; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .btn-img.claro { background: #fff; color: #0b7a3b; }
+  .btn-img:disabled { opacity: .55; cursor: wait; }
+  .sem-transp { flex: 1; font-size: 12px; font-weight: 700; color: #b00020; }
+  .aviso { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: none; padding: 11px 18px;
+           border-radius: 10px; background: #1b5e20; color: #fff; font-size: 14px; font-weight: 700; z-index: 6; }
+  .aviso.erro { background: #b00020; }
   @media print {
     body { background: #fff; }
-    .impressora { display: none; }
-    .folha { width: auto; margin: 0 0 5mm; padding: 0 0 4mm; border-bottom: 1px dashed #999; }
-    .folha:last-child { border-bottom: none; margin-bottom: 0; }
+    .impressora, .acoes, .aviso { display: none !important; }
+    .folha { width: auto; margin: 0 0 3mm; padding: 0 0 2mm; border-bottom: 1px dashed #999; }
+    .folha:last-of-type { border-bottom: none; margin-bottom: 0; }
   }
 </style>
 </head>
 <body>
 {# só mostra na tela; quem quiser papel ou PDF clica na impressorinha #}
-{% if folhas %}<button type="button" class="impressora" title="Imprimir ou salvar em PDF" aria-label="Imprimir ou salvar em PDF" onclick="window.print()">🖨</button>{% endif %}
+{% if folhas %}
+<button type="button" class="impressora" title="Imprimir ou salvar em PDF" aria-label="Imprimir ou salvar em PDF" onclick="window.print()">🖨</button>
+{% if folhas | length > 1 %}
+<div class="acoes">
+  <button type="button" class="btn-img" onclick="copiarTodos(this)" title="Todos os carregamentos juntos, numa imagem comprida">📋 Copiar todos (uma imagem só)</button>
+  <button type="button" class="btn-img claro" onclick="baixarTodos(this)" title="Um arquivo de imagem para cada carregamento">⬇ Baixar todos (uma imagem cada)</button>
+</div>
+{% endif %}
+{% endif %}
+<div class="aviso" id="aviso" role="status"></div>
 
 {% for c in folhas %}
-<section class="folha">
+<section class="folha" data-nome="Carregamento {{ c.numero }}{{ ' - ' ~ c.motorista if c.motorista }}">
   {% if faixa %}<div class="faixa">{{ faixa }}</div>{% endif %}
   <div class="cab">
     <div class="logos">
@@ -114,9 +134,108 @@
     {% if c.situacao != 'FECHADO' %}<span class="selo">CARREGAMENTO ABERTO — NÃO FECHADO</span>{% endif %}
   </div>
 </section>
+<div class="acoes embaixo">
+  {% if not c.transportadora %}<span class="sem-transp">⚠ Sem transportadora: o logo dela não aparece. Marque em Montar Carregamentos → Selecionar Transportadora.</span>{% endif %}
+  <button type="button" class="btn-img" onclick="copiarUm(this)">📋 Copiar imagem</button>
+</div>
 {% else %}
 <p style="text-align:center;font-size:15px">Nenhum carregamento encontrado.</p>
 {% endfor %}
 
+{% if folhas %}
+<script>
+// Folha → imagem PNG sem biblioteca: a folha e o CSS desta página vão para dentro
+// de um SVG (foreignObject), que é desenhado num canvas com o dobro do tamanho.
+// Os logos entram embutidos (data:), senão o navegador bloqueia a cópia.
+const ESCALA = 2, ALTURA_MAXIMA = 16000;      // limite de altura de canvas dos navegadores
+const folhas = [...document.querySelectorAll(".folha")];
+const logos = {};
+
+function embutir(url) {
+  return logos[url] ||= fetch(url).then(r => { if (!r.ok) throw 0; return r.blob(); })
+    .then(b => new Promise((ok, falha) => {
+      const l = new FileReader(); l.onload = () => ok(l.result); l.onerror = falha; l.readAsDataURL(b);
+    })).catch(() => { delete logos[url]; return null; });
+}
+
+async function desenhar(folha) {
+  const l = folha.offsetWidth, a = folha.offsetHeight;
+  const copia = folha.cloneNode(true);
+  copia.style.margin = "0";
+  copia.style.width = l + "px";
+  await Promise.all([...copia.querySelectorAll("img")].map(async i => {
+    const dados = await embutir(i.src);
+    if (dados) i.src = dados; else i.remove();
+  }));
+  const caixa = document.createElement("div");
+  caixa.append(document.querySelector("style").cloneNode(true), copia);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${l}" height="${a}"><foreignObject width="100%" height="100%">`
+    + new XMLSerializer().serializeToString(caixa) + "</foreignObject></svg>";
+  const img = new Image();
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  await img.decode();
+  return { img, l, a };
+}
+
+async function gerarImagem(quais) {
+  const partes = [];
+  for (const f of quais) partes.push(await desenhar(f));
+  const vao = 14, larg = Math.max(...partes.map(p => p.l));
+  const alt = partes.reduce((t, p) => t + p.a, 0) + vao * (partes.length - 1);
+  const esc = Math.min(ESCALA, ALTURA_MAXIMA / alt);
+  const tela = document.createElement("canvas");
+  tela.width = Math.round(larg * esc); tela.height = Math.round(alt * esc);
+  const ctx = tela.getContext("2d");
+  ctx.fillStyle = partes.length > 1 ? "#e9ecef" : "#fff";
+  ctx.fillRect(0, 0, tela.width, tela.height);
+  ctx.scale(esc, esc);
+  let y = 0;
+  for (const p of partes) { ctx.drawImage(p.img, 0, y, p.l, p.a); y += p.a + vao; }
+  return new Promise((ok, falha) => tela.toBlob(b => b ? ok(b) : falha(new Error("imagem vazia")), "image/png"));
+}
+
+let timerAviso = null;
+function avisar(texto, erro) {
+  const el = document.getElementById("aviso");
+  el.textContent = texto; el.className = "aviso" + (erro ? " erro" : ""); el.style.display = "block";
+  clearTimeout(timerAviso); timerAviso = setTimeout(() => { el.style.display = "none"; }, erro ? 7000 : 3000);
+}
+
+async function copiar(botao, quais, pronto) {
+  botao.disabled = true;
+  try {
+    if (!navigator.clipboard || !window.ClipboardItem) throw new Error("sem área de transferência");
+    // a promessa vai dentro do ClipboardItem: a cópia vale pelo clique, mesmo demorando
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": gerarImagem(quais) })]);
+    avisar(pronto);
+  } catch (e) {
+    avisar("Não consegui copiar a imagem neste navegador. Tente pelo Google Chrome.", true);
+  } finally { botao.disabled = false; }
+}
+
+function copiarUm(botao) {
+  const folha = botao.closest(".acoes").previousElementSibling;
+  copiar(botao, [folha], folha.dataset.nome + " copiado — é só colar.");
+}
+function copiarTodos(botao) { copiar(botao, folhas, folhas.length + " carregamentos copiados numa imagem — é só colar."); }
+
+// a área de transferência só guarda uma imagem por vez: para tê-las separadas, baixa
+async function baixarTodos(botao) {
+  botao.disabled = true;
+  try {
+    for (const f of folhas) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(await gerarImagem([f]));
+      a.download = f.dataset.nome.replace(/[\\/:*?"<>|]/g, " ") + ".png";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      await new Promise(ok => setTimeout(ok, 300));   // o navegador descarta downloads colados
+    }
+    avisar(folhas.length + " imagens baixadas.");
+  } catch (e) { avisar("Não consegui gerar as imagens.", true); }
+  finally { botao.disabled = false; }
+}
+</script>
+{% endif %}
 </body>
 </html>
