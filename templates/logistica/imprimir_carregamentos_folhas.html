@@ -2,6 +2,8 @@
 {# Página própria (não estende base.html): só as folhas, no modelo da planilha
    do Jefferson. A4 em pé; cada folha não se parte entre páginas. #}
 {% macro litros(v) %}{{ '{:,.0f}'.format(v).replace(',', '.') }}{% endmacro %}
+{# símbolo de copiar: duas folhas, uma por trás da outra #}
+{% macro ico_copiar() %}<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>{% endmacro %}
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
@@ -48,6 +50,8 @@
   .acoes.embaixo { margin: -3mm auto 9mm; justify-content: flex-end; }
   .btn-img { padding: 9px 16px; border: 1px solid #0b7a3b; border-radius: 8px; background: #0b7a3b; color: #fff;
              font-weight: 700; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .btn-img { display: inline-flex; align-items: center; gap: 8px; }
+  .btn-img .ico { width: 18px; height: 18px; flex: none; }
   .btn-img.claro { background: #fff; color: #0b7a3b; }
   .btn-img:disabled { opacity: .55; cursor: wait; }
   .aviso { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: none; padding: 11px 18px;
@@ -67,8 +71,8 @@
 <button type="button" class="impressora" title="Imprimir ou salvar em PDF" aria-label="Imprimir ou salvar em PDF" onclick="window.print()">🖨</button>
 {% if folhas | length > 1 %}
 <div class="acoes">
-  <button type="button" class="btn-img" onclick="copiarTodos(this)" title="Todos os carregamentos juntos, numa imagem comprida">📋 Copiar todos (uma imagem só)</button>
-  <button type="button" class="btn-img claro" onclick="baixarTodos(this)" title="Um arquivo de imagem para cada viagem (motorista, carreta e cavalo)">⬇ Baixar todos (uma imagem por viagem)</button>
+  <button type="button" class="btn-img" onclick="copiarTodos(this)" title="Todos os carregamentos juntos, numa imagem comprida">{{ ico_copiar() }}<span>Copiar todos (uma imagem só)</span></button>
+  <button type="button" class="btn-img claro" onclick="copiarProxima(this)" title="Cada clique copia uma viagem: cole e clique de novo para a próxima">{{ ico_copiar() }}<span>Copiar todos individualmente</span></button>
 </div>
 {% endif %}
 {% endif %}
@@ -136,7 +140,7 @@
   </div>
 </section>
 <div class="acoes embaixo">
-  <button type="button" class="btn-img" onclick="copiarUm(this)">📋 Copiar imagem desta viagem</button>
+  <button type="button" class="btn-img" onclick="copiarUm(this)">{{ ico_copiar() }}<span>Copiar imagem desta viagem</span></button>
 </div>
 {% else %}
 <p style="text-align:center;font-size:15px">Nenhum carregamento encontrado.</p>
@@ -198,7 +202,7 @@ let timerAviso = null;
 function avisar(texto, erro) {
   const el = document.getElementById("aviso");
   el.textContent = texto; el.className = "aviso" + (erro ? " erro" : ""); el.style.display = "block";
-  clearTimeout(timerAviso); timerAviso = setTimeout(() => { el.style.display = "none"; }, erro ? 7000 : 3000);
+  clearTimeout(timerAviso); timerAviso = setTimeout(() => { el.style.display = "none"; }, erro ? 7000 : 5000);
 }
 
 async function copiar(botao, quais, pronto) {
@@ -208,6 +212,7 @@ async function copiar(botao, quais, pronto) {
     // a promessa vai dentro do ClipboardItem: a cópia vale pelo clique, mesmo demorando
     await navigator.clipboard.write([new ClipboardItem({ "image/png": gerarImagem(quais) })]);
     avisar(pronto);
+    return true;
   } catch (e) {
     avisar("Não consegui copiar a imagem neste navegador. Tente pelo Google Chrome.", true);
   } finally { botao.disabled = false; }
@@ -219,21 +224,17 @@ function copiarUm(botao) {
 }
 function copiarTodos(botao) { copiar(botao, folhas, folhas.length + " carregamentos copiados numa imagem — é só colar."); }
 
-// a área de transferência só guarda uma imagem por vez: para tê-las separadas, baixa
-async function baixarTodos(botao) {
-  botao.disabled = true;
-  try {
-    for (const f of folhas) {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(await gerarImagem([f]));
-      a.download = f.dataset.nome.replace(/[\\/:*?"<>|]/g, " ") + ".png";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-      await new Promise(ok => setTimeout(ok, 300));   // o navegador descarta downloads colados
-    }
-    avisar(folhas.length + " imagens baixadas.");
-  } catch (e) { avisar("Não consegui gerar as imagens.", true); }
-  finally { botao.disabled = false; }
+// A área de transferência só guarda uma imagem por vez: cada clique copia uma
+// viagem e o botão passa a oferecer a seguinte. Só avança se a cópia deu certo.
+let proxima = 0;
+async function copiarProxima(botao) {
+  const n = proxima, total = folhas.length, ultima = n + 1 === total;
+  const ok = await copiar(botao, [folhas[n]], `${n + 1} de ${total}: ${folhas[n].dataset.nome} copiado. `
+    + (ultima ? "Cole; essa foi a última." : "Cole e clique de novo para a próxima."));
+  if (!ok) return;
+  proxima = ultima ? 0 : n + 1;
+  botao.querySelector("span").textContent = ultima ? "Copiar todos individualmente"
+    : `Copiar a próxima (${proxima + 1} de ${total})`;
 }
 </script>
 {% endif %}
