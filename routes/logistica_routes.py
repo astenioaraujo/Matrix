@@ -766,7 +766,8 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, volta
         cabecalho, itens = None, []
         if id_carregamento:
             cur.execute("""
-                SELECT c.*, t.nome AS transportadora_nome, t.cnpj AS transportadora_cnpj
+                SELECT c.*, t.nome AS transportadora_nome, t.cnpj AS transportadora_cnpj,
+                       t.logo AS transportadora_logo
                 FROM logistica_carregamentos c
                 LEFT JOIN logistica_transportadoras t ON t.id_transportadora = c.id_transportadora
                 WHERE c.id_carregamento = %s AND c.cod_empresa = %s
@@ -776,6 +777,8 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, volta
                 flash("Carregamento não encontrado.", "error")
                 return redirect(url_for("logistica.acompanhar_carregamentos" if somente_leitura
                                         else "logistica.carregamentos"))
+            if cabecalho["transportadora_logo"]:
+                cabecalho["transportadora_logo"] = storage_url(cabecalho["transportadora_logo"], bucket=BUCKET_LOGOS)
             itens = _itens_do_carregamento(cur, id_carregamento)
             if cabecalho.get("fechado_em"):
                 cabecalho["fechado_em_br"] = _utc_para_br(cabecalho["fechado_em"]).strftime("%d/%m/%Y às %H:%M")

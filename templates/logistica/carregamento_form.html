@@ -190,6 +190,7 @@
                      -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .fi-topo { display: flex; justify-content: space-between; align-items: flex-end;
              border-bottom: 3px solid #0e7490; padding-bottom: 6px; margin-bottom: 10px; }
+  .fi-logo { max-height: 52px; max-width: 200px; object-fit: contain; }
   .fi-titulo { font-size: 22px; font-weight: 800; color: #0e7490; }
   .fi-empresa { font-size: 13px; font-weight: 700; }
   .fi-rascunho { color: #c62828; font-weight: 800; font-size: 13px; border: 2px solid #c62828;
@@ -757,7 +758,9 @@ function montarResumo(porPosto, totQtd, totValor) {
 let NUMERO_CARREGAMENTO = {{ (cab.numero if cab and cab.numero else none) | tojson }};
 const NOME_EMPRESA = {{ nome_empresa | tojson }};
 // escolhida na lista de Montar (Selecionar Transportadora); aqui só sai na folha
-const TRANSPORTADORA = {{ ({'nome': cab.transportadora_nome, 'cnpj': cab.transportadora_cnpj} if cab and cab.transportadora_nome else none) | tojson }};
+const TRANSPORTADORA = {{ ({'nome': cab.transportadora_nome, 'cnpj': cab.transportadora_cnpj, 'logo': cab.transportadora_logo} if cab and cab.transportadora_nome else none) | tojson }};
+// já deixa o logo no cache do navegador, para a impressão não esperar por ele
+if (TRANSPORTADORA && TRANSPORTADORA.logo) new Image().src = TRANSPORTADORA.logo;
 const NOME_USUARIO = {{ session.get('nome_usuario', '') | tojson }};
 
 function montarImpressao() {
@@ -816,6 +819,7 @@ function montarImpressao() {
         <div class="fi-empresa">${esc(NOME_EMPRESA)}</div>
       </div>
       ${naoSalvo ? '<div class="fi-rascunho">CARREGAMENTO ABERTO — NÃO FECHADO</div>' : ""}
+      ${TRANSPORTADORA && TRANSPORTADORA.logo ? `<img class="fi-logo" alt="" src="${esc(TRANSPORTADORA.logo)}">` : ""}
     </div>
     <div class="fi-cab">
       <div><span>Distribuidora</span><strong>${esc(dist)}</strong></div>
@@ -854,8 +858,18 @@ function montarImpressao() {
     <div class="fi-rodape">Impresso em ${agora.toLocaleDateString("pt-BR")} às ${agora.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}${NOME_USUARIO ? " por " + esc(NOME_USUARIO) : ""} · MATRIX</div>`;
 }
 
-function imprimirCarregamento() {
+async function imprimirCarregamento() {
   montarImpressao();
+  // imprimir antes de o logo carregar deixaria o lugar em branco; se ele não
+  // vier em 3 s (ou falhar), a folha sai sem ele
+  const logo = document.querySelector("#folha-impressao .fi-logo");
+  if (logo) {
+    const pronto = await Promise.race([
+      logo.decode().then(() => true, () => false),
+      new Promise(ok => setTimeout(() => ok(false), 3000)),
+    ]);
+    if (!pronto) logo.remove();
+  }
   const titulo = document.title;
   // nome sugerido do PDF
   document.title = "Carregamento " + (NUMERO_CARREGAMENTO ? "n" + NUMERO_CARREGAMENTO : "novo") + " - " + dataBR(document.getElementById("data_pedido").value).replace(/\//g, "-");
