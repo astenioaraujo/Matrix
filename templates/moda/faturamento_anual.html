@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+
+{% block content %}
+{% include "components/nav.html" %}
+{% include "moda/_estilo.html" %}
+
+{% macro link_ano(a) %}{{ url_for('vendas.moda_faturamento_anual', ano=a) }}{% endmacro %}
+{# Tudo que se clica abre o Consultar Faturamento já filtrado. #}
+{% macro detalhe(meses, filial=none) %}{{ url_for('vendas.moda_faturamento', ano=ano, mes=meses, filial=filial) }}{% endmacro %}
+
+{# Mesmo desenho do matricial dos postos (Vendas Sintéticas). #}
+<style>
+  .nav-mes { display: flex; align-items: center; gap: 8px; margin: 14px 0 12px; font-size: 16px; font-weight: 800; }
+  .btn-mes-nav { width: 38px; height: 38px; border: 1px solid #c7c7c7; border-radius: 9px; background: #c8e6c9; color: #111;
+                 font-size: 18px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+  a.btn-mes-nav:hover { background: #a5d6a7; }
+  .btn-mes-nav.desligado { opacity: .35; }
+  .bloco-matriz { margin-top: 34px; }
+  .bloco-matriz .bloco-titulo { font-size: 22px; color: #b02a37; margin-bottom: 10px; }
+  table.matriz { border-collapse: collapse; background: #fff; font-size: 14px; }
+  table.matriz th, table.matriz td { border: 1px solid #ddd; padding: 7px 10px; white-space: nowrap; text-align: right; }
+  table.matriz th { background: #dbe8f4; position: sticky; top: 0; z-index: 2; }
+  table.matriz .col-mes { width: 110px; min-width: 110px; box-sizing: border-box; text-align: left; position: sticky; left: 0; z-index: 1; background: #fff; }
+  table.matriz th.col-mes { background: #dbe8f4; z-index: 3; }
+  table.matriz .col-total { width: 150px; min-width: 150px; box-sizing: border-box; font-weight: 700; background: #faf7dd;
+                            border-right: 3px solid #2c2c2c; box-shadow: 2px 0 0 #2c2c2c; }
+  table.matriz .col-filial { width: 140px; min-width: 140px; box-sizing: border-box; }
+  table.matriz a { color: inherit; text-decoration: none; display: block; }
+  table.matriz a:hover { text-decoration: underline; }
+  .numero-filial { font-size: 11px; color: #1f6fb2; display: block; margin-bottom: 2px; }
+  .nome-filial { font-size: 12px; color: #333; display: block; white-space: normal; line-height: 1.2; }
+  .parcial { font-size: 11px; color: #c62828; }
+  table.matriz tfoot td { font-weight: 700; }
+  table.matriz tr.linha-total td { background: #eef3f8; border-top: 4px solid #2c2c2c; padding-top: 10px; }
+  table.matriz tr.linha-med td { background: #f8f3ea; }
+  table.matriz tr.linha-proj td { background: #eef8ea; }
+</style>
+
+{% macro num(v, casas) %}{% if v %}{{ fmt(v, casas) }}{% endif %}{% endmacro %}
+
+{% macro bloco(titulo, grade, casas) %}
+<div class="bloco-matriz">
+  <div class="bloco-titulo">{{ titulo }}</div>
+  <table class="matriz">
+    <thead>
+      <tr>
+        <th class="col-mes">MÊS</th>
+        <th class="col-total">TOTAL</th>
+        {% for f in filiais %}
+        <th class="col-filial"><a title="Ver o ano desta filial" href="{{ detalhe(meses, f.cod_filial) }}"><span class="numero-filial">{{ f.cod_filial }}</span><span class="nome-filial">{{ f.nome_filial }}</span></a></th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for l in grade.linhas %}
+      {% set i = loop.index0 %}
+      <tr>
+        <td class="col-mes">{{ l.periodo }}{% if l.mes == mes_parcial %} <span class="parcial" title="Mês em andamento">(parcial)</span>{% endif %}</td>
+        <td class="col-total" style="background:{{ grade.cores_totais[i] }}"><a href="{{ detalhe([l.mes]) }}">{{ num(l.total, casas) }}</a></td>
+        {% for v in l.valores %}
+        <td class="col-filial" style="background:{{ grade.cores_linhas[i][loop.index0] }}">{% if v %}<a href="{{ detalhe([l.mes], filiais[loop.index0].cod_filial) }}">{{ num(v, casas) }}</a>{% endif %}</td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      {% for classe, l in [('linha-total', grade.linha_total), ('linha-med', grade.linha_med_12m), ('linha-proj', grade.linha_proj_12m)] %}
+      <tr class="{{ classe }}">
+        <td class="col-mes">{{ l.rotulo }}</td>
+        <td class="col-total">{{ num(l.total, casas) }}</td>
+        {% for v in l.valores %}<td class="col-filial">{{ num(v, casas) }}</td>{% endfor %}
+      </tr>
+      {% endfor %}
+    </tfoot>
+  </table>
+</div>
+{% endmacro %}
+
+<div class="card" style="width:max-content;min-width:100%;box-sizing:border-box">
+  <div class="pagina-titulo">👕 Faturamento Anual — Moda</div>
+  <div class="pagina-subtitulo">{{ nome_empresa }}</div>
+  {% include "eletropostos/_flash.html" %}
+
+  <div class="nav-mes">
+    {% if anterior %}<a class="btn-mes-nav" title="Ano anterior" href="{{ link_ano(anterior) }}">←</a>{% else %}<span class="btn-mes-nav desligado">←</span>{% endif %}
+    <span>{{ ano }}</span>
+    {% if seguinte %}<a class="btn-mes-nav" title="Ano seguinte" href="{{ link_ano(seguinte) }}">→</a>{% else %}<span class="btn-mes-nav desligado">→</span>{% endif %}
+  </div>
+
+  {% if not meses %}
+  <div class="aviso aviso-amarelo">Nenhum faturamento importado em {{ ano }}.</div>
+  {% else %}
+  {{ bloco("VALORES (R$)", grade_valores, 2) }}
+  {{ bloco("PREÇO MÉDIO POR PEÇA (R$)", grade_preco, 2) }}
+  {{ bloco("QUANTIDADES (PEÇAS)", grade_pecas, 0) }}
+  <div class="nota">Preço médio = valor ÷ peças. MED 12 M: média dos meses com venda no ano{% if mes_parcial %}, sem o mês em andamento{% endif %}; PROJ 12 M = média × 12.<br>
+    Clique num valor, no total do mês ou no nome da filial para abrir o detalhe.</div>
+  {% endif %}
+</div>
+{% endblock %}

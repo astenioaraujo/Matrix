@@ -33,7 +33,10 @@ from psycopg2.extras import RealDictCursor
 from db import get_connection, copiar_linhas
 from security_helpers import permissao_obrigatoria, usuario_tem_permissao
 from routes.sistema_routes import url_voltar_do_ramo
-from routes.vendas_routes import vendas_bp, formatar_numero_br, cor_excel_51
+from routes.vendas_routes import (
+    vendas_bp, formatar_numero_br, cor_excel_51, montar_grade_sintetica, montar_grade_mun,
+    aplicar_heatmap_na_grade, aplicar_heatmap_na_coluna_total,
+)
 
 OPCOES_MODA = [
     "MENU_MODA",
@@ -542,5 +545,71 @@ def moda_faturamento():
         notas=lista_notas,
         fmt=_fmt,
         pode_importar=_pode("IMPORTAR_MODA_FATURAMENTO"),
+        url_voltar=url_for("vendas.menu_moda"),
+    )
+
+
+# =========================
+# FATURAMENTO ANUAL
+# =========================
+@vendas_bp.route("/moda/faturamento/anual")
+@permissao_obrigatoria("VENDAS", "CONSULTAR_MODA_FATURAMENTO", redirecionar_para="vendas.menu_moda")
+def moda_faturamento_anual():
+    """Matrizes mês × filial do ano (valor, preço médio e peças), com as mesmas
+    grades e o mesmo mapa de calor das Vendas Sintéticas dos postos."""
+    cod_empresa = _cod_empresa()
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        anos = sorted({a for a, _ in _meses_com_faturamento(cur, cod_empresa, [])})
+        ano = request.args.get("ano", type=int)
+        if not ano or not 2000 <= ano <= 2100:
+            ano = anos[-1] if anos else date.today().year
+
+        cur.execute("""
+            SELECT cod_filial, EXTRACT(YEAR FROM emissao)::int AS ano,
+                   EXTRACT(MONTH FROM emissao)::int AS mes,
+                   SUM(valor_total) AS valor, SUM(quantidade) AS pecas
+            FROM moda_faturamento_itens
+            WHERE cod_empresa = %s AND emissao BETWEEN %s AND %s
+            GROUP BY 1, 2, 3
+        """, (cod_empresa, date(ano, 1, 1), date(ano, 12, 31)))
+        registros = cur.fetchall()
+        com_venda = {int(r["cod_filial"]) for r in registros}
+        filiais = [f for f in _filiais(cur, cod_empresa) if f["cod_filial"] in com_venda]
+    finally:
+        cur.close()
+        conn.close()
+
+    hoje = date.today()
+    meses = sorted({r["mes"] for r in registros})
+    mes_parcial = hoje.month if ano == hoje.year and hoje.month in meses else None
+    fechados = [r for r in registros if r["mes"] != mes_parcial]
+
+    def grade(campo):
+        g = montar_grade_sintetica(filiais, registros, campo)
+        # O mês em andamento aparece e soma no TOTAL, mas puxaria a média para
+        # baixo: MED e PROJ saem só dos meses fechados.
+        base = montar_grade_sintetica(filiais, fechados, campo)
+        g["linha_med_12m"], g["linha_proj_12m"] = base["linha_med_12m"], base["linha_proj_12m"]
+        return g
+
+    grade_valores, grade_pecas = grade("valor"), grade("pecas")
+    # A conta da MUN dos postos (MB ÷ quantidade) com o valor no lugar da MB.
+    grade_preco = montar_grade_mun(filiais, grade_valores, grade_pecas)
+    for g in (grade_valores, grade_preco, grade_pecas):
+        aplicar_heatmap_na_grade(g)
+        aplicar_heatmap_na_coluna_total(g)
+
+    return render_template(
+        "moda/faturamento_anual.html",
+        nome_empresa=session.get("nome_empresa"),
+        ano=ano, meses=meses, mes_parcial=mes_parcial,
+        anterior=max((a for a in anos if a < ano), default=None),
+        seguinte=min((a for a in anos if a > ano), default=None),
+        filiais=filiais,
+        grade_valores=grade_valores, grade_preco=grade_preco, grade_pecas=grade_pecas,
+        fmt=_fmt,
         url_voltar=url_for("vendas.menu_moda"),
     )
