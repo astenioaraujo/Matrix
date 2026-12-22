@@ -260,8 +260,9 @@ def reduzir_imagem_colada(dados, extensao_original, tipo="comprovante"):
 
 # ------------------------------------------------------------------
 # Logo (Logística → Transportadoras). Aparece pequeno na tela: 500 px no lado
-# maior bastam para ficar nítido. Fundo transparente é mantido (PNG de até 256
-# cores); sem transparência vira JPEG.
+# maior bastam para ficar nítido. Fundo transparente é mantido (PNG com
+# todas as cores: reduzir a 256 deixava faixas no degradê e a sombra
+# serrilhada); sem transparência vira JPEG.
 # ------------------------------------------------------------------
 
 LADO_MAXIMO_LOGO = 500
@@ -283,7 +284,7 @@ def reduzir_logo(dados):
         imagem.thumbnail((LADO_MAXIMO_LOGO, LADO_MAXIMO_LOGO), Image.LANCZOS)
         saida = io.BytesIO()
         if transparente:
-            imagem.quantize(256, method=Image.Quantize.FASTOCTREE).save(saida, "PNG", optimize=True)
+            imagem.save(saida, "PNG", optimize=True)
             return saida.getvalue(), ".png"
         imagem.convert("RGB").save(saida, "JPEG", quality=QUALIDADE_LOGO, optimize=True)
         return saida.getvalue(), ".jpg"
