@@ -40,12 +40,12 @@
   {% endwith %}
 
   <div class="menu-botoes">
-    {% if pode.DESPESAS %}
-    <a class="btn-despesas" href="{{ url_for('logistica.menu_despesas') }}">Despesas</a>
-    {% endif %}
-
     {% if pode.CARREGAMENTOS %}
     <a class="btn-carregamentos" href="{{ url_for('logistica.menu_carregamentos') }}">Carregamentos</a>
+    {% endif %}
+
+    {% if pode.DESPESAS %}
+    <a class="btn-despesas" href="{{ url_for('logistica.menu_despesas') }}">Despesas</a>
     {% endif %}
 
     {% if pode.CONFIGURACOES %}
