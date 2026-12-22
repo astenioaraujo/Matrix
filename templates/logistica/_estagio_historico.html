@@ -4,7 +4,13 @@
 
 {% macro estilo_hist() %}
 <style>
-  .est-hist { position: relative; display: inline-block; min-width: 230px; }
+  .est-hist { position: relative; display: inline-block; width: 217px; }
+  .est-hist .quem, .est-hist .trava { white-space: normal; }
+  /* larguras fixas das três listas: a sobra da tela vai para as outras colunas */
+  th.col-est { width: 217px; }
+  th.col-dtped { width: 1%; }
+  th.col-mot { width: 209px; }
+  .mot-nome { display: block; width: 209px; overflow: hidden; text-overflow: ellipsis; }
   .est-hist .quem { display: block; font-size: 11px; color: #666; margin-top: 3px; cursor: help; }
   .est-hist .quem.sem { color: #aaa; }
   .est-hist .trava { display: block; font-size: 11px; color: #9f2f2f; margin-top: 2px; }

@@ -115,12 +115,12 @@
       <tr>
         <th>Nº</th>
         <th class="col-sit" title="Situação: 🔒 fechado · vazio = aberto">🔒</th>
-        <th>Estágio</th>
+        <th class="col-est">Estágio</th>
         <th title="Estágio 7 · Finalizado">Finalizado</th>
-        <th>Data do pedido</th>
+        <th class="col-dtped">Data Pedido</th>
         <th>Carregamento</th>
         <th>Distribuidora</th>
-        <th>Motorista</th>
+        <th class="col-mot">Motorista</th>
         <th>Carreta / Cavalo</th>
         <th class="num">Postos</th>
         <th class="num">Volume (L)</th>
@@ -138,7 +138,7 @@
         <td>{{ c.data_pedido.strftime('%d/%m/%Y') }}</td>
         <td>{{ c.data_carregamento.strftime('%d/%m/%Y') if c.data_carregamento else '—' }}</td>
         <td>{{ c.distribuidora or '—' }}</td>
-        <td>{{ c.motorista or '—' }}</td>
+        <td><span class="mot-nome" title="{{ c.motorista or '' }}">{{ c.motorista or '—' }}</span></td>
         <td>{{ c.placa_carreta or '—' }} / {{ c.placa_cavalo or '—' }}</td>
         <td class="num">{{ c.qtd_postos }}</td>
         <td class="num">{{ '{:,.0f}'.format(c.volume).replace(',', '.') }}</td>
