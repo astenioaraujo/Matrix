@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+{% set nomes_meses = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'] %}
+
+<style>
+  .pagina-titulo { font-size: 34px; font-weight: 800; margin-bottom: 10px; }
+  .empresa { font-size: 22px; margin-bottom: 20px; }
+  .barra { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 16px; }
+  .barra label { display: block; font-weight: 700; margin-bottom: 4px; font-size: 13px; }
+  .barra select { padding: 8px; border-radius: 8px; border: 1px solid #bbb; }
+  .barra label.chk { display: inline-flex; gap: 6px; align-items: center; margin: 0; font-size: 14px; cursor: pointer; height: 38px; }
+  .btn { padding: 9px 16px; border-radius: 10px; border: none; font-weight: 700; cursor: pointer; font-size: 14px; }
+  .btn-azul { background: #1565c0; color: #fff; }
+  .btn-imprimir { background: #00695c; color: #fff; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn-mes-nav { width: 38px; height: 38px; display: inline-flex; align-items: center; justify-content: center;
+                 background: #c8e6c9; color: #1b5e20; border-radius: 8px; font-size: 20px; font-weight: 800;
+                 text-decoration: none; }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+  .painel {
+    background: #fff; border: 1px solid #d9d9d9; border-radius: 16px; padding: 16px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.06); display: inline-block; min-width: 100%; box-sizing: border-box;
+  }
+  .acoes { display: flex; gap: 10px; margin-bottom: 12px; }
+  table { min-width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { border: 1px solid #dcdcdc; padding: 8px 10px; white-space: nowrap; }
+  th { background: #e0f2f1; text-align: left; }
+  .num { text-align: right; }
+  td.marca, th.marca { width: 1%; text-align: center; }
+  td.marca input { width: 17px; height: 17px; cursor: pointer; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover td { background: #f5fbfb; }
+  tbody tr.marcada td { background: #e0f2f1; }
+  .aberto { color: #0d47a1; font-size: 12px; font-weight: 700; }
+  .falta { color: #b00020; font-size: 12px; font-weight: 700; }
+  .vazio { color: #666; padding: 20px; text-align: center; }
+  .flash-msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600;
+               background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; }
+</style>
+
+<div class="pagina-titulo">Imprimir Carregamentos</div>
+<div class="empresa"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+{% for message in get_flashed_messages() %}<div class="flash-msg">{{ message }}</div>{% endfor %}
+
+{% set nav_ant = (ano - 1, 12) if mes == 1 else (ano, mes - 1) %}
+{% set nav_prox = (ano + 1, 1) if mes == 12 else (ano, mes + 1) %}
+{% set nav_filtro = {'f': 1, 'andamento': 1 if ver_andamento else None} %}
+<form class="barra" method="get">
+  <input type="hidden" name="f" value="1">
+  <a class="btn-mes-nav" title="Mês anterior"
+     href="{{ url_for('logistica.imprimir_carregamentos', ano=nav_ant[0], mes=nav_ant[1], **nav_filtro) }}">←</a>
+  <div>
+    <label>Mês do pedido</label>
+    <select name="mes" onchange="this.form.submit()">
+      {% for n in nomes_meses %}<option value="{{ loop.index }}" {% if loop.index == mes %}selected{% endif %}>{{ n }}</option>{% endfor %}
+    </select>
+  </div>
+  <div>
+    <label>Ano</label>
+    <select name="ano" onchange="this.form.submit()">
+      {% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}
+    </select>
+  </div>
+  <a class="btn-mes-nav" title="Próximo mês"
+     href="{{ url_for('logistica.imprimir_carregamentos', ano=nav_prox[0], mes=nav_prox[1], **nav_filtro) }}">→</a>
+  <label class="chk"><input type="checkbox" name="andamento" value="1" {% if ver_andamento %}checked{% endif %} onchange="this.form.submit()"> Não finalizados</label>
+</form>
+
+<form class="painel" method="get" action="{{ url_for('logistica.imprimir_carregamentos_folhas') }}" target="_blank">
+  {% if carregamentos %}
+  <div class="acoes">
+    <button type="button" class="btn btn-azul" id="todos">Marcar todos</button>
+    <button type="submit" class="btn btn-imprimir" id="imprimir" disabled>🖨 Imprimir</button>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th class="marca"></th><th>Nº</th><th>Data Pedido</th><th>Carregamento</th><th>Motorista</th>
+        <th>Carreta / Cavalo</th><th>Distribuidora</th><th class="num">Postos</th><th class="num">Volume (L)</th>
+        <th class="num">Valor (R$)</th><th>Transportadora</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for c in carregamentos %}
+      <tr>
+        <td class="marca"><input type="checkbox" name="ids" value="{{ c.id_carregamento }}" autocomplete="off"></td>
+        <td><strong>{{ c.numero }}</strong>{% if c.situacao != 'FECHADO' %} <span class="aberto">aberto</span>{% endif %}</td>
+        <td>{{ c.data_pedido.strftime('%d/%m/%Y') }}</td>
+        <td>{{ c.data_carregamento.strftime('%d/%m/%Y') if c.data_carregamento else '—' }}</td>
+        <td>{{ c.motorista or '—' }}</td>
+        <td>{{ c.placa_carreta or '—' }} / {{ c.placa_cavalo or '—' }}</td>
+        <td>{{ c.distribuidora or '—' }}</td>
+        <td class="num">{{ c.qtd_postos }}</td>
+        <td class="num">{{ '{:,.0f}'.format(c.volume).replace(',', '.') }}</td>
+        <td class="num">{{ c.valor | br }}</td>
+        <td>{% if c.transportadora %}{{ c.transportadora }}{% else %}<span class="falta">sem transportadora</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="vazio">Nenhum carregamento{% if ver_andamento %} não finalizado{% endif %} em {{ nomes_meses[mes - 1] }}/{{ ano }}.</div>
+  {% endif %}
+</form>
+
+{% if carregamentos %}
+<script>
+(function () {
+  const caixas = [...document.querySelectorAll('input[name=ids]')];
+  const todos = document.getElementById("todos"), imprimir = document.getElementById("imprimir");
+  function contar() {
+    const n = caixas.filter(c => c.checked).length;
+    caixas.forEach(c => c.closest("tr").classList.toggle("marcada", c.checked));
+    todos.textContent = n === caixas.length ? "Desmarcar todos" : "Marcar todos";
+    imprimir.textContent = n ? `🖨 Imprimir (${n})` : "🖨 Imprimir";
+    imprimir.disabled = !n;
+  }
+  caixas.forEach(c => {
+    c.addEventListener("change", contar);
+    c.closest("tr").addEventListener("click", e => { if (e.target !== c) { c.checked = !c.checked; contar(); } });
+  });
+  todos.addEventListener("click", () => {
+    const marcar = !caixas.every(c => c.checked);
+    caixas.forEach(c => { c.checked = marcar; });
+    contar();
+  });
+  contar();
+})();
+</script>
+{% endif %}
+{% endblock %}

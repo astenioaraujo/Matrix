@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+{# Página própria (não estende base.html): só as folhas, no modelo da planilha
+   do Jefferson. A4 em pé; cada folha não se parte entre páginas. #}
+{% macro litros(v) %}{{ '{:,.0f}'.format(v).replace(',', '.') }}{% endmacro %}
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Carregamentos {{ folhas | map(attribute='numero') | join(', ') }}</title>
+<style>
+  @page { size: A4 portrait; margin: 8mm; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0; background: #e9ecef; font-family: Arial, Helvetica, sans-serif; font-size: 10px; color: #111; }
+  .topo-tela { position: sticky; top: 0; display: flex; gap: 14px; align-items: center; justify-content: center;
+               padding: 10px; background: #263238; color: #fff; font-size: 14px; z-index: 5; }
+  .topo-tela button { padding: 9px 18px; border: none; border-radius: 8px; background: #2e7d32; color: #fff;
+                      font-weight: 700; font-size: 14px; cursor: pointer; }
+  .folha { width: 194mm; margin: 6mm auto; padding: 4mm; background: #fff; break-inside: avoid; page-break-inside: avoid; }
+  .faixa { height: 11mm; display: flex; align-items: center; justify-content: center; margin-bottom: 2.5mm;
+           font-size: 24px; font-weight: 900; letter-spacing: 1px; color: #c8102e;
+           background: linear-gradient(115deg, #fff 1.5%, #0b7a3b 1.5% 23%, #fff 23% 24.5%, #0b7a3b 24.5% 30%, #f1f3f2 30% 70%, #0b7a3b 70% 75.5%, #fff 75.5% 77%, #0b7a3b 77% 98.5%, #fff 98.5%); }
+  .cab { display: grid; grid-template-columns: 44mm 1fr 62mm; gap: 3mm; align-items: stretch; margin-bottom: 2.5mm; }
+  .logos { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.5mm; }
+  .logos img { max-width: 42mm; object-fit: contain; }
+  .logos .emp { max-height: 24mm; } .logos .tra { max-height: 13mm; }
+  .logos .nome { font-size: 15px; font-weight: 900; color: #0b5c2e; text-align: center; }
+  table { border-collapse: collapse; width: 100%; }
+  .dados th { background: #0b7a3b; color: #fff; text-align: left; width: 27mm; font-size: 10px; }
+  .dados td { background: #eaf4ee; font-size: 11px; }
+  .dados th, .dados td { border: 1px solid #b7d3c2; padding: 3px 6px; height: 5.4mm; }
+  .dados tr.frete td { background: #fdf0c4; font-weight: 700; }
+  .resumo { align-self: start; }
+  .resumo th, .resumo tfoot td { background: #07512a; color: #fff; }
+  .resumo th { padding: 4px 6px; font-size: 10px; }
+  .resumo td { border: 1px solid #b7d3c2; padding: 3px 6px; background: #eaf4ee; }
+  .resumo tfoot td { font-weight: 800; }
+  .n { text-align: right; white-space: nowrap; }
+  .tit { background: #07512a; color: #fff; font-weight: 800; text-align: center; padding: 4px; font-size: 11px; }
+  .pedidos th { background: #0b7a3b; color: #fff; padding: 4px 5px; font-size: 9px; border: 1px solid #0a6a33; }
+  .pedidos td { border: 1px solid #cfe0d6; padding: 3px 5px; font-size: 10.5px; }
+  .pedidos tbody tr.sub td { background: #dcecdf; font-weight: 800; }
+  .pedidos tfoot td { border-top: 2px solid #c8102e; background: #eaf4ee; color: #07512a; font-weight: 900; font-size: 12px; }
+  .pe { display: flex; gap: 8mm; margin-top: 2.5mm; font-weight: 700; font-size: 11px; }
+  .pe u { text-underline-offset: 2px; }
+  .obs { margin-top: 1.5mm; color: #333; }
+  .selo { color: #c62828; border: 2px solid #c62828; border-radius: 5px; padding: 2px 6px; font-weight: 800; }
+  .rod { display: flex; justify-content: space-between; align-items: center; margin-top: 2mm; font-size: 8.5px; color: #666; }
+  @media print {
+    body { background: #fff; }
+    .topo-tela { display: none; }
+    .folha { width: auto; margin: 0 0 5mm; padding: 0 0 4mm; border-bottom: 1px dashed #999; }
+    .folha:last-child { border-bottom: none; margin-bottom: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="topo-tela">
+  <span>{{ folhas | length }} carregamento{{ 's' if folhas | length != 1 }}</span>
+  <button type="button" onclick="window.print()">🖨 Imprimir / Salvar PDF</button>
+</div>
+
+{% for c in folhas %}
+<section class="folha">
+  {% if faixa %}<div class="faixa">{{ faixa }}</div>{% endif %}
+  <div class="cab">
+    <div class="logos">
+      {% if logo_empresa %}<img class="emp" src="{{ logo_empresa }}" alt="{{ nome_empresa }}">{% else %}<div class="nome">{{ nome_empresa }}</div>{% endif %}
+      {% if c.transportadora_logo %}<img class="tra" src="{{ c.transportadora_logo }}" alt="{{ c.transportadora }}">{% endif %}
+    </div>
+    <table class="dados">
+      <tr><th>CAMINHÃO</th><td>{{ c.cavalo or '' }}</td></tr>
+      <tr><th>CARRETA</th><td>{{ c.carreta or '' }}</td></tr>
+      <tr><th>MOTORISTA</th><td>{{ c.motorista or '' }}</td></tr>
+      <tr><th>CPF</th><td>{{ c.cpf or '' }}</td></tr>
+      <tr><th>DISTRIBUIDORA</th><td>{{ c.distribuidora or '' }}</td></tr>
+      <tr><th>BASE</th><td>{{ c.base or '' }}</td></tr>
+      <tr><th>DATA</th><td>{{ (c.data_carregamento or c.data_pedido).strftime('%d/%m/%Y') }}</td></tr>
+      {% if c.terminal %}<tr><th>TERMINAL</th><td>{{ c.terminal }}</td></tr>{% endif %}
+      <tr class="frete"><th>TIPO DE FRETE</th><td>{{ c.tipo_frete or '' }}</td></tr>
+    </table>
+    <table class="resumo">
+      <thead><tr><th colspan="3">RESUMO DO VALOR POR POSTO</th></tr></thead>
+      <tbody>
+        {% for p in c.postos %}<tr><td>{{ p.nome }}</td><td class="n">{{ litros(p.qtd) }} L</td><td class="n">R$ {{ p.valor | br }}</td></tr>{% endfor %}
+      </tbody>
+      <tfoot><tr><td>TOTAL</td><td class="n">{{ litros(c.qtd_total) }} L</td><td class="n">R$ {{ c.valor_total | br }}</td></tr></tfoot>
+    </table>
+  </div>
+
+  <div class="tit">PEDIDOS — CARREGAMENTO Nº {{ c.numero }}</div>
+  <table class="pedidos">
+    <thead><tr><th>POSTO</th><th>CNPJ</th><th>QTD (L)</th><th>COMB.</th><th>VALOR UNIT.</th><th>VALOR TOTAL</th><th>CÓDIGO</th></tr></thead>
+    <tbody>
+      {% for p in c.postos %}
+      {% for l in p.linhas %}
+      <tr><td>{{ p.nome }}</td><td>{{ p.cnpj }}</td><td class="n">{{ litros(l.qtd) }}</td><td>{{ l.produto }}</td>
+          <td class="n">{{ '%.4f' | format(l.preco) | replace('.', ',') if (l.preco * 100) % 1 else l.preco | br }}</td>
+          <td class="n">{{ l.valor | br }}</td><td>{{ l.codigo }}</td></tr>
+      {% endfor %}
+      {% if p.linhas | length > 1 %}
+      <tr class="sub"><td colspan="2">Total {{ p.nome }}</td><td class="n">{{ litros(p.qtd) }}</td><td colspan="2"></td><td class="n">{{ p.valor | br }}</td><td></td></tr>
+      {% endif %}
+      {% else %}
+      <tr><td colspan="7" style="text-align:center;color:#888">Sem pedidos na composição.</td></tr>
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td colspan="2">TOTAL</td><td class="n">{{ litros(c.qtd_total) }}</td><td colspan="2"></td><td class="n">R$ {{ c.valor_total | br }}</td><td></td></tr></tfoot>
+  </table>
+
+  <div class="pe">
+    <span>TRANSPORTADORA</span>
+    <u>{{ c.transportadora or '—' }}</u>
+    {% if c.transportadora_cnpj %}<u>CNPJ: {{ c.transportadora_cnpj }}</u>{% endif %}
+  </div>
+  {% if c.observacao %}<div class="obs"><strong>Obs.:</strong> {{ c.observacao }}</div>{% endif %}
+  <div class="rod">
+    <span>Impresso em {{ agora.strftime('%d/%m/%Y às %H:%M') }} · MATRIX</span>
+    {% if c.situacao != 'FECHADO' %}<span class="selo">CARREGAMENTO ABERTO — NÃO FECHADO</span>{% endif %}
+  </div>
+</section>
+{% else %}
+<p style="text-align:center;font-size:15px">Nenhum carregamento encontrado.</p>
+{% endfor %}
+
+{% if folhas %}
+<script>
+  // abre a janela de impressão depois que os logos carregarem (no máximo 4 s)
+  const logos = [...document.images].map(i => i.decode().catch(() => {}));
+  Promise.race([Promise.all(logos), new Promise(ok => setTimeout(ok, 4000))]).then(() => window.print());
+</script>
+{% endif %}
+</body>
+</html>

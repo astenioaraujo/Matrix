@@ -103,6 +103,7 @@ def menu_carregamentos():
     Abre com qualquer uma das três."""
     pode = {"CARREGAMENTOS": _pode("CARREGAMENTOS"),
             "ACOMPANHAR": _pode("ACOMPANHAR_CARREGAMENTOS"),
+            "IMPRIMIR": _pode_imprimir(),
             "PAGAR": _pode("PAGAR_CARREGAMENTOS"),
             "PRECO_COMPRA": _pode_preco_compra()}
     if not any(pode.values()):
@@ -723,6 +724,147 @@ def carregamentos_transportadora():
     return destino
 
 
+# ------------------------------------------------------------------
+# IMPRIMIR CARREGAMENTOS: várias folhas de uma vez, no modelo da planilha do
+# Jefferson. Uma folha por carregamento (motorista + carreta + cavalo).
+# ------------------------------------------------------------------
+
+BUCKET_LOGOS_EMPRESAS = "logos-empresas"
+
+
+def _pode_imprimir():
+    return _pode("CARREGAMENTOS") or _pode("ACOMPANHAR_CARREGAMENTOS")
+
+
+def _barrar_impressao():
+    """Sem permissão nova: imprime quem monta ou acompanha."""
+    if "id_usuario" not in session:
+        return redirect(url_for("auth.index"))
+    if "cod_empresa" not in session:
+        return redirect(url_for("auth.escolher_empresa"))
+    if not _pode_imprimir():
+        flash("Você não tem permissão para acessar esta opção.", "error")
+        return redirect(url_for("logistica.menu_logistica"))
+    return None
+
+
+@logistica_bp.route("/carregamentos/imprimir")
+def imprimir_carregamentos():
+    barrado = _barrar_impressao()
+    if barrado:
+        return barrado
+    hoje = _hoje_br()
+    ano = _inteiro(request.args.get("ano")) or hoje.year
+    mes = _inteiro(request.args.get("mes")) or hoje.month
+    if not (1 <= mes <= 12 and 2000 <= ano <= 2100):
+        ano, mes = hoje.year, hoje.month
+    ver_andamento = bool(request.args.get("andamento")) if request.args.get("f") else True
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        lista = _lista_acompanhamento(cur, _empresa(), ano, mes, so_andamento=ver_andamento)
+    finally:
+        cur.close()
+        conn.close()
+    return render_template(
+        "logistica/imprimir_carregamentos.html",
+        nome_empresa=session.get("nome_empresa", ""),
+        carregamentos=lista,
+        ano=ano,
+        mes=mes,
+        anos=sorted(set(range(hoje.year - 2, hoje.year + 2)) | {ano}),
+        ver_andamento=ver_andamento,
+        url_voltar=url_for("logistica.menu_carregamentos"),
+    )
+
+
+def _montar_folha(c, itens):
+    """Itens agrupados por posto (na ordem da composição): dentro do posto, uma
+    linha por combustível, somando os repetidos de mesmo preço. Totais só aqui."""
+    postos = {}
+    for it in itens:
+        qtd, preco = it["quantidade"] or Decimal(0), it["preco_unitario"] or Decimal(0)
+        p = postos.setdefault(it["cod_filial"], {
+            "nome": it["nome_filial"] or "—", "cnpj": it["cnpj"] or "",
+            "linhas": {}, "qtd": Decimal(0), "valor": Decimal(0)})
+        linha = p["linhas"].setdefault((it["cod_produto"], preco, it["codigo"]), {
+            "produto": it["descricao"] or "—", "codigo": it["codigo"] or "",
+            "preco": preco, "qtd": Decimal(0), "valor": Decimal(0)})
+        for alvo in (linha, p):
+            alvo["qtd"] += qtd
+            alvo["valor"] += qtd * preco
+    c["postos"] = [{**p, "linhas": list(p["linhas"].values())} for p in postos.values()]
+    c["qtd_total"] = sum((p["qtd"] for p in c["postos"]), Decimal(0))
+    c["valor_total"] = sum((p["valor"] for p in c["postos"]), Decimal(0))
+    return c
+
+
+@logistica_bp.route("/carregamentos/imprimir/folhas")
+def imprimir_carregamentos_folhas():
+    """As folhas dos carregamentos marcados, uma embaixo da outra."""
+    barrado = _barrar_impressao()
+    if barrado:
+        return barrado
+    cod_empresa = _empresa()
+    ids = sorted({i for i in map(_inteiro, request.args.getlist("ids")) if i})
+    if not ids:
+        flash("Marque pelo menos um carregamento para imprimir.", "error")
+        return redirect(url_for("logistica.imprimir_carregamentos"))
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("SELECT nome_fantasia, logo, faixa_impressao FROM empresas WHERE cod_empresa = %s",
+                    (cod_empresa,))
+        empresa = cur.fetchone() or {}
+        cur.execute("""
+            SELECT c.id_carregamento, c.numero, c.situacao, c.data_pedido, c.data_carregamento,
+                   c.base, c.terminal, c.tipo_frete, c.observacao,
+                   cv.placa AS cavalo, ca.placa AS carreta, m.nome AS motorista, m.cpf,
+                   f.nome_fornecedor AS distribuidora,
+                   t.nome AS transportadora, t.cnpj AS transportadora_cnpj, t.logo AS transportadora_logo
+            FROM logistica_carregamentos c
+            LEFT JOIN logistica_cavalos cv ON cv.id_cavalo = c.id_cavalo
+            LEFT JOIN logistica_carretas ca ON ca.id_carreta = c.id_carreta
+            LEFT JOIN logistica_motoristas m ON m.id_motorista = c.id_motorista
+            LEFT JOIN fornecedores_combustiveis f ON f.id_fornecedor = c.id_fornecedor
+            LEFT JOIN logistica_transportadoras t ON t.id_transportadora = c.id_transportadora
+            WHERE c.cod_empresa = %s AND c.id_carregamento = ANY(%s)
+            ORDER BY c.data_pedido, c.numero
+        """, (cod_empresa, ids))
+        folhas = cur.fetchall() or []
+        cur.execute("""
+            SELECT i.id_carregamento, i.cod_filial, i.cod_produto, i.quantidade, i.preco_unitario, i.codigo,
+                   fi.nome_filial, fi.cnpj, cb.descricao
+            FROM logistica_carregamentos_itens i
+            LEFT JOIN filiais fi ON fi.cod_empresa = i.cod_empresa AND fi.cod_filial = i.cod_filial
+            LEFT JOIN combustiveis cb ON cb.cod_empresa = i.cod_empresa
+                                     AND btrim(cb.cod_produto::text) = btrim(i.cod_produto::text)
+            WHERE i.cod_empresa = %s AND i.id_carregamento = ANY(%s)
+            ORDER BY i.ordem, i.id_carregamento_item
+        """, (cod_empresa, ids))
+        itens = {}
+        for it in cur.fetchall():
+            itens.setdefault(it["id_carregamento"], []).append(it)
+    finally:
+        cur.close()
+        conn.close()
+
+    for c in folhas:
+        _montar_folha(c, itens.get(c["id_carregamento"], []))
+        c["transportadora_logo"] = (storage_url(c["transportadora_logo"], bucket=BUCKET_LOGOS)
+                                    if c["transportadora_logo"] else "")
+    return render_template(
+        "logistica/imprimir_carregamentos_folhas.html",
+        nome_empresa=empresa.get("nome_fantasia") or session.get("nome_empresa", ""),
+        logo_empresa=storage_url(empresa["logo"], bucket=BUCKET_LOGOS_EMPRESAS) if empresa.get("logo") else "",
+        faixa=empresa.get("faixa_impressao") or "",
+        folhas=folhas,
+        agora=datetime.now(ZoneInfo("America/Recife")),
+    )
+
+
 def _data_iso(texto):
     try:
         return date.fromisoformat((texto or "").strip())
@@ -845,6 +987,11 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, volta
         precos = _precos_na_data(cur, cod_empresa, data_pedido)
         codigos_postos = _codigos_postos(cur, cod_empresa)
         conjuntos = _conjuntos_veiculo_motorista(cur, cod_empresa)
+        cur.execute("""
+            SELECT DISTINCT base FROM logistica_carregamentos
+            WHERE cod_empresa = %s AND base IS NOT NULL ORDER BY base
+        """, (cod_empresa,))
+        bases = [r["base"] for r in cur.fetchall()]     # sugestões do campo Base
         historico = _historico_estagios(cur, id_carregamento) if id_carregamento else []
         qrcodes = _qrcodes_por_filial(cur, id_carregamento) if id_carregamento else {}
         comprovantes = _comprovantes_por_filial(cur, id_carregamento) if id_carregamento else {}
@@ -874,6 +1021,8 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, volta
         id_carregamento=id_carregamento,
         somente_leitura=somente_leitura,
         estagios=ESTAGIOS_CARREGAMENTO,
+        tipos_frete=TIPOS_FRETE,
+        bases=bases,
         historico_estagios=historico,
         estagio_travado=(lambda t: t.strftime("%d/%m/%Y") if t else "")(
             _estagio_travado(cabecalho.get("estagio"), cabecalho.get("estagio_em"))) if cabecalho else "",
@@ -897,6 +1046,7 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, volta
 # ------------------------------------------------------------------
 
 MAX_LINHAS_CARREGAMENTO = 200
+TIPOS_FRETE = ("FOB", "CIF")
 
 
 def _ler_estado(dados):
@@ -908,6 +1058,10 @@ def _ler_estado(dados):
     cab["data_pedido"] = _data_iso(dados.get("data_pedido"))
     cab["data_carregamento"] = _data_iso(dados.get("data_carregamento"))
     cab["observacao"] = (str(dados.get("observacao") or "").strip()[:500]) or None
+    cab["base"] = (" ".join(str(dados.get("base") or "").split()).upper()[:60]) or None
+    cab["terminal"] = (" ".join(str(dados.get("terminal") or "").split()).upper()[:60]) or None
+    frete = str(dados.get("tipo_frete") or "").strip().upper()
+    cab["tipo_frete"] = frete if frete in TIPOS_FRETE else None
     itens = []
     for it in (dados.get("itens") or [])[:MAX_LINHAS_CARREGAMENTO]:
         it = it or {}
@@ -952,25 +1106,27 @@ def _gravar_carregamento(cur, cod_empresa, id_carregamento, cab, itens):
             UPDATE logistica_carregamentos
             SET data_pedido = %s, data_carregamento = %s,
                 id_carreta = %s, id_cavalo = %s, id_motorista = %s, id_fornecedor = %s,
-                observacao = %s, atualizado_em = NOW()
+                observacao = %s, base = %s, terminal = %s, tipo_frete = %s, atualizado_em = NOW()
             WHERE id_carregamento = %s AND cod_empresa = %s
             RETURNING id_carregamento, numero
         """, (data_pedido, cab["data_carregamento"], cab["id_carreta"], cab["id_cavalo"],
               cab["id_motorista"], cab["id_fornecedor"], cab["observacao"],
+              cab["base"], cab["terminal"], cab["tipo_frete"],
               id_carregamento, cod_empresa))
     else:
         cur.execute("""
             INSERT INTO logistica_carregamentos (
                 cod_empresa, numero, data_pedido, data_carregamento,
                 id_carreta, id_cavalo, id_motorista, id_fornecedor,
-                observacao, id_usuario_criacao, situacao
+                observacao, base, terminal, tipo_frete, id_usuario_criacao, situacao
             )
-            SELECT %s, COALESCE(MAX(numero), 0) + 1, %s, %s, %s, %s, %s, %s, %s, %s, 'ABERTO'
+            SELECT %s, COALESCE(MAX(numero), 0) + 1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'ABERTO'
             FROM logistica_carregamentos WHERE cod_empresa = %s
             RETURNING id_carregamento, numero
         """, (cod_empresa, data_pedido, cab["data_carregamento"], cab["id_carreta"],
               cab["id_cavalo"], cab["id_motorista"], cab["id_fornecedor"],
-              cab["observacao"], session.get("id_usuario"), cod_empresa))
+              cab["observacao"], cab["base"], cab["terminal"], cab["tipo_frete"],
+              session.get("id_usuario"), cod_empresa))
     r = cur.fetchone()
     id_carregamento, numero = r["id_carregamento"], r["numero"]
 

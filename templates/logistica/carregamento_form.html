@@ -342,6 +342,24 @@
         </select>
       </div>
       <div class="dica-conjunto" id="dica-conjunto" style="display:none"></div>
+      <div class="campo">
+        <label>Base</label>
+        <input type="text" name="base" id="base" list="lista-bases" maxlength="60" style="text-transform:uppercase"
+               value="{{ cab.base if cab and cab.base else '' }}">
+        <datalist id="lista-bases">{% for b in bases %}<option value="{{ b }}">{% endfor %}</datalist>
+      </div>
+      <div class="campo">
+        <label>Terminal (se tiver)</label>
+        <input type="text" name="terminal" id="terminal" maxlength="60" style="text-transform:uppercase"
+               value="{{ cab.terminal if cab and cab.terminal else '' }}">
+      </div>
+      <div class="campo">
+        <label>Tipo de frete</label>
+        <select name="tipo_frete" id="tipo_frete">
+          <option value="">—</option>
+          {% for t in tipos_frete %}<option value="{{ t }}" {% if cab and cab.tipo_frete == t %}selected{% endif %}>{{ t }}</option>{% endfor %}
+        </select>
+      </div>
       <div class="campo" style="grid-column: span 2;">
         <label>Observação</label>
         <input type="text" name="observacao" value="{{ cab.observacao if cab and cab.observacao else '' }}">
@@ -940,7 +958,8 @@ let timerSalvar = null, gravando = false, pendente = false, enviando = false;
 function estadoDaTela() {
   const val = id => document.getElementById(id).value;
   const dados = {};
-  ["data_pedido", "data_carregamento", "id_carreta", "id_cavalo", "id_motorista", "id_fornecedor"]
+  ["data_pedido", "data_carregamento", "id_carreta", "id_cavalo", "id_motorista", "id_fornecedor",
+   "base", "terminal", "tipo_frete"]
     .forEach(id => { dados[id] = val(id); });
   dados.observacao = document.querySelector('[name="observacao"]').value;
   dados.itens = [...corpo.querySelectorAll("tr")].map(tr => ({
