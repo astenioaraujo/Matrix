@@ -12,7 +12,7 @@ from flask import Blueprint, render_template, request, session, url_for
 from psycopg2.extras import RealDictCursor
 
 from db import get_connection
-from routes.moda_routes import NOMES_TIPO, tipo_da_classificacao
+from routes.moda_routes import NOMES_TIPO, nome_periodo, tipo_da_classificacao
 from security_helpers import permissao_obrigatoria, usuario_tem_permissao
 
 industria_bp = Blueprint("industria", __name__, url_prefix="/industria")
@@ -75,18 +75,6 @@ def _resultado_por_tipo(venda, pecas, custos):
                                                 + [sum(valores.values(), zero)], qtds)]}
                    for nome, valores in partes],
     }
-
-
-def _nome_periodo(ano, meses):
-    """'Novembro/2026', 'Jan a Nov/2026', 'Jan, Mar, Nov/2026' ou '2026'."""
-    if len(meses) == 12:
-        return str(ano)
-    if len(meses) == 1:
-        return f"{NOMES_MESES[meses[0] - 1]}/{ano}"
-    curtos = [NOMES_MESES[m - 1][:3] for m in meses]
-    if len(meses) > 2 and meses[-1] - meses[0] == len(meses) - 1:
-        return f"{curtos[0]} a {curtos[-1]}/{ano}"
-    return f"{', '.join(curtos)}/{ano}"
 
 
 @industria_bp.route("/")
@@ -204,7 +192,7 @@ def resultado():
     return render_template(
         "industria/resultado.html",
         nome_empresa=session.get("nome_empresa", ""),
-        ano=ano, meses=meses, periodo=_nome_periodo(ano, meses), nomes_meses=NOMES_MESES,
+        ano=ano, meses=meses, periodo=nome_periodo(ano, meses), nomes_meses=NOMES_MESES,
         anos=sorted({a for a, _ in com_faturamento | com_caixa} | {ano, hoje.year}),
         anterior=anterior, seguinte=seguinte,
         filiais=filiais,

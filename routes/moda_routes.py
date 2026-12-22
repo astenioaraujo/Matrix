@@ -120,6 +120,18 @@ def _fmt(valor, casas=2):
     return formatar_numero_br(valor, casas)
 
 
+def nome_periodo(ano, meses):
+    """'Novembro/2026', 'Jan a Nov/2026', 'Jan, Mar, Nov/2026' ou '2026'."""
+    if len(meses) == 12:
+        return str(ano)
+    if len(meses) == 1:
+        return f"{MESES[meses[0]]}/{ano}"
+    curtos = [MESES[m][:3] for m in meses]
+    if len(meses) > 2 and meses[-1] - meses[0] == len(meses) - 1:
+        return f"{curtos[0]} a {curtos[-1]}/{ano}"
+    return f"{', '.join(curtos)}/{ano}"
+
+
 def _filiais(cur, cod_empresa):
     cur.execute("""
         SELECT cod_filial, nome_filial FROM filiais
@@ -390,13 +402,22 @@ def moda_faturamento():
         filiais = [f for f in filiais_todas if f["cod_filial"] in com_dados]
         filiais_sel = sorted(filiais_pedidas & com_dados)
 
-        meses = _meses_com_faturamento(cur, cod_empresa, filiais_sel)
+        com_faturamento = _meses_com_faturamento(cur, cod_empresa, filiais_sel)
+        # `mes` repetido na URL = vários meses do ano somados
         ano = request.args.get("ano", type=int)
-        mes = request.args.get("mes", type=int)
-        if not ano or not mes or not (1 <= mes <= 12):
-            ano, mes = meses[-1] if meses else (date.today().year, date.today().month)
-        anteriores = [m for m in meses if m < (ano, mes)]
-        seguintes = [m for m in meses if m > (ano, mes)]
+        meses = sorted({m for m in request.args.getlist("mes", type=int) if 1 <= m <= 12})
+        if not (ano and meses and 2000 <= ano <= 2100):
+            ano, mes = com_faturamento[-1] if com_faturamento else (date.today().year, date.today().month)
+            meses = [mes]
+        # Setas: um mês pula para o vizinho com faturamento; vários, os mesmos
+        # meses do ano vizinho, se houver faturamento neles.
+        if len(meses) == 1:
+            antes = [(a, [m]) for a, m in com_faturamento if (a, m) < (ano, meses[0])]
+            depois = [(a, [m]) for a, m in com_faturamento if (a, m) > (ano, meses[0])]
+        else:
+            tem = lambda a: any((a, m) in com_faturamento for m in meses)
+            antes = [(ano - 1, meses)] if tem(ano - 1) else []
+            depois = [(ano + 1, meses)] if tem(ano + 1) else []
         anos = sorted({a for a, _ in _meses_com_faturamento(cur, cod_empresa, [])}
                       | {ano, date.today().year})
 
@@ -406,9 +427,10 @@ def moda_faturamento():
             FROM moda_faturamento_itens
             WHERE cod_empresa = %s
               AND emissao BETWEEN %s AND %s
+              AND EXTRACT(MONTH FROM emissao)::int = ANY(%s)
               {"AND cod_filial = ANY(%s)" if filiais_sel else ""}
             ORDER BY emissao, nota, linha_arquivo
-        """, (cod_empresa, date(ano, mes, 1), date(ano, mes, calendar.monthrange(ano, mes)[1]))
+        """, (cod_empresa, date(ano, 1, 1), date(ano, 12, 31), meses)
              + ((filiais_sel,) if filiais_sel else ()))
         itens = cur.fetchall()
 
@@ -470,8 +492,8 @@ def moda_faturamento():
     # Quadro-resumo no desenho do de combustíveis: uma linha por venda.
     hoje = date.today()
     resumo = {
-        "periodo": f"{MESES[mes][:3]}/{str(ano)[2:]}",
-        "parcial": (ano, mes) == (hoje.year, hoje.month),
+        "periodo": f"{MESES[meses[0]][:3]}/{str(ano)[2:]}" if len(meses) == 1 else nome_periodo(ano, meses),
+        "parcial": ano == hoje.year and hoje.month in meses,
         "linhas": [{"nome": b["nome"], "pecas": b["total"]["pecas"], "valor": b["total"]["valor"]}
                    for b in blocos_tipo],
         "pecas": total["pecas"],
@@ -504,9 +526,9 @@ def moda_faturamento():
     return render_template(
         "moda/faturamento.html",
         nome_empresa=session.get("nome_empresa"),
-        ano=ano, mes=mes, nome_mes=MESES[mes], meses=MESES,
-        anterior=anteriores[-1] if anteriores else None,
-        seguinte=seguintes[0] if seguintes else None,
+        ano=ano, meses=meses, periodo=nome_periodo(ano, meses), nomes_meses=MESES[1:],
+        anterior=antes[-1] if antes else None,
+        seguinte=depois[0] if depois else None,
         anos=anos,
         filiais=filiais, filiais_sel=filiais_sel, nomes_filiais=nomes_filiais,
         tipos=tipos,

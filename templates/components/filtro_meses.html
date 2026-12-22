@@ -1,0 +1,54 @@
+{# Filtro de meses em caixinhas, dentro de um <form class="filtros"> GET.
+   Defina fm_meses (os 12 nomes, Janeiro primeiro) e fm_sel (lista de números,
+   pelo menos um). Manda `mes` repetido na URL. Um por página. #}
+<style>
+  .fm { position: relative; }
+  .fm-botao { padding: 6px 8px; border: 1px solid #bbb; border-radius: 6px; background: #fff; color: #111; font-size: 14px;
+              font-family: inherit; cursor: pointer; min-width: 120px; text-align: left; display: flex; justify-content: space-between; gap: 10px; }
+  .fm-caixa { display: none; position: absolute; top: 100%; left: 0; z-index: 700; margin-top: 4px; background: #fff;
+              border: 1px solid #bbb; border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.18); padding: 8px 12px; }
+  .fm-caixa.aberta { display: block; }
+  .filtros .fm-caixa label { display: flex; gap: 8px; align-items: center; font-size: 14px; color: #111; padding: 4px 0;
+                             margin: 0; white-space: nowrap; cursor: pointer; }
+  .filtros .fm-caixa label.fm-todos { border-bottom: 1px solid #eee; margin-bottom: 3px; }
+</style>
+    <div class="fm" id="fm">
+      <label>Meses</label>
+      <button type="button" class="fm-botao" id="fm-botao"><span>{% if fm_sel|length == 12 %}Todos{% elif fm_sel|length == 1 %}{{ fm_meses[fm_sel[0] - 1] }}{% else %}{{ fm_sel|length }} meses{% endif %}</span> ▾</button>
+      <div class="fm-caixa" id="fm-caixa">
+        <label class="fm-todos"><input type="checkbox" id="fm-todos" {% if fm_sel|length == 12 %}checked{% endif %}> Selecionar todos</label>
+        {% for nome in fm_meses %}
+        <label><input type="checkbox" class="fm-mes" name="mes" value="{{ loop.index }}" {% if loop.index in fm_sel %}checked{% endif %}> {{ nome }}</label>
+        {% endfor %}
+      </div>
+    </div>
+<script>
+// Meses em caixinhas: filtra sozinho pouco depois do último clique, para dar
+// tempo de marcar vários, e recarrega com a caixa aberta. Pelo menos um mês
+// fica marcado; desmarcar "Selecionar todos" deixa só o mês de antes.
+(function () {
+  const fm = document.getElementById('fm'), caixa = document.getElementById('fm-caixa');
+  const todos = document.getElementById('fm-todos'), meses = [...document.querySelectorAll('.fm-mes')];
+  const ABERTA = 'filtro-meses-aberto:' + location.pathname, ULTIMO = 'filtro-meses-ultimo:' + location.pathname;
+  let espera;
+  if (sessionStorage.getItem(ABERTA)) { caixa.classList.add('aberta'); sessionStorage.removeItem(ABERTA); }
+  const marcados = () => meses.filter(m => m.checked);
+  if (marcados().length === 1) sessionStorage.setItem(ULTIMO, marcados()[0].value);
+  const aplicar = () => {
+    clearTimeout(espera);
+    espera = setTimeout(() => { sessionStorage.setItem(ABERTA, '1'); fm.closest('form').submit(); }, 700);
+  };
+  document.getElementById('fm-botao').addEventListener('click', () => caixa.classList.toggle('aberta'));
+  todos.addEventListener('change', () => {
+    const fica = sessionStorage.getItem(ULTIMO) || '1';
+    meses.forEach(m => { m.checked = todos.checked || m.value === fica; });
+    aplicar();
+  });
+  meses.forEach(m => m.addEventListener('change', () => {
+    if (!marcados().length) { m.checked = true; return; }
+    todos.checked = marcados().length === meses.length;
+    aplicar();
+  }));
+  document.addEventListener('click', ev => { if (!fm.contains(ev.target)) caixa.classList.remove('aberta'); });
+})();
+</script>

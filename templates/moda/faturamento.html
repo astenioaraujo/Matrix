@@ -43,10 +43,7 @@
   {% include "eletropostos/_flash.html" %}
 
   <form method="get" class="filtros" autocomplete="off">
-    <div>
-      <label>Mês</label>
-      <select name="mes" onchange="this.form.submit()">{% for m in range(1, 13) %}<option value="{{ m }}" {% if m == mes %}selected{% endif %}>{{ meses[m] }}</option>{% endfor %}</select>
-    </div>
+    {% with fm_meses = nomes_meses, fm_sel = meses %}{% include "components/filtro_meses.html" %}{% endwith %}
     <div>
       <label>Ano</label>
       <select name="ano" onchange="this.form.submit()">{% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}</select>
@@ -60,13 +57,13 @@
   {# Quadro-resumo no desenho do de combustíveis (Consultar Vendas Sintéticas):
      o nome da empresa no topo, porque o print circula. #}
   <div class="nav-mes">
-    {% if anterior %}<a class="btn-mes-nav" title="Mês anterior" href="{{ link(anterior[0], anterior[1]) }}">←</a>{% else %}<span class="btn-mes-nav desligado">←</span>{% endif %}
+    {% if anterior %}<a class="btn-mes-nav" title="{{ 'Mês anterior' if meses|length == 1 else 'Mesmos meses do ano anterior' }}" href="{{ link(anterior[0], anterior[1]) }}">←</a>{% else %}<span class="btn-mes-nav desligado">←</span>{% endif %}
     <span>{{ resumo.periodo }}</span>
-    {% if seguinte %}<a class="btn-mes-nav" title="Mês seguinte" href="{{ link(seguinte[0], seguinte[1]) }}">→</a>{% else %}<span class="btn-mes-nav desligado">→</span>{% endif %}
+    {% if seguinte %}<a class="btn-mes-nav" title="{{ 'Mês seguinte' if meses|length == 1 else 'Mesmos meses do ano seguinte' }}" href="{{ link(seguinte[0], seguinte[1]) }}">→</a>{% else %}<span class="btn-mes-nav desligado">→</span>{% endif %}
   </div>
 
   {% if not notas %}
-  <div class="aviso aviso-amarelo">Nenhum faturamento importado em {{ nome_mes }}/{{ ano }}{% if filiais_sel %} {{ "nesta filial" if uma_filial else "nestas filiais" }}{% endif %}.</div>
+  <div class="aviso aviso-amarelo">Nenhum faturamento importado em {{ periodo }}{% if filiais_sel %} {{ "nesta filial" if uma_filial else "nestas filiais" }}{% endif %}.</div>
   {% else %}
 
   {# Visual do quadro de combustíveis; conteúdo do antigo "Serviço × Produto".

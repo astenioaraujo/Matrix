@@ -45,15 +45,6 @@
   table.resultado tr.linha-pecas td { font-size: 15px; color: #4a90c2; }
   table.resultado tr.linha-pecas td:not(:first-child) { text-align: center; }
   table.resultado tr.final td { font-weight: 800; background: #faf7dd; border-top: 2px solid #444; }
-  .fm { position: relative; }
-  .fm-botao { padding: 6px 8px; border: 1px solid #bbb; border-radius: 6px; background: #fff; color: #111; font-size: 14px;
-              font-family: inherit; cursor: pointer; min-width: 120px; text-align: left; display: flex; justify-content: space-between; gap: 10px; }
-  .fm-caixa { display: none; position: absolute; top: 100%; left: 0; z-index: 700; margin-top: 4px; background: #fff;
-              border: 1px solid #bbb; border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.18); padding: 8px 12px; }
-  .fm-caixa.aberta { display: block; }
-  .filtros .fm-caixa label { display: flex; gap: 8px; align-items: center; font-size: 14px; color: #111; padding: 4px 0;
-                             margin: 0; white-space: nowrap; cursor: pointer; }
-  .filtros .fm-caixa label.fm-todos { border-bottom: 1px solid #eee; margin-bottom: 3px; }
   .pecas { margin-top: 18px; font-size: 17px; }
 </style>
 
@@ -64,16 +55,7 @@
 
   <form method="get" class="filtros" autocomplete="off">
     <a class="btn-mes-nav" title="{{ 'Mês anterior' if meses|length == 1 else 'Mesmos meses do ano anterior' }}" href="{{ link(anterior) }}">←</a>
-    <div class="fm" id="fm">
-      <label>Meses</label>
-      <button type="button" class="fm-botao" id="fm-botao"><span>{% if meses|length == 12 %}Todos{% elif meses|length == 1 %}{{ nomes_meses[meses[0] - 1] }}{% else %}{{ meses|length }} meses{% endif %}</span> ▾</button>
-      <div class="fm-caixa" id="fm-caixa">
-        <label class="fm-todos"><input type="checkbox" id="fm-todos" {% if meses|length == 12 %}checked{% endif %}> Selecionar todos</label>
-        {% for nome in nomes_meses %}
-        <label><input type="checkbox" class="fm-mes" name="mes" value="{{ loop.index }}" {% if loop.index in meses %}checked{% endif %}> {{ nome }}</label>
-        {% endfor %}
-      </div>
-    </div>
+    {% with fm_meses = nomes_meses, fm_sel = meses %}{% include "components/filtro_meses.html" %}{% endwith %}
     <div>
       <label>Ano</label>
       <select name="ano" onchange="this.form.submit()">{% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}</select>
@@ -106,35 +88,4 @@
   </div>
   {% endif %}
 </div>
-
-<script>
-// Meses em caixinhas: filtra sozinho pouco depois do último clique, para dar
-// tempo de marcar vários, e recarrega com a caixa aberta. Pelo menos um mês
-// fica marcado; desmarcar "Selecionar todos" deixa só o mês de antes.
-(function () {
-  const fm = document.getElementById('fm'), caixa = document.getElementById('fm-caixa');
-  const todos = document.getElementById('fm-todos'), meses = [...document.querySelectorAll('.fm-mes')];
-  const ABERTA = 'industria-meses-aberta', ULTIMO = 'industria-ultimo-mes';
-  let espera;
-  if (sessionStorage.getItem(ABERTA)) { caixa.classList.add('aberta'); sessionStorage.removeItem(ABERTA); }
-  const marcados = () => meses.filter(m => m.checked);
-  if (marcados().length === 1) sessionStorage.setItem(ULTIMO, marcados()[0].value);
-  const aplicar = () => {
-    clearTimeout(espera);
-    espera = setTimeout(() => { sessionStorage.setItem(ABERTA, '1'); fm.closest('form').submit(); }, 700);
-  };
-  document.getElementById('fm-botao').addEventListener('click', () => caixa.classList.toggle('aberta'));
-  todos.addEventListener('change', () => {
-    const fica = sessionStorage.getItem(ULTIMO) || '1';
-    meses.forEach(m => { m.checked = todos.checked || m.value === fica; });
-    aplicar();
-  });
-  meses.forEach(m => m.addEventListener('change', () => {
-    if (!marcados().length) { m.checked = true; return; }
-    todos.checked = marcados().length === meses.length;
-    aplicar();
-  }));
-  document.addEventListener('click', ev => { if (!fm.contains(ev.target)) caixa.classList.remove('aberta'); });
-})();
-</script>
 {% endblock %}
