@@ -6637,9 +6637,11 @@ def consultar_perdas_sobras():
         ano = hoje.year
         mes = hoje.month
 
-    # A tela para em ontem; "Incluir hoje" (desmarcado por padrão) traz também
-    # o dia corrente, cuja medição da manhã já fecha o dia anterior.
-    incluir_hoje = (request.args.get("incluir_hoje") or "").strip() == "1"
+    # "Incluir hoje" vem marcado por padrão (pedido do cliente, 22/12/2026);
+    # desmarcado, a tela para em ontem. O formulário manda sempre um "0"
+    # escondido antes do checkbox, então vale o último valor.
+    _incluir_vals = request.args.getlist("incluir_hoje")
+    incluir_hoje = not _incluir_vals or _incluir_vals[-1].strip() == "1"
     limite_dia = hoje if incluir_hoje else hoje - timedelta(days=1)
 
     # Deslocamento: a medicao registrada num dia se refere ao dia anterior,
@@ -7251,8 +7253,7 @@ def consultar_perdas_sobras():
         if exibicao != "grade":
             partes.append(f"exibicao={exibicao}")
         partes.append(f"dia_inicio={dia_inicio}")
-        if incluir_hoje:
-            partes.append("incluir_hoje=1")
+        partes.append(f"incluir_hoje={1 if incluir_hoje else 0}")
         partes.append("flt=1")
         partes.append(f"filtro_tipo={filtro_tipo}")
         if limite_positivo is not None:

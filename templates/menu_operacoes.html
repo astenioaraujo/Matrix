@@ -89,6 +89,17 @@
     border-color: #693d1a;
   }
 
+  /* ⚫ PERDAS E SOBRAS (grafite escuro) */
+  .btn-perdas-sobras {
+    background: #2f353b;
+    border: 1px solid #2f353b;
+  }
+
+  .btn-perdas-sobras:hover {
+    background: #1d2125;
+    border-color: #1d2125;
+  }
+
   /* 🔴 BLOQUEAR MOVIMENTAÇÕES */
   .btn-bloquear {
     background: #c0392b;
@@ -157,8 +168,8 @@
   {% endif %}
 
   {% if pode_consultar_perdas_sobras %}
-  <a href="{{ url_for('operacoes.consultar_perdas_sobras') }}" class="btn-consultar">
-    Consultar Perdas e Sobras
+  <a href="{{ url_for('operacoes.consultar_perdas_sobras') }}" class="btn-perdas-sobras">
+    Perdas e Sobras
   </a>
   {% endif %}
   

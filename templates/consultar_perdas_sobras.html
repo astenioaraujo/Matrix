@@ -159,6 +159,9 @@
     font-size: 15px;
   }
 
+  /* repetição à direita do saldo: apagada, só para orientar a leitura */
+  table th.rotulo-direita, table td.rotulo-direita { color: #a3a3a3; font-weight: 500; font-size: 13px; text-align: right; }
+
   .linha-espaco td {
     height: 12px;
     border: none;
@@ -391,6 +394,7 @@
       <div style="align-self:flex-end;">
         <label for="incluir_hoje" style="display:inline-flex; align-items:center; gap:6px; margin-bottom:9px; cursor:pointer; white-space:nowrap;"
                title="Sem marcar, a tela vai até ontem. O dia de hoje só fecha nos tanques já medidos.">
+          <input type="hidden" name="incluir_hoje" value="0">
           <input type="checkbox" id="incluir_hoje" name="incluir_hoje" value="1" style="width:auto; margin:0;"
                  {% if incluir_hoje %}checked{% endif %} onchange="this.form.submit()">
           Incluir hoje ({{ hoje_rotulo }})
@@ -484,6 +488,9 @@
     {% endfor %}
   </div>
   {% else %}
+  {# Grade larga (mais de 14 dias): repete à direita do saldo o combustível e, na faixa, o posto #}
+  {% set rotulo_direita = vis == "mes" and colunas | length > 14 %}
+  {% set total_colunas = colunas | length + (4 if rotulo_direita else 3) %}
   <table>
     <thead>
       <tr>
@@ -501,6 +508,9 @@
         {% endif %}
 
         <th class="col-total divisor-esquerda">Saldo</th>
+        {% if rotulo_direita %}
+        <th class="col-produto rotulo-direita divisor-esquerda">Produto</th>
+        {% endif %}
       </tr>
     </thead>
 
@@ -537,10 +547,13 @@
               <td class="col-total divisor-esquerda {% if tf.saldo < 0 %}perda-negativa{% elif tf.saldo > 0 %}sobra-positiva{% endif %}">
                 {{ tf.saldo | br }}
               </td>
+              {% if rotulo_direita %}
+              <td class="col-produto rotulo-direita divisor-esquerda">Total Filial</td>
+              {% endif %}
             </tr>
 
             <tr class="linha-espaco">
-              <td colspan="{{ colunas | length + 3 }}"></td>
+              <td colspan="{{ total_colunas }}"></td>
             </tr>
           {% endif %}
 
@@ -548,6 +561,9 @@
 
           <tr class="linha-filial">
             <td colspan="{{ colunas | length + 3 }}">{{ l.cod_filial }} - {{ l.nome_filial }}</td>
+            {% if rotulo_direita %}
+            <td class="divisor-esquerda" style="text-align:right;">{{ l.cod_filial }} - {{ l.nome_filial }}</td>
+            {% endif %}
           </tr>
 
         {% endif %}
@@ -577,6 +593,9 @@
           <td class="col-total divisor-esquerda {% if l.saldo < 0 %}perda-negativa{% elif l.saldo > 0 %}sobra-positiva{% endif %}">
             {{ l.saldo | br }}
           </td>
+          {% if rotulo_direita %}
+          <td class="col-produto rotulo-direita divisor-esquerda">{{ l.cod_produto }} - {{ l.produto }}</td>
+          {% endif %}
         </tr>
 
       {% endfor %}
@@ -606,10 +625,13 @@
           <td class="col-total divisor-esquerda {% if tf.saldo < 0 %}perda-negativa{% elif tf.saldo > 0 %}sobra-positiva{% endif %}">
             {{ tf.saldo | br }}
           </td>
+          {% if rotulo_direita %}
+          <td class="col-produto rotulo-direita divisor-esquerda">Total Filial</td>
+          {% endif %}
         </tr>
 
         <tr class="linha-espaco">
-          <td colspan="{{ colunas | length + 3 }}"></td>
+          <td colspan="{{ total_colunas }}"></td>
         </tr>
 
         <tr class="linha-total-geral">
@@ -634,6 +656,9 @@
           <td class="col-total divisor-esquerda {% if total_geral.saldo < 0 %}perda-negativa{% elif total_geral.saldo > 0 %}sobra-positiva{% endif %}">
             {{ total_geral.saldo | br }}
           </td>
+          {% if rotulo_direita %}
+          <td class="rotulo-direita divisor-esquerda">TOTAL GERAL</td>
+          {% endif %}
         </tr>
       {% endif %}
     </tbody>
