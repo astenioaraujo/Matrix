@@ -143,6 +143,11 @@
                      background: #fff; display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .qr-mini .quadro img { width: 100%; height: 100%; object-fit: contain; }
   .qr-mini .quadro .so-texto { font-size: 11px; color: #4a148c; font-weight: 700; padding: 6px; }
+  .quadro .pdf, .qr-pdf { color: #b71c1c; font-weight: 800; text-align: center; }
+  .quadro .pdf { font-size: 15px; }
+  .quadro .pdf span { display: block; font-size: 34px; }
+  .qr-pdf { display: inline-block; padding: 18px 26px; border: 1px solid #e0b4b4; border-radius: 10px; background: #fff7f7; text-decoration: none; }
+  .qr-colar.arrastando { background: #f3e5f5; border-color: #6a1b9a; }
   .qr-mini:hover .quadro { border-color: #6a1b9a; box-shadow: 0 2px 8px rgba(106,27,154,.25); }
   .qr-fundo { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none;
               align-items: center; justify-content: center; z-index: 900; }
@@ -463,6 +468,8 @@
       <span class="grande"></span>
       <span id="qr-instrucao"></span>: <strong>Ctrl+V</strong> / <strong>⌘V</strong>
       <br><button type="button" id="qr-btn-colar">📋 Colar da área de transferência</button>
+      <button type="button" id="qr-btn-arquivo">📁 Escolher arquivo (foto ou PDF)</button>
+      <input type="file" id="qr-arquivo" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf" hidden>
     </div>
     <div class="qr-msg" id="qr-msg"></div>
     <div class="qr-atual" id="qr-atual"></div>
@@ -501,14 +508,14 @@ const PARTES_QR = {
   texto:  { titulo: "Texto do QR Code (copia e cola)", falta: "Copie o texto do QR Code deste posto e cole aqui",
             tem: "✅ Texto anexado — cole de novo para trocar", vazio: "sem texto" },
 };
-PARTES_QR.comprovante = { titulo: "Comprovante de pagamento", falta: "Copie a imagem do comprovante deste posto e cole aqui",
-                          tem: "✅ Comprovante anexado — cole de novo para trocar", vazio: "sem comprovante" };
+PARTES_QR.comprovante = { titulo: "Comprovante de pagamento", falta: "Cole, arraste ou escolha o comprovante deste posto (foto ou PDF)",
+                          tem: "✅ Comprovante anexado — anexe outro para trocar", vazio: "sem comprovante" };
 // comprovante por posto: 'anexar' em Pagar, 'ver' em Acompanhar
 const MODO_COMP = {{ (modo_comp or none) | tojson }};
 const COMPS = {{ comprovantes | tojson }};
 let GERAIS = {{ comprovantes_gerais | tojson }};   // colados "de uma vez", sem posto
-PARTES_QR.geral = { titulo: "Comprovantes de uma vez", falta: "Copie um comprovante e cole aqui — repita para cada um",
-                    tem: "Cole o próximo comprovante (Ctrl+V / ⌘V) — cada colagem acrescenta um", vazio: "" };
+PARTES_QR.geral = { titulo: "Comprovantes de uma vez", falta: "Cole, arraste ou escolha os comprovantes (foto ou PDF)",
+                    tem: "Anexe o próximo comprovante (foto ou PDF) — cada um acrescenta", vazio: "" };
 let PAGO_FORCADO = {{ pago_forcado | tojson }};
 const URL_COMP = "{{ url_for('logistica.menu_logistica') }}api/carregamentos/{{ cab.id_carregamento if cab else 0 }}/comprovante/";
 const URL_COMP_GERAL = "{{ url_for('logistica.menu_logistica') }}api/carregamentos/{{ cab.id_carregamento if cab else 0 }}/comprovante-geral";
@@ -1155,6 +1162,12 @@ function temParte(cod, parte) {
 function dadosParte(cod, parte) { return parte === "comprovante" ? COMPS[cod] : QRS[cod]; }
 function modoParte(parte) { return parte === "comprovante" || parte === "geral" ? MODO_COMP : MODO_QR; }
 
+const ehComprovante = parte => parte === "comprovante" || parte === "geral";
+// miniatura do comprovante: PDF não abre em <img>, vira um quadro "PDF"
+function miniComp(c, alt) {
+  return c.pdf ? '<div class="pdf"><span>📄</span>PDF</div>' : `<img src="${esc(c.imagem)}" alt="${esc(alt)}">`;
+}
+
 function celulaQrParte(cod, nome, parte) {
   const tem = temParte(cod, parte), P = PARTES_QR[parte];
   let botao;
@@ -1220,10 +1233,10 @@ function desenharQrs(postos) {
     const comC = postos.filter(p => temParte(String(p.cod), "comprovante"));
     caixaC.innerHTML = !(comC.length + GERAIS.length) ? "" : '<div class="tit-mini">Comprovantes</div>' + comC.map(p =>
       `<div class="qr-mini" onclick="abrirQr('${p.cod}','comprovante')" title="${esc(p.nome)} — clique para ampliar">
-         <div class="nome">${esc(p.nome)}</div><div class="quadro"><img src="${esc(COMPS[String(p.cod)].imagem)}" alt="Comprovante ${esc(p.nome)}"></div></div>`
+         <div class="nome">${esc(p.nome)}</div><div class="quadro">${miniComp(COMPS[String(p.cod)], "Comprovante " + p.nome)}</div></div>`
     ).join("") + GERAIS.map((g, i) =>
       `<a class="qr-mini" href="${esc(g.imagem)}" target="_blank" title="Comprovante de uma vez ${i + 1} — abrir em tamanho real" style="text-decoration:none">
-         <div class="nome">De uma vez ${i + 1}</div><div class="quadro"><img src="${esc(g.imagem)}" alt="Comprovante"></div></a>`
+         <div class="nome">De uma vez ${i + 1}</div><div class="quadro">${miniComp(g, "Comprovante")}</div></a>`
     ).join("");
   }
   const caixa = document.getElementById("qr-miniaturas");
@@ -1249,7 +1262,8 @@ function desenharJanelaQr() {
   zona.style.display = editavel ? "" : "none";
   zona.classList.toggle("ok", tem);
   zona.querySelector(".grande").textContent = tem ? P.tem : P.falta;
-  document.getElementById("qr-instrucao").textContent = qrParte === "texto" ? 'Texto (o "copia e cola")' : "Imagem";
+  document.getElementById("qr-instrucao").textContent = qrParte === "texto" ? 'Texto (o "copia e cola")' : ehComprovante(qrParte) ? "Imagem ou PDF" : "Imagem";
+  document.getElementById("qr-btn-arquivo").style.display = ehComprovante(qrParte) ? "" : "none";
   document.getElementById("qr-remover").style.visibility = editavel && tem ? "visible" : "hidden";
   const atual = document.getElementById("qr-atual");
   atual.innerHTML = "";
@@ -1259,7 +1273,8 @@ function desenharJanelaQr() {
     const box = document.createElement("div"); box.className = "gerais";
     GERAIS.forEach((g, i) => {
       const d = document.createElement("div"); d.className = "g";
-      d.innerHTML = `<img src="${esc(g.imagem)}" alt="Comprovante ${i + 1}" onclick="window.open(this.src,'_blank')">
+      d.innerHTML = (g.pdf ? `<a class="qr-pdf" href="${esc(g.imagem)}" target="_blank">📄 PDF</a>`
+          : `<img src="${esc(g.imagem)}" alt="Comprovante ${i + 1}" onclick="window.open(this.src,'_blank')">`) + `
         <div>${i + 1} · ${esc(g.quando)}</div>` + (editavel ? `<button type="button" class="x" title="Remover" onclick="removerGeral(${g.id})">×</button>` : "");
       box.appendChild(d);
     });
@@ -1269,8 +1284,9 @@ function desenharJanelaQr() {
   if (!tem) return;
   if (qrParte !== "texto") {
     const a = document.createElement("a"); a.href = q.imagem; a.target = "_blank"; a.title = "Abrir em tamanho real";
-    const img = document.createElement("img"); img.src = q.imagem; img.alt = P.titulo;
-    a.appendChild(img); atual.appendChild(a);
+    if (q.pdf) { a.className = "qr-pdf"; a.title = "Abrir o PDF em outra aba"; a.textContent = "📄 Abrir o PDF do comprovante"; }
+    else { const img = document.createElement("img"); img.src = q.imagem; img.alt = P.titulo; a.appendChild(img); }
+    atual.appendChild(a);
   } else {
     const ta = document.createElement("textarea"); ta.readOnly = true; ta.value = q.texto; atual.appendChild(ta);
     const b = document.createElement("button"); b.type = "button"; b.className = "qr-copiar"; b.textContent = "Copiar texto";
@@ -1319,7 +1335,7 @@ async function enviarQr(imagem, texto) {
   texto = (texto || "").trim();
   const fd = new FormData();
   if (qrParte !== "texto") {
-    if (!imagem) { qrMsg("A área de transferência não tem imagem. Copie a imagem " + (qrParte === "comprovante" ? "do comprovante." : "do QR Code."), "erro"); return; }
+    if (!imagem) { qrMsg(ehComprovante(qrParte) ? "Nada para anexar: copie a imagem do comprovante ou use Escolher arquivo para o PDF." : "A área de transferência não tem imagem. Copie a imagem do QR Code.", "erro"); return; }
     fd.append("imagem", imagem, "colado");
   } else {
     if (!texto) { qrMsg("A área de transferência não tem texto. Copie o código copia e cola.", "erro"); return; }
@@ -1339,7 +1355,8 @@ async function enviarQr(imagem, texto) {
                     geral: d.pago ? "Comprovante " + GERAIS.length + " gravado — carregamento pago." : "Comprovante " + GERAIS.length + " gravado — cole o próximo.",
                     comprovante: d.pago ? "Comprovante gravado — todos os postos pagos." : "Comprovante gravado." }[parte];
     if (qrJanela === cod && qrParte === parte) { desenharJanelaQr(); qrMsg(feito, "ok"); }
-  } catch (e) { if (qrJanela === cod) qrMsg(e.message, "erro"); }
+    return true;
+  } catch (e) { if (qrJanela === cod) qrMsg(e.message, "erro"); return false; }
   finally { qrGravando = false; }
 }
 
@@ -1349,7 +1366,7 @@ if (MODO_QR) {
     ev.preventDefault();
     let imagem = null;
     for (const item of ev.clipboardData.items) {
-      if (item.kind === "file" && item.type.startsWith("image/")) { imagem = item.getAsFile(); break; }
+      if (item.kind === "file" && (item.type.startsWith("image/") || (item.type === "application/pdf" && ehComprovante(qrParte)))) { imagem = item.getAsFile(); break; }
     }
     enviarQr(imagem, ev.clipboardData.getData("text/plain"));
   });
@@ -1366,6 +1383,28 @@ if (MODO_QR) {
       } else { texto = await navigator.clipboard.readText(); }
       enviarQr(imagem, texto);
     } catch (e) { qrMsg("O navegador não liberou a área de transferência: use Ctrl+V / ⌘V.", "erro"); }
+  });
+  // arquivo escolhido ou arrastado: só no comprovante; "de uma vez" aceita vários
+  const enviarArquivos = async arquivos => {
+    const lista = [...arquivos], cod = qrJanela, parte = qrParte;
+    if (!ehComprovante(parte)) return;
+    if (parte === "comprovante" && lista.length > 1) { qrMsg("Este posto recebe um comprovante só: escolha um arquivo.", "erro"); return; }
+    for (const a of lista) {
+      if (qrJanela !== cod || qrParte !== parte) return;
+      if (!await enviarQr(a, "")) return;   // parou num erro: a mensagem fica na tela
+    }
+  };
+  const inpArquivo = document.getElementById("qr-arquivo");
+  document.getElementById("qr-btn-arquivo").addEventListener("click", () => {
+    inpArquivo.multiple = qrParte === "geral"; inpArquivo.value = ""; inpArquivo.click();
+  });
+  inpArquivo.addEventListener("change", () => enviarArquivos(inpArquivo.files));
+  const fundoQr = document.getElementById("qr-fundo"), zonaQr = document.getElementById("qr-colar");
+  fundoQr.addEventListener("dragover", ev => { ev.preventDefault(); if (ehComprovante(qrParte) && podeAnexar()) zonaQr.classList.add("arrastando"); });
+  fundoQr.addEventListener("dragleave", () => zonaQr.classList.remove("arrastando"));
+  fundoQr.addEventListener("drop", ev => {
+    ev.preventDefault(); zonaQr.classList.remove("arrastando");
+    if (podeAnexar()) enviarArquivos(ev.dataTransfer.files);
   });
   document.getElementById("qr-remover").addEventListener("click", async () => {
     const cod = qrJanela, parte = qrParte;

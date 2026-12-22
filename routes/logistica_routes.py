@@ -2038,8 +2038,34 @@ def _comprovantes_gerais(cur, id_carregamento):
     return [dict(_comprovante_json(r), id=r["id_carregamento_comprovante"]) for r in cur.fetchall()]
 
 
+MAX_BYTES_PDF_COMPROVANTE = 20 * 1024 * 1024
+
+
+def _ler_comprovante(arquivo):
+    """Lê o comprovante enviado (imagem ou PDF) e devolve (dados, extensao) já
+    reduzido; ValueError traz a mensagem para a tela. O PDF é reconhecido pelo
+    conteúdo: nem todo navegador manda o tipo certo."""
+    dados = arquivo.read(MAX_BYTES_PDF_COMPROVANTE + 1)
+    if not dados:
+        raise ValueError("O arquivo do comprovante está vazio.")
+    if b"%PDF" in dados[:1024]:
+        if len(dados) > MAX_BYTES_PDF_COMPROVANTE:
+            raise ValueError("PDF grande demais (máximo 20 MB).")
+        arquivo.stream.seek(0)
+        with preparar_pdf_reduzido(arquivo, "comprovante.pdf") as (caminho, _, _, _):
+            with open(caminho, "rb") as fh:
+                return fh.read(), ".pdf"
+    extensao = TIPOS_IMAGEM_QR.get((arquivo.mimetype or "").lower())
+    if not extensao:
+        raise ValueError("O comprovante precisa ser imagem (PNG, JPG, WEBP ou GIF) ou PDF.")
+    if len(dados) > MAX_BYTES_IMAGEM_QR:
+        raise ValueError("Imagem grande demais (máximo 5 MB).")
+    return reduzir_imagem_colada(dados, extensao, "comprovante")
+
+
 def _comprovante_json(r):
     return {
+        "pdf": r["imagem"].lower().endswith(".pdf"),
         "imagem": storage_url(r["imagem"], bucket=BUCKET_COMPROVANTES),
         "quando": _utc_para_br(r["atualizado_em"]).strftime("%d/%m/%Y %H:%M") if r.get("atualizado_em") else "",
         "nome": r.get("nome_usuario") or "",
@@ -2057,7 +2083,7 @@ def comprovante_carregamento_filial(id_carregamento, cod_filial, id_comprovante=
     """Comprovante de um posto (cod_filial) ou "de uma vez" (geral, sem posto:
     cada POST acrescenta um; DELETE tira o id_comprovante)."""
     geral = cod_filial is None
-    """POST com `imagem` (comprovante colado) para um posto do carregamento;
+    """POST com `imagem` (comprovante: imagem ou PDF) para um posto do carregamento;
     DELETE tira o comprovante desse posto. Quando todo posto tem comprovante,
     o carregamento está pago, e um carregamento ainda Lançado vai a 2 · Pago."""
     cod_empresa = _empresa()
@@ -2066,16 +2092,11 @@ def comprovante_carregamento_filial(id_carregamento, cod_filial, id_comprovante=
     if not remover:
         arquivo = request.files.get("imagem")
         if arquivo is None:
-            return {"ok": False, "erro": "Cole a imagem do comprovante."}, 400
-        extensao = TIPOS_IMAGEM_QR.get((arquivo.mimetype or "").lower())
-        if not extensao:
-            return {"ok": False, "erro": "O que foi colado não é uma imagem (PNG, JPG, WEBP ou GIF)."}, 400
-        dados = arquivo.read()
-        if not dados:
-            return {"ok": False, "erro": "A imagem colada está vazia."}, 400
-        if len(dados) > MAX_BYTES_IMAGEM_QR:
-            return {"ok": False, "erro": "Imagem grande demais (máximo 5 MB)."}, 400
-        dados, extensao = reduzir_imagem_colada(dados, extensao, "comprovante")
+            return {"ok": False, "erro": "Anexe a imagem ou o PDF do comprovante."}, 400
+        try:
+            dados, extensao = _ler_comprovante(arquivo)
+        except ValueError as e:
+            return {"ok": False, "erro": str(e)}, 400
 
     nome = session.get("nome_usuario", "")
     conn = get_connection()
