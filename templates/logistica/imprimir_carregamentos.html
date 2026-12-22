@@ -36,6 +36,12 @@
   tbody tr.marcada td { background: #e0f2f1; }
   .aberto { color: #0d47a1; font-size: 12px; font-weight: 700; }
   .falta { color: #b00020; font-size: 12px; font-weight: 700; }
+  .alerta { background: #fdeaea; border: 2px solid #c62828; color: #8e1b1b; border-radius: 12px; padding: 14px 18px;
+            margin-bottom: 16px; font-size: 15px; font-weight: 600; }
+  .alerta strong { display: block; font-size: 18px; margin-bottom: 4px; }
+  .alerta a { color: #0d47a1; font-weight: 800; }
+  tbody tr.barrada, tbody tr.barrada input { cursor: not-allowed; }
+  tbody tr.barrada td { background: #fff5f5; color: #888; }
   .vazio { color: #666; padding: 20px; text-align: center; }
   .flash-msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600;
                background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; }
@@ -70,6 +76,14 @@
   <label class="chk"><input type="checkbox" name="andamento" value="1" {% if ver_andamento %}checked{% endif %} onchange="this.form.submit()"> Não finalizados</label>
 </form>
 
+{% if sem_transportadora %}
+<div class="alerta" role="alert">
+  <strong>⚠ {% if sem_transportadora | length == 1 %}Há 1 carregamento sem transportadora definida{% else %}Há {{ sem_transportadora | length }} carregamentos sem transportadora definida{% endif %}</strong>
+  Nº {{ sem_transportadora | sort | join(', ') }}. {{ 'Ele não pode' if sem_transportadora | length == 1 else 'Eles não podem' }} ser impresso{{ 's' if sem_transportadora | length > 1 }} até a transportadora ser definida em
+  {% if pode_montar %}<a href="{{ url_for('logistica.carregamentos', ano=ano, mes=mes) }}">Montar Carregamentos</a>{% else %}Montar Carregamentos{% endif %} → Selecionar Transportadora.
+</div>
+{% endif %}
+
 <form class="painel" method="get" action="{{ url_for('logistica.imprimir_carregamentos_folhas') }}" target="_blank">
   {% if carregamentos %}
   <div class="acoes">
@@ -86,8 +100,8 @@
     </thead>
     <tbody>
       {% for c in carregamentos %}
-      <tr>
-        <td class="marca"><input type="checkbox" name="ids" value="{{ c.id_carregamento }}" autocomplete="off"></td>
+      <tr{% if not c.transportadora %} class="barrada" title="Sem transportadora definida: não pode ser impresso"{% endif %}>
+        <td class="marca"><input type="checkbox" name="ids" value="{{ c.id_carregamento }}" autocomplete="off"{% if not c.transportadora %} disabled{% endif %}></td>
         <td><strong>{{ c.numero }}</strong>{% if c.situacao != 'FECHADO' %} <span class="aberto">aberto</span>{% endif %}</td>
         <td>{{ c.data_pedido.strftime('%d/%m/%Y') }}</td>
         <td>{{ c.data_carregamento.strftime('%d/%m/%Y') if c.data_carregamento else '—' }}</td>
@@ -110,12 +124,13 @@
 {% if carregamentos %}
 <script>
 (function () {
-  const caixas = [...document.querySelectorAll('input[name=ids]')];
+  const caixas = [...document.querySelectorAll('input[name=ids]:not(:disabled)')];
   const todos = document.getElementById("todos"), imprimir = document.getElementById("imprimir");
   function contar() {
     const n = caixas.filter(c => c.checked).length;
     caixas.forEach(c => c.closest("tr").classList.toggle("marcada", c.checked));
-    todos.textContent = n === caixas.length ? "Desmarcar todos" : "Marcar todos";
+    todos.disabled = !caixas.length;
+    todos.textContent = n && n === caixas.length ? "Desmarcar todos" : "Marcar todos";
     imprimir.textContent = n ? `Mostrar (${n})` : "Mostrar";
     imprimir.disabled = !n;
   }

@@ -775,6 +775,8 @@ def imprimir_carregamentos():
         mes=mes,
         anos=sorted(set(range(hoje.year - 2, hoje.year + 2)) | {ano}),
         ver_andamento=ver_andamento,
+        sem_transportadora=[c["numero"] for c in lista if not c["transportadora"]],
+        pode_montar=_pode("CARREGAMENTOS"),
         url_voltar=url_for("logistica.menu_carregamentos"),
     )
 
@@ -850,6 +852,14 @@ def imprimir_carregamentos_folhas():
     finally:
         cur.close()
         conn.close()
+
+    # Sem transportadora não sai folha (decisão do cliente, 22/12/2026)
+    faltam = [c for c in folhas if not c["transportadora"]]
+    if faltam:
+        flash("Não dá para mostrar: sem transportadora definida no(s) carregamento(s) nº "
+              + ", ".join(str(c["numero"]) for c in faltam) + ".", "error")
+        dia = faltam[0]["data_pedido"]
+        return redirect(url_for("logistica.imprimir_carregamentos", ano=dia.year, mes=dia.month))
 
     for c in folhas:
         _montar_folha(c, itens.get(c["id_carregamento"], []))

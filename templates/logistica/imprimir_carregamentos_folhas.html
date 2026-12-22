@@ -18,17 +18,17 @@
   .faixa { height: 11mm; display: flex; align-items: center; justify-content: center; margin-bottom: 2.5mm;
            font-size: 24px; font-weight: 900; letter-spacing: 1px; color: #c8102e;
            background: linear-gradient(115deg, #fff 1.5%, #0b7a3b 1.5% 23%, #fff 23% 24.5%, #0b7a3b 24.5% 30%, #f1f3f2 30% 70%, #0b7a3b 70% 75.5%, #fff 75.5% 77%, #0b7a3b 77% 98.5%, #fff 98.5%); }
-  .cab { display: grid; grid-template-columns: 104mm 1fr; gap: 2.5mm; align-items: stretch; margin-bottom: 2.5mm; }
+  .cab { display: grid; grid-template-columns: 54mm 1fr; gap: 2.5mm; align-items: stretch; margin-bottom: 2.5mm; }
   .logos { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1mm; }
-  .logos img { max-width: 104mm; object-fit: contain; }
-  .logos .emp { max-height: 26mm; } .logos .tra { width: 104mm; margin: -3mm 0 -3mm; }
+  .logos img { max-width: 54mm; object-fit: contain; }
+  .logos .emp { max-height: 26mm; } .logos .tra { width: 52mm; margin: -1.5mm 0; }
   .logos .nome { font-size: 15px; font-weight: 900; color: #0b5c2e; text-align: center; }
   table { border-collapse: collapse; width: 100%; }
   .dados th { background: #0b7a3b; color: #fff; text-align: left; width: 25mm; font-size: 9.5px; }
   .dados td { background: #eaf4ee; font-size: 11px; }
   .dados th, .dados td { border: 1px solid #b7d3c2; padding: 3px 6px; height: 5.4mm; }
   .dados tr.frete td { background: #fdf0c4; font-weight: 700; }
-  .lado { display: flex; flex-direction: column; gap: 2.5mm; }
+  .lado { display: grid; grid-template-columns: 1fr 54mm; gap: 2.5mm; align-items: start; }
   .resumo th, .resumo tfoot td { background: #07512a; color: #fff; }
   .resumo th { padding: 4px 6px; font-size: 10px; }
   .resumo td { border: 1px solid #b7d3c2; padding: 3px 4px; font-size: 9.5px; background: #eaf4ee; }
@@ -50,7 +50,6 @@
              font-weight: 700; font-size: 13px; cursor: pointer; white-space: nowrap; }
   .btn-img.claro { background: #fff; color: #0b7a3b; }
   .btn-img:disabled { opacity: .55; cursor: wait; }
-  .sem-transp { flex: 1; font-size: 12px; font-weight: 700; color: #b00020; }
   .aviso { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: none; padding: 11px 18px;
            border-radius: 10px; background: #1b5e20; color: #fff; font-size: 14px; font-weight: 700; z-index: 6; }
   .aviso.erro { background: #b00020; }
@@ -127,7 +126,7 @@
 
   <div class="pe">
     <span>TRANSPORTADORA</span>
-    {% if c.transportadora %}<u>{{ c.transportadora }}</u>{% else %}<span style="color:#888;font-weight:400">não informada</span>{% endif %}
+    <u>{{ c.transportadora }}</u>
     {% if c.transportadora_cnpj %}<u>CNPJ: {{ c.transportadora_cnpj }}</u>{% endif %}
   </div>
   {% if c.observacao %}<div class="obs"><strong>Obs.:</strong> {{ c.observacao }}</div>{% endif %}
@@ -137,7 +136,6 @@
   </div>
 </section>
 <div class="acoes embaixo">
-  {% if not c.transportadora %}<span class="sem-transp">⚠ Sem transportadora: o logo dela não aparece. Marque em Montar Carregamentos → Selecionar Transportadora.</span>{% endif %}
   <button type="button" class="btn-img" onclick="copiarUm(this)">📋 Copiar imagem desta viagem</button>
 </div>
 {% else %}
