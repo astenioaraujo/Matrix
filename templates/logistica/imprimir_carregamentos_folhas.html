@@ -10,10 +10,9 @@
   @page { size: A4 portrait; margin: 8mm; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { margin: 0; background: #e9ecef; font-family: Arial, Helvetica, sans-serif; font-size: 10px; color: #111; }
-  .topo-tela { position: sticky; top: 0; display: flex; gap: 14px; align-items: center; justify-content: center;
-               padding: 10px; background: #263238; color: #fff; font-size: 14px; z-index: 5; }
-  .topo-tela button { padding: 9px 18px; border: none; border-radius: 8px; background: #2e7d32; color: #fff;
-                      font-weight: 700; font-size: 14px; cursor: pointer; }
+  .impressora { position: fixed; top: 12px; right: 16px; width: 42px; height: 42px; border: 1px solid #b0bec5; border-radius: 10px;
+                background: #fff; font-size: 22px; line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.18); z-index: 5; }
+  .impressora:hover { background: #e8f5e9; }
   .folha { width: 194mm; margin: 6mm auto; padding: 4mm; background: #fff; break-inside: avoid; page-break-inside: avoid; }
   .faixa { height: 11mm; display: flex; align-items: center; justify-content: center; margin-bottom: 2.5mm;
            font-size: 24px; font-weight: 900; letter-spacing: 1px; color: #c8102e;
@@ -46,17 +45,15 @@
   .rod { display: flex; justify-content: space-between; align-items: center; margin-top: 2mm; font-size: 8.5px; color: #666; }
   @media print {
     body { background: #fff; }
-    .topo-tela { display: none; }
+    .impressora { display: none; }
     .folha { width: auto; margin: 0 0 5mm; padding: 0 0 4mm; border-bottom: 1px dashed #999; }
     .folha:last-child { border-bottom: none; margin-bottom: 0; }
   }
 </style>
 </head>
 <body>
-<div class="topo-tela">
-  <span>{{ folhas | length }} carregamento{{ 's' if folhas | length != 1 }}</span>
-  <button type="button" onclick="window.print()">🖨 Imprimir / Salvar PDF</button>
-</div>
+{# só mostra na tela; quem quiser papel ou PDF clica na impressorinha #}
+{% if folhas %}<button type="button" class="impressora" title="Imprimir ou salvar em PDF" aria-label="Imprimir ou salvar em PDF" onclick="window.print()">🖨</button>{% endif %}
 
 {% for c in folhas %}
 <section class="folha">
@@ -121,12 +118,5 @@
 <p style="text-align:center;font-size:15px">Nenhum carregamento encontrado.</p>
 {% endfor %}
 
-{% if folhas %}
-<script>
-  // abre a janela de impressão depois que os logos carregarem (no máximo 4 s)
-  const logos = [...document.images].map(i => i.decode().catch(() => {}));
-  Promise.race([Promise.all(logos), new Promise(ok => setTimeout(ok, 4000))]).then(() => window.print());
-</script>
-{% endif %}
 </body>
 </html>

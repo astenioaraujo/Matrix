@@ -74,7 +74,7 @@
   {% if carregamentos %}
   <div class="acoes">
     <button type="button" class="btn btn-azul" id="todos">Marcar todos</button>
-    <button type="submit" class="btn btn-imprimir" id="imprimir" disabled>🖨 Imprimir</button>
+    <button type="submit" class="btn btn-imprimir" id="imprimir" disabled>Mostrar</button>
   </div>
   <table>
     <thead>
@@ -116,7 +116,7 @@
     const n = caixas.filter(c => c.checked).length;
     caixas.forEach(c => c.closest("tr").classList.toggle("marcada", c.checked));
     todos.textContent = n === caixas.length ? "Desmarcar todos" : "Marcar todos";
-    imprimir.textContent = n ? `🖨 Imprimir (${n})` : "🖨 Imprimir";
+    imprimir.textContent = n ? `Mostrar (${n})` : "Mostrar";
     imprimir.disabled = !n;
   }
   caixas.forEach(c => {
