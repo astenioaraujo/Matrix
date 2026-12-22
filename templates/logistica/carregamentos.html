@@ -38,6 +38,22 @@
   .ok-fin { color: #1e7d3a; font-size: 18px; font-weight: 800; }
   .est { font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 10px; background: #ede7f6; color: #4527a0; }
   .est.fin { background: #e6f4ea; color: #1e6b34; }
+  .btn-transp { background: #ad1457; color: #fff; font-size: inherit; }
+  .col-transp { min-width: 6em; }
+  /* a janela cresce com a lista; quem rola é a camada inteira */
+  .tr-fundo { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 1000; overflow-y: auto; padding: 40px 16px; }
+  .tr-fundo.aberto { display: block; }
+  .tr-janela { background: #fff; border-radius: 14px; padding: 20px; width: fit-content; min-width: 560px; margin: 0 auto; box-shadow: 0 12px 40px rgba(0,0,0,.3); }
+  .tr-janela h3 { margin: 0 0 14px; font-size: 20px; }
+  .tr-topo { display: flex; gap: 12px; align-items: end; margin-bottom: 14px; }
+  .tr-topo label { display: block; font-weight: 700; font-size: 13px; margin-bottom: 4px; }
+  .tr-topo select { padding: 8px; border-radius: 8px; border: 1px solid #bbb; min-width: 260px; }
+  .tr-janela td.marca { text-align: center; width: 1%; }
+  .tr-janela input[type=checkbox] { width: 17px; height: 17px; cursor: pointer; }
+  .tr-janela tr.marcada td { background: #fce4ec; }
+  .tr-pe { display: flex; gap: 10px; align-items: center; margin-top: 16px; }
+  .tr-erro { color: #9f2f2f; font-weight: 700; flex: 1; }
+  .btn-cinza { background: #e0e0e0; color: #333; }
   .vazio { color: #666; padding: 20px; text-align: center; }
   .sit { font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 10px; }
   .sit.ABERTO { background: #e3f2fd; color: #0d47a1; }
@@ -89,6 +105,7 @@
     <label class="chk"><input type="checkbox" name="andamento" value="1" {% if ver_andamento %}checked{% endif %} onchange="this.form.submit()"> Não finalizados</label>
   </div>
   <a class="btn btn-novo" href="{{ url_for('logistica.carregamento_form') }}">+ Novo Carregamento</a>
+  <button type="button" class="btn btn-transp" onclick="abrirTransp()">Selecionar Transportadora</button>
 </form>
 
 <div class="painel">
@@ -108,6 +125,7 @@
         <th class="num">Postos</th>
         <th class="num">Volume (L)</th>
         <th class="num">Valor (R$)</th>
+        <th class="col-transp">Transportadora</th>
       </tr>
     </thead>
     <tbody>
@@ -125,6 +143,7 @@
         <td class="num">{{ c.qtd_postos }}</td>
         <td class="num">{{ '{:,.0f}'.format(c.volume).replace(',', '.') }}</td>
         <td class="num">{{ c.valor | br }}</td>
+        <td class="col-transp" title="{{ c.transportadora_nome or '' }}">{{ c.transportadora or '' }}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -133,6 +152,7 @@
         <td colspan="10">TOTAL DO MÊS ({{ carregamentos|length }} carregamento{{ 's' if carregamentos|length > 1 }})</td>
         <td class="num">{{ '{:,.0f}'.format(total_volume).replace(',', '.') }}</td>
         <td class="num">{{ total_valor | br }}</td>
+        <td></td>
       </tr>
     </tfoot>
   </table>
@@ -140,5 +160,80 @@
     <div class="vazio">Nenhum carregamento{% if ver_andamento %} em andamento{% endif %} em {{ nomes_meses[mes - 1] }}/{{ ano }}.</div>
   {% endif %}
 </div>
+
+{% set marcaveis = carregamentos | selectattr('estagio', 'lt', estagio_finalizado) | list %}
+<div class="tr-fundo" id="trFundo" onclick="if (event.target === this) fecharTransp()">
+  <form class="tr-janela" method="post" action="{{ url_for('logistica.carregamentos_transportadora') }}" onsubmit="return conferirTransp()">
+    <input type="hidden" name="ano" value="{{ ano }}">
+    <input type="hidden" name="mes" value="{{ mes }}">
+    <input type="hidden" name="f" value="1">
+    {% if ver_andamento %}<input type="hidden" name="andamento" value="1">{% endif %}
+    <h3>Selecionar Transportadora</h3>
+    {% if not marcaveis %}
+      <div class="vazio">Nenhum carregamento não finalizado em {{ nomes_meses[mes - 1] }}/{{ ano }}.</div>
+    {% else %}
+    <div class="tr-topo">
+      <div>
+        <label for="trSelect">Transportadora</label>
+        <select name="id_transportadora" id="trSelect">
+          {% if transportadoras|length != 1 %}<option value="">Escolha…</option>{% endif %}
+          {% for t in transportadoras %}<option value="{{ t.id_transportadora }}">{{ t.nome_curto }} — {{ t.nome }}</option>{% endfor %}
+          <option value="0">(tirar a transportadora)</option>
+        </select>
+      </div>
+      <button type="button" class="btn btn-azul" id="trTodos" onclick="marcarTodosTransp()">Marcar todos</button>
+    </div>
+    <table>
+      <thead><tr><th></th><th>Nº</th><th>Data do pedido</th><th>Distribuidora</th><th>Motorista</th><th>Transportadora</th></tr></thead>
+      <tbody>
+        {% for c in marcaveis %}
+        <tr onclick="linhaTransp(event, this)">
+          <td class="marca"><input type="checkbox" name="ids" value="{{ c.id_carregamento }}" onchange="contarTransp()"></td>
+          <td><strong>{{ c.numero }}</strong></td>
+          <td>{{ c.data_pedido.strftime('%d/%m/%Y') }}</td>
+          <td>{{ c.distribuidora or '—' }}</td>
+          <td>{{ c.motorista or '—' }}</td>
+          <td>{{ c.transportadora or '' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    <div class="tr-pe">
+      <span class="tr-erro" id="trErro"></span>
+      <button type="button" class="btn btn-cinza" onclick="fecharTransp()">Cancelar</button>
+      {% if marcaveis %}<button type="submit" class="btn btn-transp" id="trGravar">Gravar</button>{% endif %}
+    </div>
+  </form>
+</div>
+
+<script>
+  const caixasTransp = () => [...document.querySelectorAll('#trFundo input[name=ids]')];
+  function abrirTransp() { document.getElementById('trFundo').classList.add('aberto'); contarTransp(); }
+  function fecharTransp() { document.getElementById('trFundo').classList.remove('aberto'); }
+  function linhaTransp(ev, tr) {
+    if (ev.target.type === 'checkbox') return;
+    const c = tr.querySelector('input'); c.checked = !c.checked; contarTransp();
+  }
+  function marcarTodosTransp() {
+    const cs = caixasTransp(), marcar = !cs.every(c => c.checked);
+    cs.forEach(c => c.checked = marcar); contarTransp();
+  }
+  function contarTransp() {
+    const cs = caixasTransp(); if (!cs.length) return;
+    const n = cs.filter(c => c.checked).length;
+    cs.forEach(c => c.closest('tr').classList.toggle('marcada', c.checked));
+    document.getElementById('trTodos').textContent = n === cs.length ? 'Desmarcar todos' : 'Marcar todos';
+    document.getElementById('trGravar').textContent = n ? `Gravar (${n})` : 'Gravar';
+    document.getElementById('trErro').textContent = '';
+  }
+  function conferirTransp() {
+    const falta = !document.getElementById('trSelect').value ? 'Escolha a transportadora.'
+      : !caixasTransp().some(c => c.checked) ? 'Marque pelo menos um carregamento.' : '';
+    document.getElementById('trErro').textContent = falta;
+    return !falta;
+  }
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharTransp(); });
+</script>
 
 {% endblock %}

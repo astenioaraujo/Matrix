@@ -552,6 +552,7 @@ def carregamentos():
                 c.estagio_em,
                 m.nome AS motorista, f.nome_fornecedor AS distribuidora,
                 ca.placa AS placa_carreta, cv.placa AS placa_cavalo,
+                t.nome_curto AS transportadora, t.nome AS transportadora_nome,
                 COALESCE(SUM(i.quantidade), 0) AS volume,
                 COALESCE(SUM(i.quantidade * i.preco_unitario), 0) AS valor,
                 COUNT(DISTINCT i.cod_filial) AS qtd_postos
@@ -560,12 +561,13 @@ def carregamentos():
             LEFT JOIN fornecedores_combustiveis f ON f.id_fornecedor = c.id_fornecedor
             LEFT JOIN logistica_carretas ca ON ca.id_carreta = c.id_carreta
             LEFT JOIN logistica_cavalos cv ON cv.id_cavalo = c.id_cavalo
+            LEFT JOIN logistica_transportadoras t ON t.id_transportadora = c.id_transportadora
             LEFT JOIN logistica_carregamentos_itens i ON i.id_carregamento = c.id_carregamento
             WHERE c.cod_empresa = %s
               AND EXTRACT(YEAR FROM c.data_pedido) = %s
               AND EXTRACT(MONTH FROM c.data_pedido) = %s
               """ + filtro_fin + """
-            GROUP BY c.id_carregamento, m.nome, f.nome_fornecedor, ca.placa, cv.placa
+            GROUP BY c.id_carregamento, m.nome, f.nome_fornecedor, ca.placa, cv.placa, t.nome_curto, t.nome
             ORDER BY c.data_pedido DESC, c.numero DESC
         """, (cod_empresa, ano, mes))
         lista = cur.fetchall() or []
@@ -581,6 +583,14 @@ def carregamentos():
             ORDER BY numero
         """, (cod_empresa,))
         abertos = cur.fetchall() or []
+
+        cur.execute("""
+            SELECT id_transportadora, nome_curto, nome
+            FROM logistica_transportadoras
+            WHERE cod_empresa = %s AND ativo
+            ORDER BY nome_curto
+        """, (cod_empresa,))
+        transportadoras = cur.fetchall() or []
     finally:
         cur.close()
         conn.close()
@@ -590,6 +600,7 @@ def carregamentos():
         nome_empresa=session.get("nome_empresa", ""),
         carregamentos=lista,
         abertos=abertos,
+        transportadoras=transportadoras,
         ano=ano,
         mes=mes,
         anos=sorted(set(range(hoje.year - 2, hoje.year + 2)) | {ano}),
@@ -599,6 +610,60 @@ def carregamentos():
         total_valor=sum(float(c["valor"] or 0) for c in lista),
         url_voltar=url_for("logistica.menu_carregamentos"),
     )
+
+
+@logistica_bp.route("/carregamentos/transportadora", methods=["POST"])
+@permissao_obrigatoria("LOGISTICA", "CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
+def carregamentos_transportadora():
+    """Põe a transportadora escolhida nos carregamentos marcados na lista.
+    Só mexe nos marcados e nunca em finalizado. "0" tira a transportadora."""
+    cod_empresa = _empresa()
+    volta = {k: request.form[k] for k in ("ano", "mes", "f", "andamento") if request.form.get(k)}
+    destino = redirect(url_for("logistica.carregamentos", **volta))
+
+    id_transportadora = _inteiro(request.form.get("id_transportadora"))
+    ids = sorted({i for i in map(_inteiro, request.form.getlist("ids")) if i})
+    if id_transportadora is None:
+        flash("Escolha a transportadora.", "error")
+        return destino
+    if not ids:
+        flash("Marque pelo menos um carregamento.", "error")
+        return destino
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        nome = None
+        if id_transportadora:
+            cur.execute("""
+                SELECT nome_curto FROM logistica_transportadoras
+                WHERE id_transportadora = %s AND cod_empresa = %s AND ativo
+            """, (id_transportadora, cod_empresa))
+            r = cur.fetchone()
+            if not r:
+                flash("Transportadora não encontrada.", "error")
+                return destino
+            nome = r["nome_curto"]
+        cur.execute("""
+            UPDATE logistica_carregamentos
+            SET id_transportadora = %s, atualizado_em = NOW()
+            WHERE cod_empresa = %s AND id_carregamento = ANY(%s) AND estagio < %s
+        """, (id_transportadora or None, cod_empresa, ids, ESTAGIO_FINALIZADO))
+        n = cur.rowcount
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+    quantos = f"{n} carregamento{'s' if n != 1 else ''}"
+    texto = f"Transportadora {nome} em {quantos}." if nome else f"Transportadora retirada de {quantos}."
+    if n < len(ids):
+        texto += f" {len(ids) - n} não mudaram (já finalizados)."
+    flash(texto, "success" if n else "error")
+    return destino
 
 
 def _data_iso(texto):
