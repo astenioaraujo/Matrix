@@ -71,7 +71,7 @@
 <button type="button" class="impressora" title="Imprimir ou salvar em PDF" aria-label="Imprimir ou salvar em PDF" onclick="window.print()">🖨</button>
 {% if folhas | length > 1 %}
 <div class="acoes">
-  <button type="button" class="btn-img" onclick="copiarTodos(this)" title="Todos os carregamentos juntos, numa imagem comprida">{{ ico_copiar() }}<span>Copiar todos (uma imagem só)</span></button>
+  <button type="button" class="btn-img" onclick="copiarTodos(this)" title="Todas as viagens juntas numa imagem, em duas colunas">{{ ico_copiar() }}<span>Copiar todos (uma imagem só)</span></button>
   <button type="button" class="btn-img claro" onclick="copiarVarias(this)" title="Cada viagem é uma imagem: copie, cole e clique de novo para a próxima">{{ ico_copiar() }}<span>Copiar todos (imagens individuais)</span></button>
 </div>
 {% endif %}
@@ -184,17 +184,26 @@ async function desenhar(folha) {
 async function gerarImagem(quais) {
   const partes = [];
   for (const f of quais) partes.push(await desenhar(f));
-  const vao = 14, larg = Math.max(...partes.map(p => p.l));
-  const alt = partes.reduce((t, p) => t + p.a, 0) + vao * (partes.length - 1);
+  // várias viagens: duas colunas (1ª à esquerda, 2ª à direita, 3ª à esquerda…), bem separadas
+  const varias = partes.length > 1, cols = varias ? 2 : 1, vao = varias ? 60 : 0, borda = varias ? 40 : 0;
+  const l = Math.max(...partes.map(p => p.l));
+  const alturas = [];                          // cada linha tem a altura da viagem mais alta
+  partes.forEach((p, i) => { const n = Math.floor(i / cols); alturas[n] = Math.max(alturas[n] || 0, p.a); });
+  const larg = l * cols + vao * (cols - 1) + borda * 2;
+  const alt = alturas.reduce((t, a) => t + a, 0) + vao * (alturas.length - 1) + borda * 2;
   const esc = Math.min(ESCALA, ALTURA_MAXIMA / alt);
   const tela = document.createElement("canvas");
   tela.width = Math.round(larg * esc); tela.height = Math.round(alt * esc);
   const ctx = tela.getContext("2d");
-  ctx.fillStyle = partes.length > 1 ? "#e9ecef" : "#fff";
+  ctx.fillStyle = varias ? "#cfd8dc" : "#fff";
   ctx.fillRect(0, 0, tela.width, tela.height);
   ctx.scale(esc, esc);
-  let y = 0;
-  for (const p of partes) { ctx.drawImage(p.img, 0, y, p.l, p.a); y += p.a + vao; }
+  let y = borda;
+  partes.forEach((p, i) => {
+    const col = i % cols;
+    ctx.drawImage(p.img, borda + col * (l + vao), y, p.l, p.a);
+    if (col === cols - 1) y += alturas[Math.floor(i / cols)] + vao;
+  });
   return new Promise((ok, falha) => tela.toBlob(b => b ? ok(b) : falha(new Error("imagem vazia")), "image/png"));
 }
 
@@ -205,14 +214,12 @@ function avisar(texto, erro) {
   clearTimeout(timerAviso); timerAviso = setTimeout(() => { el.style.display = "none"; }, erro ? 7000 : 5000);
 }
 
-async function copiar(botao, quais, pronto, texto) {
+async function copiar(botao, quais, pronto) {
   botao.disabled = true;
   try {
     if (!navigator.clipboard || !window.ClipboardItem) throw new Error("sem área de transferência");
     // a promessa vai dentro do ClipboardItem: a cópia vale pelo clique, mesmo demorando
-    const partes = { "image/png": gerarImagem(quais) };
-    if (texto) partes["text/plain"] = new Blob([texto], { type: "text/plain" });
-    await navigator.clipboard.write([new ClipboardItem(partes)]);
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": gerarImagem(quais) })]);
     avisar(pronto);
     return true;
   } catch (e) {
@@ -244,8 +251,7 @@ let proxima = 0;
 async function copiarProxima(botao) {
   const n = proxima, total = folhas.length, ultima = n + 1 === total;
   const ok = await copiar(botao, [folhas[n]], `${n + 1} de ${total}: ${folhas[n].dataset.nome} copiado. `
-    + (ultima ? "Cole; essa foi a última." : "Cole e clique de novo para a próxima."),
-    ".\r\n");     // ponto + Enter junto da imagem, para o WhatsApp não juntar uma na outra
+    + (ultima ? "Cole; essa foi a última." : "Cole e clique de novo para a próxima."));
   if (!ok) return;
   proxima = ultima ? 0 : n + 1;
   botao.querySelector("span").textContent = ultima ? "Copiar todos (imagens individuais)"
