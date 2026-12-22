@@ -76,6 +76,12 @@
   .conta .regra { color: #777; font-size: 13px; }
   .erro-lancar { color: #c62828; font-weight: 700; margin-top: 8px; }
 
+  .grade td.data-col { padding: 2px 4px; }
+  .grade .seta-dia { height: 28px; font-size: 16px; }
+  .grade td.data-col.mudando span { color: #1b5e20; font-weight: 700; }
+  .aviso-data { font-weight: 600; color: #1e6b34; margin-bottom: 10px; }
+  .aviso-data:empty { display: none; }
+  .aviso-data.falhou { color: #c62828; }
   .blocos { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; }
   .blocos h3 { margin: 0 0 8px; font-size: 17px; }
   .btn-fornecedores { padding: 8px 12px; border: 1px solid #c7c7c7; border-radius: 8px; background: #f7f7f7;
@@ -166,7 +172,9 @@
   <div class="erro-lancar" id="erro" role="alert"></div>
 </form>
 
-<div class="blocos">
+<div class="aviso-data" id="aviso-data" role="status"></div>
+
+<div class="blocos" id="blocos">
   <div>
     <h3>Compras de {{ nomes_meses[mes - 1] }}/{{ ano }}</h3>
     {% if compras %}
@@ -175,7 +183,11 @@
       <tbody>
         {% for c in compras %}
         <tr>
-          <td title="Lançado por {{ c.nome_usuario or '—' }}">{{ c.data.strftime('%d/%m/%Y') }}</td>
+          <td class="data-col" data-id="{{ c.id_compra }}" data-data="{{ c.data.isoformat() }}" data-posto="{{ c.nome_filial }}">
+            <button type="button" class="seta-dia" data-mover="-1" title="Voltar um dia" aria-label="Voltar um dia">↑</button>
+            <span title="Lançado por {{ c.nome_usuario or '—' }}">{{ c.data.strftime('%d/%m/%Y') }}</span>
+            <button type="button" class="seta-dia" data-mover="1" title="Avançar um dia" aria-label="Avançar um dia" {% if c.data >= hoje %}disabled{% endif %}>↓</button>
+          </td>
           <td><span class="numero">{{ c.cod_filial }}</span>{{ c.nome_filial }}</td>
           <td class="forn-col" title="{{ c.fornecedor or '' }}">{{ c.fornecedor or '' }}</td>
           <td class="num" style="color:inherit;font-weight:600">{{ br(c.valor) }}</td>
@@ -248,6 +260,12 @@
   }
   const br = n => n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+  function somarDias(iso, dias) {
+    const [a, m, d] = iso.split("-").map(Number);
+    const x = new Date(a, m - 1, d + dias);
+    return x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
+  }
+
   function item(rotulo, valor, destaque) {
     const s = document.createElement("span");
     s.append(rotulo + ": ");
@@ -307,9 +325,7 @@
   });
   form.querySelectorAll("[data-dias]").forEach(b => b.addEventListener("click", () => {
     if (!$("data").value) return;
-    const [a, m, d] = $("data").value.split("-").map(Number);
-    const x = new Date(a, m - 1, d + Number(b.dataset.dias));
-    const iso = x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
+    const iso = somarDias($("data").value, Number(b.dataset.dias));
     if (iso > $("data").max) return;
     $("data").value = iso;
     buscarSaldo();
@@ -391,7 +407,73 @@
     $("btn-salvar").disabled = false;
   });
 
-  document.querySelectorAll(".editar").forEach(b => b.addEventListener("click", () => {
+  // Setinhas da data no grid. Vários cliques seguidos viram uma gravação só, um
+  // instante depois do último; aí os quadros são relidos, com a ordem e os
+  // saldos novos, sem perder o que estiver digitado no lançamento.
+  const URL_DATA = "{{ url_for('suprimentos.mudar_data_compra_uso_consumo', id_compra=0) }}";
+  const MES_TELA = "{{ '%04d-%02d' | format(ano, mes) }}";
+  const mudancas = new Map();   // id → { iso, posto }
+  let relogio = null, gravandoDatas = false;
+  const dataBR = iso => iso.split("-").reverse().join("/");
+
+  function mandarData(id, iso, extra) {
+    return fetch(URL_DATA.replace("/0/", "/" + id + "/"),
+                 Object.assign({ method: "POST", body: new URLSearchParams({ data: iso }) }, extra));
+  }
+  function moverData(b) {
+    if (gravandoDatas) return;
+    const td = b.closest("td"), hoje = $("data").max;
+    const iso = somarDias(td.dataset.data, Number(b.dataset.mover));
+    if (iso > hoje) return;
+    td.dataset.data = iso;
+    td.classList.add("mudando");
+    td.querySelector("span").textContent = dataBR(iso);
+    td.querySelector('[data-mover="1"]').disabled = iso >= hoje;
+    mudancas.set(td.dataset.id, { iso: iso, posto: td.dataset.posto });
+    clearTimeout(relogio);
+    relogio = setTimeout(gravarDatas, 900);
+  }
+  async function gravarDatas() {
+    gravandoDatas = true;
+    const aviso = $("aviso-data"), recados = [];
+    let falhou = false;
+    for (const [id, m] of Array.from(mudancas)) {
+      mudancas.delete(id);
+      let j;
+      try { j = await (await mandarData(id, m.iso)).json(); }
+      catch (e) { j = { ok: false, erro: "Não foi possível gravar a data. Confira a conexão." }; }
+      if (!j.ok) { falhou = true; recados.push(m.posto + ": " + j.erro); continue; }
+      if (m.iso.slice(0, 7) !== MES_TELA) recados.push("A compra de " + m.posto + " passou para " + dataBR(m.iso) + " e está na lista daquele mês.");
+      if ($("id_compra").value === id) $("data").value = m.iso;   // a mesma compra aberta em Editar
+    }
+    aviso.textContent = recados.join(" ");
+    aviso.classList.toggle("falhou", falhou);
+    try {
+      const pagina = new DOMParser().parseFromString(await (await fetch(location.href)).text(), "text/html");
+      $("blocos").replaceWith(document.adoptNode(pagina.getElementById("blocos")));
+      const aberto = $("id_compra").value && document.querySelector('.editar[data-id="' + $("id_compra").value + '"]');
+      if (aberto) aberto.closest("tr").classList.add("editando");
+    } catch (e) {
+      aviso.textContent = "Não foi possível atualizar a lista. Recarregue a página.";
+      aviso.classList.add("falhou");
+    }
+    gravandoDatas = false;
+    buscarSaldo();
+  }
+  // saiu da página antes de gravar: manda o que faltou
+  window.addEventListener("pagehide", () => {
+    clearTimeout(relogio);
+    mudancas.forEach((m, id) => mandarData(id, m.iso, { keepalive: true }));
+    mudancas.clear();
+  });
+
+  // no document porque os quadros são trocados quando uma data muda
+  document.addEventListener("click", e => {
+    const seta = e.target.closest("[data-mover]"), b = e.target.closest(".editar");
+    if (seta) moverData(seta);
+    if (b) editar(b);
+  });
+  function editar(b) {
     limparErro();
     document.querySelectorAll("tr.editando").forEach(t => t.classList.remove("editando"));
     b.closest("tr").classList.add("editando");
@@ -407,7 +489,7 @@
     form.scrollIntoView({ block: "center" });
     $("valor").focus();
     buscarSaldo();
-  }));
+  }
   $("btn-cancelar").addEventListener("click", () => {
     form.reset();
     $("id_compra").value = "";

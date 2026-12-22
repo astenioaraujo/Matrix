@@ -444,6 +444,36 @@ def salvar_compra_uso_consumo():
         filial=filtro if filtro == filial else None))
 
 
+@suprimentos_bp.route("/uso-consumo/compras/<int:id_compra>/data", methods=["POST"])
+@permissao_obrigatoria("SUPRIMENTOS", "COMPRAS_USO_CONSUMO",
+                       redirecionar_para="suprimentos.menu_suprimentos")
+def mudar_data_compra_uso_consumo(id_compra):
+    """Setinhas ↑ ↓ do grid: muda só a data da compra."""
+    data = _data_iso(request.form.get("data"))
+    if not data or data.year < 2000:
+        return jsonify(ok=False, erro="Data inválida."), 400
+    if data > _hoje_br():
+        return jsonify(ok=False, erro="A data da compra não pode ser futura."), 400
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            UPDATE suprimentos_compras SET data = %s, atualizado_em = now()
+            WHERE id_suprimentos_compra = %s AND cod_empresa = %s
+        """, (data, id_compra, str(session["cod_empresa"]).strip()))
+        alterados = cur.rowcount
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+    if not alterados:
+        return jsonify(ok=False, erro="Esse lançamento não existe mais. Recarregue a tela."), 404
+    return jsonify(ok=True)
+
+
 @suprimentos_bp.route("/uso-consumo/compras/<int:id_compra>/excluir", methods=["POST"])
 @permissao_obrigatoria("SUPRIMENTOS", "COMPRAS_USO_CONSUMO",
                        redirecionar_para="suprimentos.menu_suprimentos")
