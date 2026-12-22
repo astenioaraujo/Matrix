@@ -259,13 +259,13 @@ def reduzir_imagem_colada(dados, extensao_original, tipo="comprovante"):
 
 
 # ------------------------------------------------------------------
-# Logo (Logística → Transportadoras). Aparece pequeno na tela: 500 px no lado
-# maior bastam para ficar nítido. Fundo transparente é mantido (PNG com
+# Logo (Logística → Transportadoras). 800 px no lado maior: na folha de Imprimir
+# Carregamentos ele sai com 104 mm de largura, e 500 px borravam. Fundo transparente é mantido (PNG com
 # todas as cores: reduzir a 256 deixava faixas no degradê e a sombra
 # serrilhada); sem transparência vira JPEG.
 # ------------------------------------------------------------------
 
-LADO_MAXIMO_LOGO = 500
+LADO_MAXIMO_LOGO = 800
 QUALIDADE_LOGO = 88
 
 

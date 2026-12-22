@@ -18,17 +18,17 @@
   .faixa { height: 11mm; display: flex; align-items: center; justify-content: center; margin-bottom: 2.5mm;
            font-size: 24px; font-weight: 900; letter-spacing: 1px; color: #c8102e;
            background: linear-gradient(115deg, #fff 1.5%, #0b7a3b 1.5% 23%, #fff 23% 24.5%, #0b7a3b 24.5% 30%, #f1f3f2 30% 70%, #0b7a3b 70% 75.5%, #fff 75.5% 77%, #0b7a3b 77% 98.5%, #fff 98.5%); }
-  .cab { display: grid; grid-template-columns: 69mm 1fr 50mm; gap: 2.5mm; align-items: stretch; margin-bottom: 2.5mm; }
+  .cab { display: grid; grid-template-columns: 104mm 1fr; gap: 2.5mm; align-items: stretch; margin-bottom: 2.5mm; }
   .logos { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1mm; }
-  .logos img { max-width: 69mm; object-fit: contain; }
-  .logos .emp { max-height: 22mm; } .logos .tra { width: 69mm; max-height: 26mm; margin: -2.5mm 0 -2mm; }
+  .logos img { max-width: 104mm; object-fit: contain; }
+  .logos .emp { max-height: 26mm; } .logos .tra { width: 104mm; margin: -3mm 0 -3mm; }
   .logos .nome { font-size: 15px; font-weight: 900; color: #0b5c2e; text-align: center; }
   table { border-collapse: collapse; width: 100%; }
   .dados th { background: #0b7a3b; color: #fff; text-align: left; width: 25mm; font-size: 9.5px; }
   .dados td { background: #eaf4ee; font-size: 11px; }
   .dados th, .dados td { border: 1px solid #b7d3c2; padding: 3px 6px; height: 5.4mm; }
   .dados tr.frete td { background: #fdf0c4; font-weight: 700; }
-  .resumo { align-self: start; }
+  .lado { display: flex; flex-direction: column; gap: 2.5mm; }
   .resumo th, .resumo tfoot td { background: #07512a; color: #fff; }
   .resumo th { padding: 4px 6px; font-size: 10px; }
   .resumo td { border: 1px solid #b7d3c2; padding: 3px 4px; font-size: 9.5px; background: #eaf4ee; }
@@ -83,6 +83,7 @@
       {% if logo_empresa %}<img class="emp" src="{{ logo_empresa }}" alt="{{ nome_empresa }}">{% else %}<div class="nome">{{ nome_empresa }}</div>{% endif %}
       {% if c.transportadora_logo %}<img class="tra" src="{{ c.transportadora_logo }}" alt="{{ c.transportadora }}">{% endif %}
     </div>
+    <div class="lado">
     <table class="dados">
       <tr><th>CAMINHÃO</th><td>{{ c.cavalo or '' }}</td></tr>
       <tr><th>CARRETA</th><td>{{ c.carreta or '' }}</td></tr>
@@ -101,6 +102,7 @@
       </tbody>
       <tfoot><tr><td>TOTAL</td><td class="n">{{ litros(c.qtd_total) }} L</td><td class="n">R$ {{ c.valor_total | br }}</td></tr></tfoot>
     </table>
+    </div>
   </div>
 
   <div class="tit">PEDIDOS — CARREGAMENTO Nº {{ c.numero }}</div>
