@@ -127,7 +127,7 @@
 
   <div class="pe">
     <span>TRANSPORTADORA</span>
-    <u>{{ c.transportadora or '—' }}</u>
+    {% if c.transportadora %}<u>{{ c.transportadora }}</u>{% else %}<span style="color:#888;font-weight:400">não informada</span>{% endif %}
     {% if c.transportadora_cnpj %}<u>CNPJ: {{ c.transportadora_cnpj }}</u>{% endif %}
   </div>
   {% if c.observacao %}<div class="obs"><strong>Obs.:</strong> {{ c.observacao }}</div>{% endif %}
