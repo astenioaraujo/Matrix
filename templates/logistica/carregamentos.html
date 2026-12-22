@@ -52,6 +52,8 @@
   .tr-janela input[type=checkbox] { width: 17px; height: 17px; cursor: pointer; }
   .tr-janela tr.marcada td { background: #fce4ec; }
   .tr-pe { display: flex; gap: 10px; align-items: center; margin-top: 16px; }
+  .tr-janela [hidden] { display: none !important; }
+  .tr-nota { color: #555; font-size: 13px; margin-bottom: 10px; }
   .tr-erro { color: #9f2f2f; font-weight: 700; flex: 1; }
   .btn-cinza { background: #e0e0e0; color: #333; }
   .vazio { color: #666; padding: 20px; text-align: center; }
@@ -175,25 +177,24 @@
     <div class="tr-topo">
       <div>
         <label for="trSelect">Transportadora</label>
-        <select name="id_transportadora" id="trSelect">
+        <select name="id_transportadora" id="trSelect" onchange="mostrarTransp(true)">
           {% if transportadoras|length != 1 %}<option value="">Escolha…</option>{% endif %}
           {% for t in transportadoras %}<option value="{{ t.id_transportadora }}">{{ t.nome_curto }} — {{ t.nome }}</option>{% endfor %}
-          <option value="0">(tirar a transportadora)</option>
         </select>
       </div>
       <button type="button" class="btn btn-azul" id="trTodos" onclick="marcarTodosTransp()">Marcar todos</button>
     </div>
-    <table>
-      <thead><tr><th></th><th>Nº</th><th>Data do pedido</th><th>Distribuidora</th><th>Motorista</th><th>Transportadora</th></tr></thead>
+    <div class="tr-nota" id="trNota"></div>
+    <table id="trTabela">
+      <thead><tr><th></th><th>Nº</th><th>Data do pedido</th><th>Distribuidora</th><th>Motorista</th></tr></thead>
       <tbody>
         {% for c in marcaveis %}
-        <tr onclick="linhaTransp(event, this)">
-          <td class="marca"><input type="checkbox" name="ids" value="{{ c.id_carregamento }}" onchange="contarTransp()"></td>
+        <tr data-transp="{{ c.id_transportadora or '' }}" onclick="linhaTransp(event, this)">
+          <td class="marca"><input type="hidden" name="mostrados" value="{{ c.id_carregamento }}"><input type="checkbox" name="ids" value="{{ c.id_carregamento }}" onchange="contarTransp()"></td>
           <td><strong>{{ c.numero }}</strong></td>
           <td>{{ c.data_pedido.strftime('%d/%m/%Y') }}</td>
           <td>{{ c.distribuidora or '—' }}</td>
           <td>{{ c.motorista or '—' }}</td>
-          <td>{{ c.transportadora or '' }}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -208,28 +209,52 @@
 </div>
 
 <script>
-  const caixasTransp = () => [...document.querySelectorAll('#trFundo input[name=ids]')];
-  function abrirTransp() { document.getElementById('trFundo').classList.add('aberto'); contarTransp(); }
+  // Só aparecem os carregamentos da transportadora escolhida (já marcados) e os
+  // que não têm nenhuma. Os de outra ficam escondidos e fora do envio; para
+  // liberar um deles, escolhe-se a dona e desmarca-se.
+  const linhasTransp = () => [...document.querySelectorAll('#trTabela tbody tr')];
+  const caixaDe = tr => tr.querySelector('input[type=checkbox]');
+  const caixasTransp = () => linhasTransp().filter(tr => !tr.hidden).map(caixaDe);
+  const mudouTransp = () => caixasTransp().some(c => c.checked !== (c.closest('tr').dataset.transp !== ''));
+  function abrirTransp() { document.getElementById('trFundo').classList.add('aberto'); mostrarTransp(false); }
   function fecharTransp() { document.getElementById('trFundo').classList.remove('aberto'); }
+  function mostrarTransp(trocou) {
+    const sel = document.getElementById('trSelect'); if (!sel) return;
+    const perdeu = trocou && mudouTransp(), id = sel.value;
+    let deOutra = 0, visiveis = 0;
+    linhasTransp().forEach(tr => {
+      const dona = tr.dataset.transp, ver = id !== '' && (dona === '' || dona === id);
+      tr.hidden = !ver;
+      tr.querySelectorAll('input').forEach(i => i.disabled = !ver);
+      caixaDe(tr).checked = ver && dona === id;
+      if (ver) visiveis++; else if (id && dona) deOutra++;
+    });
+    document.getElementById('trTabela').hidden = !visiveis;
+    document.getElementById('trTodos').hidden = !visiveis;
+    document.getElementById('trNota').textContent = !id ? 'Escolha a transportadora para ver os carregamentos.'
+      : (visiveis ? '' : 'Nenhum carregamento livre. ')
+        + (deOutra ? `${deOutra} já ${deOutra > 1 ? 'são' : 'é'} de outra transportadora e não aparece${deOutra > 1 ? 'm' : ''} aqui.` : '');
+    contarTransp();
+    if (perdeu) document.getElementById('trErro').textContent = 'O que você marcou antes de trocar não foi gravado.';
+  }
   function linhaTransp(ev, tr) {
     if (ev.target.type === 'checkbox') return;
-    const c = tr.querySelector('input'); c.checked = !c.checked; contarTransp();
+    const c = caixaDe(tr); c.checked = !c.checked; contarTransp();
   }
   function marcarTodosTransp() {
     const cs = caixasTransp(), marcar = !cs.every(c => c.checked);
     cs.forEach(c => c.checked = marcar); contarTransp();
   }
   function contarTransp() {
-    const cs = caixasTransp(); if (!cs.length) return;
-    const n = cs.filter(c => c.checked).length;
+    const cs = caixasTransp(), n = cs.filter(c => c.checked).length;
     cs.forEach(c => c.closest('tr').classList.toggle('marcada', c.checked));
-    document.getElementById('trTodos').textContent = n === cs.length ? 'Desmarcar todos' : 'Marcar todos';
+    document.getElementById('trTodos').textContent = cs.length && n === cs.length ? 'Desmarcar todos' : 'Marcar todos';
     document.getElementById('trGravar').textContent = n ? `Gravar (${n})` : 'Gravar';
     document.getElementById('trErro').textContent = '';
   }
   function conferirTransp() {
     const falta = !document.getElementById('trSelect').value ? 'Escolha a transportadora.'
-      : !caixasTransp().some(c => c.checked) ? 'Marque pelo menos um carregamento.' : '';
+      : !mudouTransp() ? 'Nada mudou: marque ou desmarque algum carregamento.' : '';
     document.getElementById('trErro').textContent = falta;
     return !falta;
   }

@@ -552,7 +552,7 @@ def carregamentos():
                 c.estagio_em,
                 m.nome AS motorista, f.nome_fornecedor AS distribuidora,
                 ca.placa AS placa_carreta, cv.placa AS placa_cavalo,
-                t.nome_curto AS transportadora, t.nome AS transportadora_nome,
+                c.id_transportadora, t.nome_curto AS transportadora, t.nome AS transportadora_nome,
                 COALESCE(SUM(i.quantidade), 0) AS volume,
                 COALESCE(SUM(i.quantidade * i.preco_unitario), 0) AS valor,
                 COUNT(DISTINCT i.cod_filial) AS qtd_postos
@@ -587,9 +587,9 @@ def carregamentos():
         cur.execute("""
             SELECT id_transportadora, nome_curto, nome
             FROM logistica_transportadoras
-            WHERE cod_empresa = %s AND ativo
+            WHERE cod_empresa = %s AND (ativo OR id_transportadora = ANY(%s))
             ORDER BY nome_curto
-        """, (cod_empresa,))
+        """, (cod_empresa, [c["id_transportadora"] for c in lista if c["id_transportadora"]]))
         transportadoras = cur.fetchall() or []
     finally:
         cur.close()
@@ -615,41 +615,49 @@ def carregamentos():
 @logistica_bp.route("/carregamentos/transportadora", methods=["POST"])
 @permissao_obrigatoria("LOGISTICA", "CARREGAMENTOS", redirecionar_para="logistica.menu_logistica")
 def carregamentos_transportadora():
-    """Põe a transportadora escolhida nos carregamentos marcados na lista.
-    Só mexe nos marcados e nunca em finalizado. "0" tira a transportadora."""
+    """Grava a janela Selecionar Transportadora. Ela mostra os carregamentos da
+    transportadora escolhida (marcados) e os que não têm nenhuma: o marcado
+    passa a ser dela, o desmarcado que era dela fica sem. Carregamento de outra
+    transportadora nunca é tocado, nem finalizado."""
     cod_empresa = _empresa()
     volta = {k: request.form[k] for k in ("ano", "mes", "f", "andamento") if request.form.get(k)}
     destino = redirect(url_for("logistica.carregamentos", **volta))
 
     id_transportadora = _inteiro(request.form.get("id_transportadora"))
-    ids = sorted({i for i in map(_inteiro, request.form.getlist("ids")) if i})
-    if id_transportadora is None:
+    marcados = {i for i in map(_inteiro, request.form.getlist("ids")) if i}
+    mostrados = {i for i in map(_inteiro, request.form.getlist("mostrados")) if i}
+    if not id_transportadora:
         flash("Escolha a transportadora.", "error")
-        return destino
-    if not ids:
-        flash("Marque pelo menos um carregamento.", "error")
         return destino
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
-        nome = None
-        if id_transportadora:
+        cur.execute("""
+            SELECT nome_curto, ativo FROM logistica_transportadoras
+            WHERE id_transportadora = %s AND cod_empresa = %s
+        """, (id_transportadora, cod_empresa))
+        transp = cur.fetchone()
+        if not transp:
+            flash("Transportadora não encontrada.", "error")
+            return destino
+
+        postos = 0
+        if transp["ativo"]:      # inativa só perde carregamento, não ganha
             cur.execute("""
-                SELECT nome_curto FROM logistica_transportadoras
-                WHERE id_transportadora = %s AND cod_empresa = %s AND ativo
-            """, (id_transportadora, cod_empresa))
-            r = cur.fetchone()
-            if not r:
-                flash("Transportadora não encontrada.", "error")
-                return destino
-            nome = r["nome_curto"]
+                UPDATE logistica_carregamentos
+                SET id_transportadora = %s, atualizado_em = NOW()
+                WHERE cod_empresa = %s AND id_carregamento = ANY(%s)
+                  AND id_transportadora IS NULL AND estagio < %s
+            """, (id_transportadora, cod_empresa, list(marcados), ESTAGIO_FINALIZADO))
+            postos = cur.rowcount
         cur.execute("""
             UPDATE logistica_carregamentos
-            SET id_transportadora = %s, atualizado_em = NOW()
-            WHERE cod_empresa = %s AND id_carregamento = ANY(%s) AND estagio < %s
-        """, (id_transportadora or None, cod_empresa, ids, ESTAGIO_FINALIZADO))
-        n = cur.rowcount
+            SET id_transportadora = NULL, atualizado_em = NOW()
+            WHERE cod_empresa = %s AND id_carregamento = ANY(%s)
+              AND id_transportadora = %s AND estagio < %s
+        """, (cod_empresa, list(mostrados - marcados), id_transportadora, ESTAGIO_FINALIZADO))
+        tirados = cur.rowcount
         conn.commit()
     except Exception:
         conn.rollback()
@@ -658,11 +666,13 @@ def carregamentos_transportadora():
         cur.close()
         conn.close()
 
-    quantos = f"{n} carregamento{'s' if n != 1 else ''}"
-    texto = f"Transportadora {nome} em {quantos}." if nome else f"Transportadora retirada de {quantos}."
-    if n < len(ids):
-        texto += f" {len(ids) - n} não mudaram (já finalizados)."
-    flash(texto, "success" if n else "error")
+    partes = []
+    if postos:
+        partes.append(f"{postos} carregamento{'s' if postos > 1 else ''} marcado{'s' if postos > 1 else ''}")
+    if tirados:
+        partes.append(f"{tirados} desmarcado{'s' if tirados > 1 else ''}")
+    flash(f"{transp['nome_curto']}: {' e '.join(partes) if partes else 'nada mudou'}.",
+          "success" if partes else "error")
     return destino
 
 
