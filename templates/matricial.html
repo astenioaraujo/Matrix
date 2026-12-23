@@ -150,12 +150,8 @@
   }
     .mes-nav {
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     gap: 6px;
-  }
-
-  .mes-nav select {
-    min-width: 90px;
   }
 
   .btn-mes-nav {
@@ -169,10 +165,21 @@
     font-weight: 900;
     cursor: pointer;
     padding: 0;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
   }
 
   .btn-mes-nav:hover {
     background: #a5d6a7;
+  }
+
+  .btn-mes-nav.apagada {
+    background: #eee;
+    color: #aaa;
+    cursor: default;
   }
   .btn-acao {
     padding: 10px 16px;
@@ -267,7 +274,7 @@
 </style>
 
 <div class="page-matricial">
-  <h2>Consulta Matricial</h2>
+  <h2>Consulta Matricial — {{ periodo }}</h2>
 
   <form method="get" style="margin-bottom: 20px;">
     <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end;">
@@ -281,21 +288,16 @@
         </select>
       </div>
 
-      <div>
-        <label for="mes">Mês</label><br>
-        <div class="mes-nav">
-            <button type="button" class="btn-mes-nav" onclick="mudarMes(-1)">←</button>
-
-            <select id="mes" name="mes">
-            <option value="">(Todos)</option>
-            {% for m in meses %}
-                <option value="{{ m }}" {% if mes_sel|string == m|string %}selected{% endif %}>{{ m }}</option>
-            {% endfor %}
-            </select>
-
-            <button type="button" class="btn-mes-nav" onclick="mudarMes(1)">→</button>
-        </div>
-        </div>
+      {% macro seta(url, simbolo, titulo) %}
+        {% if url %}<a class="btn-mes-nav" href="{{ url }}" title="{{ titulo }}">{{ simbolo }}</a>
+        {% else %}<span class="btn-mes-nav apagada" title="Sem lançamentos nesse período">{{ simbolo }}</span>{% endif %}
+      {% endmacro %}
+      {% set um_mes = meses_sel|length == 1 %}
+      <div class="mes-nav filtros">
+        {{ seta(url_anterior, "←", "Mês anterior" if um_mes else "Mesmos meses do ano anterior") }}
+        {% with fm_meses = nomes_meses, fm_sel = meses_sel %}{% include "components/filtro_meses.html" %}{% endwith %}
+        {{ seta(url_seguinte, "→", "Mês seguinte" if um_mes else "Mesmos meses do ano seguinte") }}
+      </div>
 
         <div>
             <label for="filial">Filial</label><br>
@@ -541,42 +543,6 @@
 
     atualizarTotalFinal();
 
-    function mudarMes(delta) {
-        const selectMes = document.getElementById("mes");
-        const selectAno = document.getElementById("ano");
-
-        if (!selectMes || !selectAno) {
-        return;
-        }
-
-        let mes = parseInt(selectMes.value || "0", 10);
-        let ano = parseInt(selectAno.value || new Date().getFullYear(), 10);
-
-        if (!mes || mes < 1 || mes > 12) {
-        mes = new Date().getMonth() + 1;
-        }
-
-        mes += delta;
-
-        if (mes < 1) {
-        mes = 12;
-        ano -= 1;
-        }
-
-        if (mes > 12) {
-        mes = 1;
-        ano += 1;
-        }
-
-        selectMes.value = String(mes);
-
-        const optionAno = Array.from(selectAno.options).find(opt => opt.value === String(ano));
-        if (optionAno) {
-        selectAno.value = String(ano);
-        }
-
-        selectMes.form.submit();
-    }
   document.addEventListener("DOMContentLoaded", function () {
     const linhas = document.querySelectorAll("#matriz-tabela tbody tr[data-linha='conta']");
   
@@ -643,7 +609,7 @@
   </script>
 
 {% set det_ano = ano_sel %}
-{% set det_mes = mes_sel %}
+{% set det_periodo = periodo %}
 {% include "components/detalhamento_fluxo.html" %}
 
 {% endblock %}

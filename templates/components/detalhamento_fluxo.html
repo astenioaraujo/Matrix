@@ -3,7 +3,9 @@
    Usada pelo matricial, pelo Resultado por Margem Bruta e pelo Fluxo de
    Caixa Projetado. Antes de incluir,
    defina o período com {% set det_ano = ... %} e {% set det_mes = ... %} —
-   é o recorte que a janela consulta.
+   é o recorte que a janela consulta. det_mes aceita vários meses separados
+   por vírgula; nesse caso defina também det_periodo, o nome que aparece no
+   topo da janela ("Jan a Nov/2026").
 
    Três alcances, decididos pelo que se clica (clicar no título alarga):
      abrirDetalhamento(celula)                -> uma conta numa filial
@@ -162,6 +164,7 @@
 <script>
   const DET_ANO = "{{ det_ano | default('', true) }}";
   const DET_MES = "{{ det_mes | default('', true) }}";
+  const DET_PERIODO = "{{ det_periodo | default('', true) }}";
 
   // Periodo da janela aberta: o do elemento clicado (data-ano/data-mes) ou,
   // sem ele, o fixo da pagina. Guardado para a descida da grade aos
@@ -175,6 +178,7 @@
   }
 
   function rotuloPeriodoDet() {
+    if (DET_PERIODO && detMes === DET_MES) return "  |  " + DET_PERIODO;
     return detMes ? "  |  " + detMes.padStart(2, "0") + "/" + detAno : "";
   }
 

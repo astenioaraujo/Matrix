@@ -79,7 +79,8 @@ def conta_para_ordenacao(valor):
     except Exception:
         return (1, texto.upper())
 
-def obter_dados_matricial(cod_empresa, ano_sel="", mes_sel="", filial_sel=""):
+def obter_dados_matricial(cod_empresa, ano_sel="", meses_sel=None, filial_sel=""):
+    """`meses_sel`: lista de meses (1 a 12) somados na matriz; vazia = todos."""
     conn = get_connection()
     cur = conn.cursor()
 
@@ -91,9 +92,9 @@ def obter_dados_matricial(cod_empresa, ano_sel="", mes_sel="", filial_sel=""):
             where.append("CAST(l.ano AS TEXT) = %s")
             params.append(str(ano_sel))
 
-        if mes_sel:
-            where.append("CAST(l.mes AS TEXT) = %s")
-            params.append(str(mes_sel))
+        if meses_sel:
+            where.append("l.mes = ANY(%s::numeric[])")
+            params.append(list(meses_sel))
 
         if filial_sel:
             where.append("CAST(l.cod_filial AS TEXT) = %s")
@@ -126,7 +127,8 @@ def obter_dados_matricial(cod_empresa, ano_sel="", mes_sel="", filial_sel=""):
                 l.conta,
                 COALESCE(NULLIF(TRIM(l.descricao_conta), ''), 'SEM DESCRIÇÃO') AS descricao_conta,
                 l.cod_filial,
-                COALESCE(SUM(l.valor), 0) AS total_valor
+                COALESCE(SUM(l.valor), 0) AS total_valor,
+                MAX(l.ano * 100 + l.mes) AS ultimo_mes
             FROM lancamentos l
             WHERE {where_sql}
               AND l.grupo IS NOT NULL
@@ -154,15 +156,6 @@ def obter_dados_matricial(cod_empresa, ano_sel="", mes_sel="", filial_sel=""):
         anos = [r[0] for r in cur.fetchall()]
 
         cur.execute("""
-            SELECT DISTINCT mes
-            FROM lancamentos
-            WHERE cod_empresa = %s
-              AND mes IS NOT NULL
-            ORDER BY mes
-        """, (cod_empresa,))
-        meses = [r[0] for r in cur.fetchall()]
-
-        cur.execute("""
             SELECT cod_filial, nome_filial
             FROM filiais
             WHERE cod_empresa = %s
@@ -177,21 +170,30 @@ def obter_dados_matricial(cod_empresa, ano_sel="", mes_sel="", filial_sel=""):
 
     filiais_ids = [f[0] for f in filiais_colunas]
 
+    # Uma linha por conta: a que trocou de nome no período fica com o nome do
+    # mês mais recente, em vez de aparecer duas vezes.
     mapa = {}
-    for grupo, conta, descricao_conta, cod_filial, total_valor in dados:
-        chave = (grupo, conta, descricao_conta)
+    for grupo, conta, descricao_conta, cod_filial, total_valor, ultimo_mes in dados:
+        chave = (grupo, conta)
+        recente = (descricao_conta != "SEM DESCRIÇÃO", ultimo_mes)
 
         if chave not in mapa:
             mapa[chave] = {
                 "grupo": grupo,
                 "conta": conta,
                 "descricao_conta": descricao_conta,
+                "recente": recente,
                 "por_filial": {fid: 0.0 for fid in filiais_ids},
                 "total": 0.0
             }
 
+        if recente > mapa[chave]["recente"]:
+            mapa[chave]["recente"] = recente
+            mapa[chave]["descricao_conta"] = descricao_conta
+
         valor = float(total_valor or 0)
-        mapa[chave]["por_filial"][cod_filial] = valor
+        por_filial = mapa[chave]["por_filial"]
+        por_filial[cod_filial] = por_filial.get(cod_filial, 0.0) + valor
         mapa[chave]["total"] += valor
 
     linhas_matriciais = []
@@ -251,7 +253,6 @@ def obter_dados_matricial(cod_empresa, ano_sel="", mes_sel="", filial_sel=""):
         "total_geral_filiais": total_geral_filiais,
         "total_geral": total_geral,
         "anos": anos,
-        "meses": meses,
         "filiais": filiais
     }
 
@@ -1758,6 +1759,8 @@ def resultado_mb_anual():
 
 @financeiro_bp.route("/matricial")
 def matricial():
+    from routes.moda_routes import MESES, nome_periodo
+
     if "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
 
@@ -1765,10 +1768,11 @@ def matricial():
     hoje = datetime.now()
 
     ano_sel = (request.args.get("ano") or "").strip()
-    mes_sel = (request.args.get("mes") or "").strip()
+    # `mes` repetido na URL = vários meses somados; nenhum = todos os meses.
+    meses_sel = sorted({m for m in request.args.getlist("mes", type=int) if 1 <= m <= 12})
     filial_sel = (request.args.get("filial") or "").strip()
 
-    if not ano_sel and not mes_sel:
+    if not ano_sel and not meses_sel and "ano" not in request.args:
         conn_def = get_connection()
         cur_def = conn_def.cursor()
         try:
@@ -1784,20 +1788,47 @@ def matricial():
             conn_def.close()
         if row_def:
             ano_sel = str(row_def[0])
-            mes_sel = str(row_def[1])
+            meses_sel = [int(row_def[1])]
         elif hoje.month == 1:
             ano_sel = str(hoje.year - 1)
-            mes_sel = "12"
+            meses_sel = [12]
         else:
             ano_sel = str(hoje.year)
-            mes_sel = str(hoje.month - 1)
+            meses_sel = [hoje.month - 1]
+
+    meses_sel = meses_sel or list(range(1, 13))
+    todos_os_meses = len(meses_sel) == 12
 
     dados = obter_dados_matricial(
         cod_empresa,
         ano_sel,
-        mes_sel,
+        None if todos_os_meses else meses_sel,
         filial_sel
     )
+
+    # Setas: um mês anda mês a mês; vários, os mesmos meses no ano vizinho.
+    # Ano sem lançamento não tem para onde andar (seta apagada).
+    anos_com_dados = {int(a) for a in dados["anos"]}
+
+    def link_periodo(passo):
+        if not ano_sel.isdigit():
+            return None
+        ano, meses = int(ano_sel), meses_sel
+        if len(meses) == 1:
+            ano, resto = divmod(ano * 12 + meses[0] - 1 + passo, 12)
+            meses = [resto + 1]
+        else:
+            ano += passo
+        if ano not in anos_com_dados:
+            return None
+        return url_for("financeiro.matricial", ano=ano, mes=meses, filial=filial_sel or None)
+
+    if ano_sel.isdigit():
+        periodo = nome_periodo(int(ano_sel), meses_sel)
+    elif todos_os_meses:
+        periodo = "Todos os anos"
+    else:
+        periodo = nome_periodo("todos os anos", meses_sel)
 
     return render_template(
         "matricial.html",
@@ -1807,10 +1838,14 @@ def matricial():
         total_geral_filiais=dados["total_geral_filiais"],
         total_geral=dados["total_geral"],
         anos=dados["anos"],
-        meses=dados["meses"],
         filiais=dados["filiais"],
         ano_sel=ano_sel,
-        mes_sel=mes_sel,
+        meses_sel=meses_sel,
+        nomes_meses=MESES[1:],
+        periodo=periodo,
+        url_anterior=link_periodo(-1),
+        url_seguinte=link_periodo(1),
+        det_mes="" if todos_os_meses else ",".join(map(str, meses_sel)),
         filial_sel=filial_sel,
         empresa_ativa=session["cod_empresa"],
         nome_empresa_ativa=session["nome_empresa"],
@@ -1856,7 +1891,8 @@ def api_matricial_detalhamento():
     cod_filial = (request.args.get("filial") or "").strip()
     codigo_conta = (request.args.get("codigo_conta") or "").strip()
     ano = (request.args.get("ano") or "").strip()
-    mes = (request.args.get("mes") or "").strip()
+    # Um mês ou vários separados por vírgula ("1,2,3"), quando a tela soma.
+    meses = [m.strip() for m in (request.args.get("mes") or "").split(",") if m.strip()]
 
     if not grupo:
         return jsonify({"erro": "grupo é obrigatório"}), 400
@@ -1888,9 +1924,9 @@ def api_matricial_detalhamento():
         where.append("CAST(ano AS TEXT) = %s")
         params.append(ano)
 
-    if mes:
-        where.append("CAST(mes AS TEXT) = %s")
-        params.append(mes)
+    if meses:
+        where.append("CAST(mes AS TEXT) = ANY(%s)")
+        params.append(meses)
 
     where_sql = " AND ".join(where)
 
