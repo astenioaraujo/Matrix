@@ -25,6 +25,9 @@ from services.emprestimos_service import gerar_parcelas
 from services.caixas_faltas_sobras_service import (
     importar_faltas_sobras, nomes_exibicao, recalcular_filial_faltas_funcionario,
 )
+from services.caixas_faltas_periodos_service import (
+    DIA_FIM_PADRAO, gravar_fins, mes_de_caixa_da_data, periodo_do_mes, periodos_do_ano,
+)
 from utils.formatters import formatar_numero_br, formatar_int
 
 financeiro_bp = Blueprint("financeiro", __name__)
@@ -3860,8 +3863,9 @@ def importar_faltas_caixas():
             if resultado["filiais"]:
                 primeira = resultado["filiais"][0]
                 session["faltas_caixas_filial"] = str(primeira["cod_filial"])
-                session["faltas_caixas_ano"] = primeira["data_max"].year
-                session["faltas_caixas_mes"] = primeira["data_max"].month
+                (session["faltas_caixas_ano"],
+                 session["faltas_caixas_mes"]) = mes_de_caixa_da_data(
+                    cur, cod_empresa, primeira["data_max"])
 
         except Exception as e:
             conn.rollback()
@@ -3894,7 +3898,7 @@ def consultar_faltas_caixas():
         return redirect(url_for("auth.index"))
 
     cod_empresa = str(session["cod_empresa"]).strip()
-    hoje = date.today()
+    hoje = datetime.now(ZoneInfo("America/Recife")).date()
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -3915,8 +3919,13 @@ def consultar_faltas_caixas():
         if not cod_filial_sel and filiais:
             cod_filial_sel = str(filiais[0]["cod_filial"])
 
-        ano_sel = int(request.values.get("ano") or session.get("faltas_caixas_ano") or hoje.year)
-        mes_sel = int(request.values.get("mes") or session.get("faltas_caixas_mes") or hoje.month)
+        ano_hoje, mes_hoje = mes_de_caixa_da_data(cur, cod_empresa, hoje)
+        ano_sel = int(request.values.get("ano") or session.get("faltas_caixas_ano") or ano_hoje)
+        mes_sel = int(request.values.get("mes") or session.get("faltas_caixas_mes") or mes_hoje)
+
+        # Mês de caixa: o fim de cada mês é cadastrado em Fechamento dos
+        # Meses (padrão dia 25) — não é o mês de calendário.
+        primeiro_dia, ultimo_dia = periodo_do_mes(cur, cod_empresa, ano_sel, mes_sel)
 
         session["faltas_caixas_filial"] = cod_filial_sel
         session["faltas_caixas_ano"] = ano_sel
@@ -3938,15 +3947,6 @@ def consultar_faltas_caixas():
                 if filial_obj:
                     nome_filial_sel = filial_obj["nome_filial_importacao"] or filial_obj["nome_filial"]
 
-            # Mês de caixa: do dia 26 do mês anterior ao dia 25 do mês
-            # selecionado (fechamento do WebPostos) — não o mês de calendário.
-            if mes_sel == 1:
-                mes_anterior, ano_anterior = 12, ano_sel - 1
-            else:
-                mes_anterior, ano_anterior = mes_sel - 1, ano_sel
-
-            primeiro_dia = date(ano_anterior, mes_anterior, 26)
-            ultimo_dia = date(ano_sel, mes_sel, 25)
             qtd_dias = (ultimo_dia - primeiro_dia).days + 1
 
             if eh_todos:
@@ -4035,12 +4035,16 @@ def consultar_faltas_caixas():
         cur.close()
         conn.close()
 
-    anos_disponiveis = list(range(hoje.year - 2, hoje.year + 1))
+    # O ano seguinte entra porque janeiro pode começar ainda em dezembro.
+    anos_disponiveis = sorted({*range(hoje.year - 2, hoje.year + 2), ano_sel})
     nomes_meses = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
                    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
 
     return render_template(
         "consultar_faltas_caixas.html",
+        primeiro_dia=primeiro_dia,
+        ultimo_dia=ultimo_dia,
+        pode_periodos=_pode_faltas_caixas("IMPORTAR_FALTAS_CAIXAS"),
         empresa_ativa=cod_empresa,
         nome_empresa_ativa=session["nome_empresa"],
         url_voltar=url_for("financeiro.menu_faltas_caixas"),
@@ -4052,6 +4056,71 @@ def consultar_faltas_caixas():
         anos_disponiveis=anos_disponiveis,
         nomes_meses=nomes_meses,
         grade=grade,
+    )
+
+
+@financeiro_bp.route("/caixas/faltas/periodos", methods=["GET", "POST"])
+@permissao_obrigatoria("FINANCEIRO", "IMPORTAR_FALTAS_CAIXAS",
+                       redirecionar_para="financeiro.menu_faltas_caixas")
+def periodos_faltas_caixas():
+    """Fechamento dos Meses: em que dia termina cada mês de Faltas de Caixa.
+    O início é sempre o dia seguinte ao fim do mês anterior.
+    """
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    cod_empresa = str(session["cod_empresa"]).strip()
+    hoje = datetime.now(ZoneInfo("America/Recife")).date()
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        if request.method == "POST":
+            ano = request.form.get("ano", type=int)
+            if not ano or not 2000 <= ano <= 2100:
+                flash("Ano não informado. Nada foi gravado.", "error")
+                return redirect(url_for("financeiro.periodos_faltas_caixas"))
+            try:
+                fins = {}
+                for mes in range(1, 13):
+                    # Mês que não veio no formulário fica como está.
+                    if f"fim_{mes}" not in request.form:
+                        continue
+                    try:
+                        fins[mes] = date.fromisoformat(request.form[f"fim_{mes}"].strip())
+                    except ValueError:
+                        raise ValueError(f"Data final inválida em {mes:02d}/{ano}. Nada foi gravado.")
+                gravar_fins(cur, cod_empresa, ano, fins,
+                            session["id_usuario"], session.get("nome_usuario"))
+                conn.commit()
+                flash(f"Fechamento dos meses de {ano} gravado.", "success")
+            except ValueError as e:
+                conn.rollback()
+                flash(str(e), "error")
+            except Exception:
+                conn.rollback()
+                raise
+            return redirect(url_for("financeiro.periodos_faltas_caixas", ano=ano))
+
+        ano = request.args.get("ano", type=int)
+        if not ano or not 2000 <= ano <= 2100:
+            ano = mes_de_caixa_da_data(cur, cod_empresa, hoje)[0]
+        periodos = periodos_do_ano(cur, cod_empresa, ano)
+    finally:
+        cur.close()
+        conn.close()
+
+    return render_template(
+        "periodos_faltas_caixas.html",
+        empresa_ativa=cod_empresa,
+        nome_empresa_ativa=session["nome_empresa"],
+        url_voltar=url_for("financeiro.menu_faltas_caixas"),
+        ano=ano,
+        anos=sorted({*range(hoje.year - 2, hoje.year + 2), ano}),
+        periodos=periodos,
+        dia_padrao=DIA_FIM_PADRAO,
+        nomes_meses=["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+                     "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"],
     )
 
 

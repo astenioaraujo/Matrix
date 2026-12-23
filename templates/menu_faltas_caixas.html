@@ -50,6 +50,9 @@
     border-color: #043d20;
   }
 
+  .btn-periodos       { background: #14114f; border: 1px solid #14114f; }
+  .btn-periodos:hover { background: #0d0b38; border-color: #0d0b38; }
+
   .btn-funcionarios {
     background: #7c5e10;
     border: 1px solid #7c5e10;
@@ -84,6 +87,9 @@
   {% if pode_importar %}
     <a href="{{ url_for('financeiro.funcionarios_faltas_caixas') }}" class="btn-funcionarios">
       Funcionários / Transferências
+    </a>
+    <a href="{{ url_for('financeiro.periodos_faltas_caixas') }}" class="btn-periodos">
+      Fechamento dos Meses
     </a>
   {% endif %}
 

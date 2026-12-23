@@ -475,10 +475,19 @@ vira coluna "ANTONIO", não "XAVIER"). Ordem das colunas: alfabética pelo rótu
 planilha de referência do cliente tinha uma ordem manual própria, sem regra derivável do
 arquivo.
 
-**Mês de caixa**: do dia **26** do mês anterior ao dia **25** do mês selecionado
-(fechamento do WebPostos), não o mês de calendário. Até 26/11/2026 a quebra estava um dia
-adiantada (25 do anterior a 24 do selecionado) — dia 24 ficava no mês e dia 25 já caía no
-mês seguinte; o cliente confirmou que o fechamento do WebPostos vai até o dia 25.
+**Mês de caixa flexível** (23/12/2026, `caixas_faltas_periodos`,
+`migrations/criar_caixas_faltas_periodos.sql`, `services/caixas_faltas_periodos_service.py`):
+não é o mês de calendário. O **fim** de cada mês é definido por empresa em **Faltas de
+Caixa → Fechamento dos Meses** (`/caixas/faltas/periodos`, mesma permissão
+`IMPORTAR_FALTAS_CAIXAS`, sem permissão nova); o **início é sempre o dia seguinte ao fim do
+mês anterior**, calculado e nunca gravado. Só há linha para o mês diferente do padrão, que é
+o dia **25** (`DIA_FIM_PADRAO`); voltar ao 25 apaga a linha. O fim aceita do dia 10 do mês ao
+dia 9 do seguinte (servidor e CHECK), o que impede dois meses de se cruzarem. Mudar um mês
+passado reorganiza a consulta dele, sem mexer nos lançamentos. A Consulta abre no mês de
+caixa de hoje, mostra o período ao lado do filtro e oferece o ano seguinte (janeiro pode
+começar em dezembro). Carga EMP012: dezembro/2026 termina em 22/12 e janeiro/2027 em 24/01
+(janeiro = 23/12 a 24/01; fevereiro começa em 25/01). Até 26/11/2026 a quebra fixa estava um
+dia adiantada (25 a 24); o cliente confirmou que o normal do WebPostos é fechar no dia 25.
 
 **Funcionários e transferência de filial** (26/11/2026,
 `migrations/criar_funcionarios_faltas_caixas.sql`, botão **Funcionários / Transferências**

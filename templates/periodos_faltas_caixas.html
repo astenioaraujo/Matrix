@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size:34px; font-weight:800; margin-bottom:4px; }
+  .pagina-sub    { font-size:15px; color:#666; margin-bottom:16px; }
+  .dica { font-size:13px; color:#64748b; margin-bottom:16px; max-width:640px; }
+
+  .msg { padding:10px 14px; border-radius:8px; font-size:13px; margin-bottom:14px; max-width:640px;
+    background:#ecfdf5; color:#065f46; border:1px solid #a7f3d0; }
+  .msg.erro { background:#fef2f2; color:#991b1b; border-color:#fecaca; }
+
+  .ano-nav { display:flex; align-items:center; gap:6px; margin-bottom:14px; }
+  .ano-nav select { height:38px; border-radius:8px; border:1px solid #cbd5e1; padding:0 10px; font-size:15px; font-weight:700; }
+  .btn-mes-nav { width:38px; height:38px; border:1px solid #c7c7c7; border-radius:9px;
+    background:#c8e6c9; color:#111; font-size:18px; font-weight:900; cursor:pointer; padding:0; }
+  .btn-mes-nav:hover { background:#a5d6a7; }
+  td .btn-mes-nav { width:28px; height:28px; font-size:14px; border-radius:7px; }
+
+  table.per { border-collapse:collapse; font-size:14px; border:1px solid #e2e8f0; }
+  table.per th, table.per td { padding:6px 16px; border-bottom:1px solid #e5e7eb; text-align:center; white-space:nowrap; }
+  table.per thead th { background:#ffe600; color:#14114f; font-weight:800; }
+  table.per th:first-child, table.per td:first-child { text-align:left; font-weight:700; color:#14114f; }
+  table.per input[type=date] { height:28px; border-radius:6px; border:1px solid #cbd5e1; padding:0 6px; font-size:14px; }
+  table.per tr.mudado td { background:#fffbeb; }
+  table.per td.dias { color:#64748b; }
+
+  .btn-salvar { margin-top:16px; background:#0f766e; color:#fff; border:none; border-radius:8px;
+    padding:0 26px; height:38px; font-size:14px; font-weight:700; cursor:pointer; }
+  .btn-salvar:hover { background:#065f46; }
+</style>
+
+<div class="card">
+  <div class="pagina-titulo">Fechamento dos Meses — Faltas de Caixa</div>
+  <div class="pagina-sub">Empresa: <strong>{{ empresa_ativa }} - {{ nome_empresa_ativa }}</strong></div>
+
+  {% for categoria, msg in get_flashed_messages(with_categories=true) %}
+    <div class="msg {{ 'erro' if categoria == 'error' }}">{{ msg }}</div>
+  {% endfor %}
+
+  <div class="dica">
+    Informe o dia em que cada mês termina. O mês seguinte começa sozinho no dia seguinte.
+    O padrão é o dia {{ dia_padrao }}; os meses com outra data ficam em amarelo.
+  </div>
+
+  <div class="ano-nav">
+    <button type="button" class="btn-mes-nav" onclick="irAno({{ ano - 1 }})">←</button>
+    <select onchange="irAno(this.value)">
+      {% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}
+    </select>
+    <button type="button" class="btn-mes-nav" onclick="irAno({{ ano + 1 }})">→</button>
+  </div>
+
+  <form method="POST" id="form-per">
+    <input type="hidden" name="ano" value="{{ ano }}">
+    <table class="per">
+      <thead><tr><th>Mês</th><th>Começa em</th><th>Termina em</th><th>Dias</th></tr></thead>
+      <tbody>
+        {% for p in periodos %}
+        <tr data-padrao="{{ p.padrao.isoformat() }}" data-inicio="{{ p.inicio.isoformat() }}">
+          <td>{{ nomes_meses[p.mes - 1] }}</td>
+          <td class="inicio">{{ p.inicio.strftime('%d/%m/%Y') }}</td>
+          <td>
+            <button type="button" class="btn-mes-nav" onclick="andarFim(this, -1)">←</button>
+            <input type="date" name="fim_{{ p.mes }}" value="{{ p.fim.isoformat() }}" required
+                   min="{{ p.minimo.isoformat() }}" max="{{ p.maximo.isoformat() }}" oninput="recalcular()">
+            <button type="button" class="btn-mes-nav" onclick="andarFim(this, 1)">→</button>
+          </td>
+          <td class="dias">{{ p.dias }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <button type="submit" class="btn-salvar">Salvar</button>
+  </form>
+</div>
+
+<script>
+  // Datas em UTC só para a conta de dias, sem hora local no meio.
+  function maisDias(iso, n) {
+    const d = new Date(iso + "T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function recalcular() {
+    let inicio = null;
+    document.querySelectorAll("table.per tbody tr").forEach(tr => {
+      const fim = tr.querySelector("input[type=date]").value;
+      const ini = inicio === null ? tr.dataset.inicio : inicio;
+      tr.querySelector(".inicio").textContent = ini ? ini.split("-").reverse().join("/") : "—";
+      tr.querySelector(".dias").textContent =
+        ini && fim ? Math.round((Date.parse(fim) - Date.parse(ini)) / 86400000) + 1 : "—";
+      tr.classList.toggle("mudado", fim !== tr.dataset.padrao);
+      inicio = fim ? maisDias(fim, 1) : "";
+    });
+  }
+
+  function andarFim(botao, n) {
+    const campo = botao.parentElement.querySelector("input");
+    const nova = maisDias(campo.value || botao.closest("tr").dataset.padrao, n);
+    if (nova < campo.min || nova > campo.max) return;
+    campo.value = nova;
+    recalcular();
+  }
+
+  function retratoFins() {
+    return Array.from(document.querySelectorAll("#form-per input[type=date]")).map(c => c.value).join();
+  }
+
+  async function irAno(ano) {
+    if (retratoFins() !== finsIniciais &&
+        !await confirmarGlobal("Há datas alteradas e não salvas. Trocar de ano mesmo assim?")) {
+      document.querySelector(".ano-nav select").value = "{{ ano }}";
+      return;
+    }
+    location.href = "?ano=" + ano;
+  }
+
+  const finsIniciais = retratoFins();
+  recalcular();
+</script>
+{% endblock %}

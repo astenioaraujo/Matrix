@@ -25,6 +25,9 @@
   }
   .btn-mes-nav:hover { background:#a5d6a7; }
 
+  .periodo { font-size:14px; color:#334155; line-height:36px; }
+  .periodo a { margin-left:6px; color:#0f766e; }
+
   .nav-filiais {
     display:flex; align-items:center; gap:6px; flex-wrap:wrap;
     margin-bottom:16px; padding:10px 14px;
@@ -115,6 +118,10 @@
       </select>
     </div>
     <button type="submit" class="btn-filtrar">Consultar</button>
+    <div class="periodo">
+      Período: <strong>{{ primeiro_dia.strftime('%d/%m/%Y') }} a {{ ultimo_dia.strftime('%d/%m/%Y') }}</strong>
+      {% if pode_periodos %}<a href="{{ url_for('financeiro.periodos_faltas_caixas', ano=ano_sel) }}">alterar</a>{% endif %}
+    </div>
   </form>
 
   {% if not filiais %}
@@ -185,7 +192,8 @@
     selectMes.value = String(mes);
 
     const optionAno = Array.from(selectAno.options).find(opt => opt.value === String(ano));
-    if (optionAno) selectAno.value = String(ano);
+    if (!optionAno) selectAno.add(new Option(ano, ano));
+    selectAno.value = String(ano);
 
     selectMes.form.submit();
   }
