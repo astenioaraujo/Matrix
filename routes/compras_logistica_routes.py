@@ -131,7 +131,7 @@ def _detalhar(cur, cod_empresa, ids):
         SELECT c.id_carregamento, c.numero, c.situacao, c.data_pedido, c.data_carregamento,
                c.base, c.terminal, c.tipo_frete, c.observacao,
                cv.placa AS cavalo, ca.placa AS carreta, m.nome AS motorista,
-               f.nome_fornecedor AS distribuidora, t.nome AS transportadora
+               f.nome_fornecedor AS distribuidora, COALESCE(t.nome_curto, t.nome) AS transportadora
         FROM logistica_carregamentos c
         LEFT JOIN logistica_cavalos cv ON cv.id_cavalo = c.id_cavalo
         LEFT JOIN logistica_carretas ca ON ca.id_carreta = c.id_carreta
