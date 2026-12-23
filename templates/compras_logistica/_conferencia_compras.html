@@ -19,7 +19,8 @@
   {% else %}<p class="conf-aviso">Você não tem permissão para lançar compras.</p>{% endif %}
 {% endif %}
 {% for s, texto in [('INCLUIR', 'A compra entra na filial do pedido. Se quem compra for outra, ajuste em Informar Compras; o ajuste é mantido nos próximos envios.'),
-                    ('CONFERIR', 'As marcadas como "Conferir em Compras" não são gravadas: acerte em Informar Compras.'),
+                    ('ALTERAR', 'As marcadas como "Vai alterar" já estão em Compras e serão sobrescritas pelo pedido, menos a filial ajustada em Informar Compras.'),
+                    ('CONFERIR', 'As marcadas como "Conferir em Compras" não são gravadas, porque já houve descarrego ou empréstimo: acerte em Informar Compras.'),
                     ('SAIU', 'As que saíram do pedido não são excluídas aqui: exclua em Informar Compras, se for o caso.')] if n[s] %}<p class="nota">{{ texto }}</p>{% endfor %}
 {% if r.linhas %}
 <table>

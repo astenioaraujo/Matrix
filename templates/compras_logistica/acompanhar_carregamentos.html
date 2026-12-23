@@ -108,7 +108,7 @@
 {% endwith %}
 
 {% for d in dias_reenviar %}
-<div class="aviso-reenviar" data-reenviar="{{ d.isoformat() }}">⚠ Os pedidos de <strong>{{ d.strftime('%d/%m/%Y') }}</strong> mudaram na Logística depois de irem para Compras de Operações.
+<div class="aviso-reenviar" data-reenviar="{{ d.isoformat() }}">⚠ Os pedidos de <strong>{{ d.strftime('%d/%m/%Y') }}</strong> estão diferentes das compras enviadas para Operações.
   <button type="button" onclick="reverCompras('{{ d.isoformat() }}')">Ver e atualizar</button></div>
 {% endfor %}
 <div class="andamento" title="Carregamentos fechados ainda não finalizados, de qualquer mês">

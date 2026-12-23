@@ -1,16 +1,17 @@
 """Pedidos da Logística → compras de Operações, por dia do pedido.
 
-Cada item de carregamento FECHADO vira uma compra em `compras_combustiveis`. O
-que foi enviado fica em `logistica_compras_operacoes`, e é isso que separa:
+Cada item de carregamento FECHADO vira uma compra em `compras_combustiveis`. A
+compra que já está lá e ficou diferente do pedido é SOBRESCRITA (litros, preço,
+distribuidora, data), tenha sido enviada pelo botão ou digitada à mão (decisão
+do cliente, 23/12/2026). A exceção é a FILIAL: a Logística tem o posto que
+recebe, e a compra é da filial que compra (Santana → Paratibe); a que foi
+ajustada em Informar Compras fica. `logistica_compras_operacoes` guarda o que
+foi enviado, para saber qual compra é de qual pedido.
 
-- o que mudou na LOGÍSTICA depois do envio (pedido ≠ enviado) → vai de novo
-- o que foi ajustado À MÃO em Informar Compras (compra ≠ enviado) → fica. O
-  caso comum é a filial: a Logística tem o posto que recebe, e a compra é da
-  filial que compra (Santana → Paratibe); quem lança acerta em Informar Compras
-
-Nunca mexe em compra FECHADA (toda descarregada) nem em dia bloqueado, e nunca
-exclui: item que saiu do pedido é só avisado. Compra digitada antes, sem
-vínculo, só é reconhecida quando é igual; diferente, manda conferir.
+Nunca mexe em compra FECHADA (toda descarregada) nem em dia bloqueado, não
+baixa os litros para menos do que já foi descarregado ou emprestado, e nunca
+exclui: item que saiu do pedido é só avisado. Compra digitada de OUTRA
+distribuidora é outra compra, não a do pedido.
 """
 
 import hashlib
@@ -26,7 +27,7 @@ SITUACOES = {
     "CONFERIR": "Conferir em Compras",
     "SAIU": "Saiu do pedido",
     "FECHADA": "Compra fechada, não muda",
-    "AJUSTADA": "Ajustada em Compras",
+    "AJUSTADA": "Igual, em outra filial",
     "SO_OPERACOES": "Só em Operações",
     "IGUAL": "Já está igual",
 }
@@ -93,12 +94,17 @@ def _ler(cur, cod_empresa, dias):
     return pedidos, compras, cur.fetchall()
 
 
-def _avaliar_vinculada(p, c):
-    """(situação, campos a gravar) de uma compra já enviada."""
+def _avaliar(p, c):
+    """(situação, campos a gravar): o pedido sobrescreve a compra, menos a filial.
+
+    A filial só acompanha o pedido quando mudou na Logística e ninguém a ajustou
+    em Informar Compras.
+    """
     enviado = c["enviado"]
-    mudou = _dif(p, enviado)
-    # campo mudado na Logística que já foi ajustado à mão não é sobrescrito na filial
-    gravar = {f for f in mudou & _dif(p, c) if f != "cod_filial" or c["cod_filial"] == enviado["cod_filial"]}
+    gravar = _dif(p, c)
+    filial_mudou = enviado and p["cod_filial"] != enviado["cod_filial"] and c["cod_filial"] == enviado["cod_filial"]
+    if not filial_mudou:
+        gravar.discard("cod_filial")
     if not gravar:
         return ("AJUSTADA" if _dif(p, c) else "IGUAL"), set()
     if c["status"] == "FECHADA":
@@ -130,18 +136,19 @@ def _conferir(pedidos, compras):
         return e and c["id_carregamento"] == p["id_carregamento"] and e["cod_produto"] == p["cod_produto"]
 
     # 1. as já enviadas: do casamento mais certo para o mais frouxo
-    casar(lambda p, c: do_pedido(p, c) and not _dif(p, c["enviado"]), _avaliar_vinculada)
-    casar(lambda p, c: do_pedido(p, c) and c["enviado"]["cod_filial"] == p["cod_filial"], _avaliar_vinculada)
-    casar(lambda p, c: do_pedido(p, c) and c["enviado"]["qtd"] == p["qtd"], _avaliar_vinculada)
+    casar(lambda p, c: do_pedido(p, c) and not _dif(p, c["enviado"]), _avaliar)
+    casar(lambda p, c: do_pedido(p, c) and c["enviado"]["cod_filial"] == p["cod_filial"], _avaliar)
+    casar(lambda p, c: do_pedido(p, c) and c["enviado"]["qtd"] == p["qtd"], _avaliar)
 
     # 2. as digitadas à mão
     def solta(p, c):
         return not c["enviado"] and c["cod_produto"] == p["cod_produto"] and c["id_fornecedor"] == p["id_fornecedor"]
 
-    casar(lambda p, c: solta(p, c) and not _dif(p, c), lambda p, c: ("IGUAL", set()))
-    casar(lambda p, c: solta(p, c) and _dif(p, c) == {"cod_filial"}, lambda p, c: ("AJUSTADA", set()))
-    casar(lambda p, c: solta(p, c) and p["cod_filial"] == c["cod_filial"], lambda p, c: ("CONFERIR", set()))
-    casar(lambda p, c: solta(p, c) and p["qtd"] == c["qtd"], lambda p, c: ("CONFERIR", set()))
+    casar(lambda p, c: solta(p, c) and not _dif(p, c), _avaliar)
+    casar(lambda p, c: solta(p, c) and _dif(p, c) == {"cod_filial"}, _avaliar)
+    casar(lambda p, c: solta(p, c) and p["cod_filial"] == c["cod_filial"] and p["qtd"] == c["qtd"], _avaliar)
+    casar(lambda p, c: solta(p, c) and p["cod_filial"] == c["cod_filial"], _avaliar)
+    casar(lambda p, c: solta(p, c) and p["qtd"] == c["qtd"], _avaliar)
 
     linhas += [{"situacao": "INCLUIR", "pedido": p, "compra": None, "campos": set()} for p in faltam]
     for c in livres:
