@@ -47,12 +47,12 @@
     padding:6px 10px; white-space:nowrap; }
   .titulo-filial { font-size:16px; font-weight:800; color:#14114f; margin:4px 0 10px; }
 
-  table.fs thead th { background:#ffe600; color:#14114f; font-weight:800; text-align:center; }
+  table.fs thead th, table.fs tfoot th { background:#ffe600; color:#14114f; font-weight:800; text-align:center; }
   table.fs th.col-data, table.fs td.col-data {
     width:74px; min-width:74px; max-width:74px; padding-left:8px; padding-right:4px;
   }
-  table.fs thead th.col-data { text-align:left; background:#fff; left:0; z-index:3; position:sticky; }
-  table.fs thead th.col-total { background:#ffd400; }
+  table.fs thead th.col-data, table.fs tfoot th.col-data { text-align:left; background:#fff; left:0; z-index:3; position:sticky; }
+  table.fs thead th.col-total, table.fs tfoot th.col-total { background:#ffd400; }
   table.fs th:not(.col-data):not(.col-total), table.fs td:not(.col-data):not(.col-total) {
     width:104px; min-width:104px; max-width:104px; padding-left:5px; padding-right:5px;
   }
@@ -163,6 +163,12 @@
             <td>{{ '(%s)'|format(t|abs|br) if t < 0 else t|br }}</td>
           {% endfor %}
           <td class="col-total">{{ '(%s)'|format(grade.total_geral|abs|br) if grade.total_geral < 0 else grade.total_geral|br }}</td>
+        </tr>
+        {# Cabeçalho repetido: na grade longa, quem rola até o total não vê o de cima. #}
+        <tr>
+          <th class="col-data">Data</th>
+          {% for col in grade.colunas %}<th>{{ col }}</th>{% endfor %}
+          <th class="col-total">TOTAL DO DIA</th>
         </tr>
       </tfoot>
     </table>
