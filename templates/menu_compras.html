@@ -49,6 +49,16 @@
     background: #043d20;
     border-color: #043d20;
   }
+
+  .btn-logistica {
+    background: #6a1b9a;
+    border: 1px solid #6a1b9a;
+  }
+
+  .btn-logistica:hover {
+    background: #571580;
+    border-color: #571580;
+  }
 </style>
 
 <div class="pagina-titulo">Compras</div>
@@ -59,33 +69,15 @@
 
 <div class="menu-botoes">
 
-  {% if pode_informar_preco %}
-    <a href="{{ url_for('operacoes.informar_preco_compra') }}" class="btn-informar">
-      Informar Preço de Compra
+  {% if pode_operacoes %}
+    <a href="{{ url_for('operacoes.menu_compras_operacoes') }}" class="btn-informar">
+      Compras em Operações
     </a>
   {% endif %}
 
-  {% if pode_informar %}
-    <a href="{{ url_for('operacoes.informar_compras_combustiveis') }}" class="btn-informar">
-      Informar Compras
-    </a>
-  {% endif %}
-
-  {% if pode_consultar %}
-    <a href="{{ url_for('operacoes.consultar_compras_combustiveis') }}" class="btn-consultar">
-      Consultar Compras
-    </a>
-  {% endif %}
-
-  {% if pode_consultar_resumo %}
-    <a href="{{ url_for('operacoes.consultar_resumo_compras_combustiveis') }}" class="btn-consultar">
-      Consultar Resumo de Compras
-    </a>
-  {% endif %}
-
-  {% if pode_consultar_transito %}
-    <a href="{{ url_for('operacoes.consultar_compras_transito') }}" class="btn-consultar">
-      Compras em Trânsito
+  {% if pode_logistica %}
+    <a href="{{ url_for('operacoes.menu_compras_logistica') }}" class="btn-logistica">
+      Compras em Logística
     </a>
   {% endif %}
 

@@ -260,7 +260,8 @@ def menu_operacoes():
             ),
             "pode_menu_compras": any(
                 usuario_tem_permissao(id_usuario, cod_empresa, "OPERACOES", opcao)
-                for opcao in ("MENU_COMPRAS", "INFORMAR_PRECO_COMPRA", "INFORMAR_COMPRAS", "CONSULTAR_COMPRAS", "CONSULTAR_RESUMO_COMPRAS", "CONSULTAR_COMPRAS_TRANSITO")
+                for opcao in ("MENU_COMPRAS", "INFORMAR_PRECO_COMPRA", "INFORMAR_COMPRAS", "CONSULTAR_COMPRAS", "CONSULTAR_RESUMO_COMPRAS", "CONSULTAR_COMPRAS_TRANSITO",
+                              "COMPRAS_ACOMPANHAR_CARREGAMENTOS")
             ),
 
             "pode_menu_descarregos": any(
@@ -1847,28 +1848,44 @@ def menu_emprestimos():
 
 #------------------------------------------
 # MENU COMPRAS
+#
+# Primeiro nível com duas portas: Compras em Operações (as telas de sempre) e
+# Compras em Logística (routes/compras_logistica_routes.py). Quem só pode uma
+# delas entra direto nela.
 #------------------------------------------
-@operacoes_bp.route("/compras-combustiveis/menu")
+OPCOES_COMPRAS_OPERACOES = (
+    "MENU_COMPRAS", "INFORMAR_PRECO_COMPRA", "INFORMAR_COMPRAS",
+    "CONSULTAR_COMPRAS", "CONSULTAR_RESUMO_COMPRAS", "CONSULTAR_COMPRAS_TRANSITO",
+)
+
+
+def _portas_compras():
+    """(pode Compras em Operações, pode Compras em Logística)"""
+    return (
+        any(_pode_afericoes(opcao) for opcao in OPCOES_COMPRAS_OPERACOES),
+        _pode_afericoes("COMPRAS_ACOMPANHAR_CARREGAMENTOS"),
+    )
+
+
+def url_voltar_compras():
+    """Voltar dos dois submenus: com uma porta só, o menu Compras devolveria
+    para o próprio submenu, então vai direto ao menu de Operações."""
+    return url_for("operacoes.menu_compras" if all(_portas_compras()) else "operacoes.menu_operacoes")
+
+
+@operacoes_bp.route("/compras/menu")
 def menu_compras():
     if "id_usuario" not in session or "cod_empresa" not in session:
         return redirect(url_for("auth.index"))
 
-    pode_informar_preco = _pode_afericoes("INFORMAR_PRECO_COMPRA")
-    pode_informar = _pode_afericoes("INFORMAR_COMPRAS")
-    pode_consultar = _pode_afericoes("CONSULTAR_COMPRAS")
-    pode_consultar_resumo = _pode_afericoes("CONSULTAR_RESUMO_COMPRAS")
-    pode_consultar_transito = _pode_afericoes("CONSULTAR_COMPRAS_TRANSITO")
-
-    if not (
-        _pode_afericoes("MENU_COMPRAS")
-        or pode_informar_preco
-        or pode_informar
-        or pode_consultar
-        or pode_consultar_resumo
-        or pode_consultar_transito
-    ):
+    pode_operacoes, pode_logistica = _portas_compras()
+    if not (pode_operacoes or pode_logistica):
         flash("Você não tem acesso ao módulo de Compras.", "error")
         return redirect(url_for("operacoes.menu_operacoes"))
+    if not pode_logistica:
+        return redirect(url_for("operacoes.menu_compras_operacoes"))
+    if not pode_operacoes:
+        return redirect(url_for("operacoes.menu_compras_logistica"))
 
     return render_template(
         "menu_compras.html",
@@ -1876,11 +1893,31 @@ def menu_compras():
         nome_empresa=session.get("nome_empresa", ""),
         url_voltar=url_for("operacoes.menu_operacoes"),
         texto_voltar="← Voltar",
-        pode_informar_preco=pode_informar_preco,
-        pode_informar=pode_informar,
-        pode_consultar=pode_consultar,
-        pode_consultar_resumo=pode_consultar_resumo,
-        pode_consultar_transito=pode_consultar_transito,
+        pode_operacoes=pode_operacoes,
+        pode_logistica=pode_logistica,
+    )
+
+
+@operacoes_bp.route("/compras-combustiveis/menu")
+def menu_compras_operacoes():
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    if not _portas_compras()[0]:
+        flash("Você não tem acesso a Compras em Operações.", "error")
+        return redirect(url_for("operacoes.menu_operacoes"))
+
+    return render_template(
+        "menu_compras_operacoes.html",
+        cod_empresa=session.get("cod_empresa", ""),
+        nome_empresa=session.get("nome_empresa", ""),
+        url_voltar=url_voltar_compras(),
+        texto_voltar="← Voltar",
+        pode_informar_preco=_pode_afericoes("INFORMAR_PRECO_COMPRA"),
+        pode_informar=_pode_afericoes("INFORMAR_COMPRAS"),
+        pode_consultar=_pode_afericoes("CONSULTAR_COMPRAS"),
+        pode_consultar_resumo=_pode_afericoes("CONSULTAR_RESUMO_COMPRAS"),
+        pode_consultar_transito=_pode_afericoes("CONSULTAR_COMPRAS_TRANSITO"),
     )
 
 
@@ -3161,7 +3198,7 @@ def consultar_medicoes():
 @permissao_obrigatoria(
     "OPERACOES",
     "INFORMAR_PRECO_COMPRA",
-    redirecionar_para="operacoes.menu_compras",
+    redirecionar_para="operacoes.menu_compras_operacoes",
 )
 def informar_preco_compra():
     if "id_usuario" not in session:
@@ -3225,7 +3262,7 @@ def informar_preco_compra():
         travado=preco_compra_travado(data_sel),
         msg_travado=msg_preco_compra_travado(data_sel),
         url_tela=url_for("operacoes.informar_preco_compra", origem=origem),
-        url_voltar=url_for("logistica.menu_carregamentos") if origem else url_for("operacoes.menu_compras"),
+        url_voltar=url_for("logistica.menu_carregamentos") if origem else url_for("operacoes.menu_compras_operacoes"),
         texto_voltar="← Voltar",
     )
 
@@ -3894,7 +3931,7 @@ def consultar_bombas_bicos():
 @permissao_obrigatoria(
     "OPERACOES",
     "INFORMAR_MEDICOES",
-    redirecionar_para="operacoes.menu_compras",
+    redirecionar_para="operacoes.menu_compras_operacoes",
 )
 def informar_compras_combustiveis():
 
@@ -4216,7 +4253,7 @@ def informar_compras_combustiveis():
         total_geral_qtd=total_geral_qtd,
         total_geral_valor=total_geral_valor,
         preco_medio_geral=preco_medio_geral,
-        url_voltar=url_for("operacoes.menu_compras"),
+        url_voltar=url_for("operacoes.menu_compras_operacoes"),
         texto_voltar="← Voltar",
     )
 
@@ -4228,7 +4265,7 @@ def informar_compras_combustiveis():
 @permissao_obrigatoria(
     "OPERACOES",
     "CONSULTAR_COMPRAS",
-    redirecionar_para="operacoes.menu_compras",
+    redirecionar_para="operacoes.menu_compras_operacoes",
 )
 def consultar_compras_combustiveis():
 
@@ -4428,7 +4465,7 @@ def consultar_compras_combustiveis():
         total_geral_qtd=total_geral_qtd,
         total_geral_valor=total_geral_valor,
         preco_medio_geral=preco_medio_geral,
-        url_voltar=url_for("operacoes.menu_compras"),
+        url_voltar=url_for("operacoes.menu_compras_operacoes"),
         texto_voltar="← Voltar",
     )
 
@@ -4441,7 +4478,7 @@ def consultar_compras_combustiveis():
 @permissao_obrigatoria(
     "OPERACOES",
     "CONSULTAR_COMPRAS_TRANSITO",
-    redirecionar_para="operacoes.menu_compras",
+    redirecionar_para="operacoes.menu_compras_operacoes",
 )
 def consultar_compras_transito():
     """Toda compra com saldo a descarregar, sem filtro de data: comprada e
@@ -4601,7 +4638,7 @@ def consultar_compras_transito():
         resumo=resumo,
         total_saldo=total_saldo,
         total_valor_saldo=total_valor_saldo,
-        url_voltar=url_for("operacoes.menu_compras"),
+        url_voltar=url_for("operacoes.menu_compras_operacoes"),
         texto_voltar="← Voltar",
     )
 
@@ -4614,7 +4651,7 @@ def consultar_compras_transito():
 @permissao_obrigatoria(
     "OPERACOES",
     "CONSULTAR_RESUMO_COMPRAS",
-    redirecionar_para="operacoes.menu_compras",
+    redirecionar_para="operacoes.menu_compras_operacoes",
 )
 def consultar_resumo_compras_combustiveis():
 
@@ -4766,7 +4803,7 @@ def consultar_resumo_compras_combustiveis():
         linhas=linhas,
         total_colunas=total_colunas,
         total_geral=total_geral,
-        url_voltar=url_for("operacoes.menu_compras"),
+        url_voltar=url_for("operacoes.menu_compras_operacoes"),
         texto_voltar="← Voltar",
     )
 
@@ -8914,3 +8951,7 @@ def api_revogar_liberacao_medicao(id_liberacao):
     finally:
         cur.close()
         conn.close()
+
+
+# Compras em Logística: rotas no mesmo blueprint, em arquivo próprio
+from routes import compras_logistica_routes  # noqa: E402,F401

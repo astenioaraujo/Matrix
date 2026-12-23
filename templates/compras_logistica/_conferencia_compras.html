@@ -1,0 +1,48 @@
+{# Conferência do dia e, depois de gravar, o resultado — ver compras_da_logistica_service #}
+{% macro litros(v) %}{{ '{:,.0f}'.format(v or 0).replace(',', '.') }}{% endmacro %}
+{% macro preco(v) %}{{ '%.4f' | format(v) | replace('.', ',') if (v * 100) % 1 else v | br }}{% endmacro %}
+{% if aviso %}<p class="conf-ok">✔ {{ aviso }}</p>{% endif %}
+{% if erro %}<p class="conf-erro">{{ erro }}</p>{% endif %}
+<p class="conf-resumo">
+  <strong>{{ dia.strftime('%d/%m/%Y') }}</strong> ·
+  Logística: {{ r.logistica.n }} pedidos, {{ litros(r.logistica.litros) }} L, R$ {{ r.logistica.valor | br }} ·
+  Operações: {{ r.operacoes.n }} compras, {{ litros(r.operacoes.litros) }} L, R$ {{ r.operacoes.valor | br }}
+</p>
+{% if r.tudo_igual %}<p class="conf-ok">✔ Tudo igual: nada para atualizar.</p>
+{% elif not r.linhas %}<p>Nenhum pedido fechado na Logística nem compra em Operações neste dia.</p>
+{% else %}<p>{% for s, nome, n in r.contagem if n %}<span class="conf-tag {{ s }}">{{ nome }}: {{ n }}</span> {% endfor %}</p>{% endif %}
+{% if r.abertos %}<p class="conf-aviso">Ainda em montagem na Logística, não entra: carregamento nº {{ r.abertos | join(', ') }}.</p>{% endif %}
+{% if r.bloqueada %}<p class="conf-aviso">🔒 Este dia está bloqueado em Operações: nada pode ser gravado. Para gravar, desbloqueie em Bloquear Movimentações.</p>{% endif %}
+{% set n = {} %}{% for s, _, q in r.contagem %}{% set _ = n.update({s: q}) %}{% endfor %}
+{% if r.a_gravar and not r.bloqueada %}
+  {% if pode_lancar %}<p><button type="button" class="btn-gravar" onclick="gravarCompras(this)" data-dia="{{ dia.isoformat() }}" data-assinatura="{{ r.assinatura }}" data-n="{{ r.a_gravar }}">Gravar {{ r.a_gravar }} em Compras de Operações</button></p>
+  {% else %}<p class="conf-aviso">Você não tem permissão para lançar compras.</p>{% endif %}
+{% endif %}
+{% for s, texto in [('INCLUIR', 'A compra entra na filial do pedido. Se quem compra for outra, ajuste em Informar Compras; o ajuste é mantido nos próximos envios.'),
+                    ('CONFERIR', 'As marcadas como "Conferir em Compras" não são gravadas: acerte em Informar Compras.'),
+                    ('SAIU', 'As que saíram do pedido não são excluídas aqui: exclua em Informar Compras, se for o caso.')] if n[s] %}<p class="nota">{{ texto }}</p>{% endfor %}
+{% if r.linhas %}
+<table>
+  <thead>
+    <tr><th rowspan="2">Situação</th><th rowspan="2">Produto</th><th colspan="5">Logística</th><th colspan="4">Compras de Operações</th></tr>
+    <tr><th>Nº</th><th>Filial</th><th>Distribuidora</th><th class="num">Litros</th><th class="num">Preço</th>
+        <th>Filial</th><th>Distribuidora</th><th class="num">Litros</th><th class="num">Preço</th></tr>
+  </thead>
+  <tbody>
+    {% for l in r.linhas %}{% set p, c = l.pedido, l.compra %}
+    <tr>
+      <td><span class="conf-tag {{ l.situacao }}">{{ nomes[l.situacao] }}</span>{% if c and c.descarregado and l.situacao != 'IGUAL' %} <small>{{ 'já descarregada' if c.status == 'FECHADA' else 'descarregada em parte' }}</small>{% endif %}</td>
+      <td>{{ (p or c).produto }}</td>
+      {% if p %}<td>{{ p.numero }}</td><td>{{ p.filial }}</td><td>{{ p.fornecedor or '—' }}</td><td class="num">{{ litros(p.qtd) }}</td><td class="num">{{ preco(p.preco) }}</td>
+      {% else %}<td colspan="5" class="vazio">sem pedido</td>{% endif %}
+      {% if c %}
+      <td class="{{ 'dif' if p and p.cod_filial != c.cod_filial }}">{{ c.filial }}</td>
+      <td class="{{ 'dif' if p and p.id_fornecedor != c.id_fornecedor }}">{{ c.fornecedor or '—' }}</td>
+      <td class="num {{ 'dif' if p and p.qtd != c.qtd }}">{{ litros(c.qtd) }}</td>
+      <td class="num {{ 'dif' if p and p.preco | round(4) != c.preco | round(4) }}">{{ preco(c.preco) }}</td>
+      {% else %}<td colspan="4" class="vazio">não lançada</td>{% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}

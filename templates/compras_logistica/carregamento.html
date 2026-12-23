@@ -1,0 +1,602 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 32px; font-weight: 800; margin-bottom: 6px; }
+  .empresa { font-size: 20px; margin-bottom: 18px; }
+  .bloco {
+    background: #fff; border: 1px solid #d9d9d9; border-radius: 14px;
+    padding: 18px; box-shadow: 0 6px 20px rgba(0,0,0,0.05); margin-bottom: 18px;
+  }
+  .bloco h3 { margin: 0 0 14px; font-size: 18px; color: #0e7490; }
+  .cabecalho { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
+  .campo label { display: block; font-weight: 700; margin-bottom: 5px; font-size: 13px; }
+  .campo input, .campo select, .campo textarea {
+    width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #bfc7d1; border-radius: 7px; font-size: 14px;
+  }
+  .campo .dica { font-size: 12px; color: #666; margin-top: 3px; min-height: 15px; }
+  .numero-carga { font-size: 22px; font-weight: 800; color: #0e7490; padding-top: 6px; }
+
+  .grade-wrap { display: inline-block; min-width: 100%; }
+  table.grade { border-collapse: collapse; font-size: 14px; width: 100%; min-width: 1050px; }
+  .grade th, .grade td { border: 1px solid #dcdcdc; padding: 5px 6px; }
+  .grade th { background: #e0f2f1; text-align: left; white-space: nowrap; }
+  .grade select, .grade input {
+    width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid #cfd6de; border-radius: 6px; font-size: 14px;
+  }
+  .grade .num input, .grade td.num { text-align: right; }
+  .grade .cnpj { color: #444; white-space: nowrap; font-size: 13px; }
+  .grade .total-linha { font-weight: 700; white-space: nowrap; }
+  .grade .origem-preco { font-size: 11px; color: #777; display: block; text-align: right; }
+  .grade input.preco-dia { background: #f3f6f9; border-color: #e1e6eb; color: #222; cursor: default; }
+  .grade .origem-preco.sem-preco { color: #c62828; font-weight: 700; }
+  .grade tfoot td { font-weight: 800; background: #fff8c5; }
+  .grade select:disabled, .grade input:disabled { background: #f3f3f3; color: #999; }
+  .data-nav { display: flex; gap: 6px; align-items: center; }
+  form.fechado .origem-preco { display: none; }
+  form.fechado input:disabled, form.fechado select:disabled { background: #f7f7f7; color: #222; opacity: 1; }
+
+  .btn { padding: 10px 18px; border-radius: 10px; border: none; font-weight: 700; cursor: pointer; font-size: 15px; }
+
+  .painel-estagio { background: #faf5fd; border: 2px solid #6a1b9a; border-radius: 12px; padding: 12px 16px; margin-bottom: 14px; }
+  .pe-topo { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .pe-rotulo { font-weight: 800; color: #6a1b9a; font-size: 16px; }
+  .trilha { display: flex; gap: 6px; flex-wrap: wrap; }
+  .etapa { border: 1px solid #c9b3d6; background: #fff; color: #555; border-radius: 18px; padding: 7px 13px;
+           font-size: 14px; font-weight: 600; }
+  .etapa b { display: inline-block; min-width: 18px; }
+  .etapa.feita { background: #ede1f4; color: #4a148c; border-color: #b794cc; }
+  .etapa.atual { background: #6a1b9a; color: #fff; border-color: #6a1b9a; box-shadow: 0 2px 6px rgba(106,27,154,.35); }
+  .pe-aviso { margin-top: 8px; font-size: 14px; color: #0d47a1; background: #e3f2fd; border-radius: 8px; padding: 7px 10px; }
+  .pe-historico { margin-top: 10px; font-size: 13px; }
+  .pe-historico summary { cursor: pointer; font-weight: 700; color: #6a1b9a; }
+  .pe-historico table { border-collapse: collapse; margin-top: 6px; }
+  .pe-historico td { border-bottom: 1px solid #e6dced; padding: 4px 14px 4px 0; }
+  .pe-historico tr.sem td { color: #777; }
+
+  .resumo-topo { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 18px; margin-bottom: 14px; font-size: 15px; }
+  .resumo-topo span { color: #555; }
+  table.resumo { border-collapse: collapse; font-size: 15px; min-width: 620px; }
+  .resumo th, .resumo td { border: 1px solid #d0d0d0; padding: 7px 10px; }
+  .resumo th { background: #f1f1f1; text-align: left; }
+  .resumo td.num, .resumo th.num { text-align: right; }
+  .resumo tfoot td { font-weight: 800; background: #fff8c5; }
+
+  /* QR Code e comprovante por posto, só para ver */
+  .resumo td.col-qr { text-align: center; }
+  .btn-qr { border: 1px dashed #b794cc; background: #fff; color: #6a1b9a; border-radius: 8px;
+            padding: 3px 10px; font-size: 13px; font-weight: 700; cursor: pointer; }
+  .btn-qr.tem { border: 1px solid #8cc79f; background: #e6f4ea; color: #1e6b34; }
+  .btn-qr:disabled { border: 1px solid #e5e5e5; background: #f7f7f7; color: #999; cursor: default; }
+  .comp-status { display: inline-block; font-weight: 800; font-size: 14px; padding: 6px 12px; border-radius: 10px;
+                 margin-bottom: 10px; background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; }
+  .comp-status.ok { background: #e6f4ea; color: #1e6b34; border-color: #b7dfc2; }
+  .comp-status.forcado { background: #fff8e1; color: #8a5a00; border-color: #f0d58a; }
+  .qr-miniaturas { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 16px; }
+  .qr-miniaturas .tit-mini { width: 100%; font-weight: 800; color: #4a148c; font-size: 14px; }
+  .qr-mini { width: 113px; cursor: pointer; text-align: center; }   /* ~3 cm */
+  .qr-mini .nome { font-size: 12px; font-weight: 700; color: #333; margin-bottom: 4px;
+                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .qr-mini .quadro { width: 113px; height: 113px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 8px;
+                     background: #fff; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .qr-mini .quadro img { width: 100%; height: 100%; object-fit: contain; }
+  .quadro .pdf, .qr-pdf { color: #b71c1c; font-weight: 800; text-align: center; }
+  .quadro .pdf { font-size: 15px; }
+  .quadro .pdf span { display: block; font-size: 34px; }
+  .qr-pdf { display: inline-block; padding: 18px 26px; border: 1px solid #e0b4b4; border-radius: 10px; background: #fff7f7; text-decoration: none; }
+  .qr-mini:hover .quadro { border-color: #6a1b9a; box-shadow: 0 2px 8px rgba(106,27,154,.25); }
+  .qr-fundo { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none;
+              align-items: center; justify-content: center; z-index: 900; }
+  .qr-fundo.aberto { display: flex; }
+  .qr-janela { background: #fff; border-radius: 16px; padding: 20px 22px; width: 520px; max-width: 95vw;
+               max-height: 92vh; overflow-y: auto; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+  .qr-janela h3 { margin: 0 0 12px; color: #4a148c; }
+  .qr-atual { margin-top: 14px; }
+  .qr-atual img { display: block; max-width: 100%; max-height: 340px; margin: 0 auto 10px;
+                  border: 1px solid #ddd; border-radius: 8px; }
+  .qr-atual textarea { width: 100%; box-sizing: border-box; height: 80px; font-family: monospace;
+                       font-size: 12px; border: 1px solid #ccc; border-radius: 8px; padding: 6px; resize: vertical; }
+  .qr-quem { font-size: 12px; color: #666; margin-top: 6px; }
+  .qr-botoes { display: flex; gap: 8px; justify-content: space-between; margin-top: 16px; }
+  .qr-botoes button, .qr-copiar { padding: 7px 14px; border-radius: 8px; border: 1px solid #bbb;
+                     background: #fff; cursor: pointer; font-weight: 700; }
+  .qr-msg { margin-top: 10px; font-weight: 700; font-size: 13px; min-height: 18px; }
+  .qr-msg.erro { color: #9f2f2f; }
+  .qr-msg.ok { color: #1e6b34; }
+  .alerta { margin-top: 12px; padding: 10px 14px; border-radius: 8px; font-weight: 600; }
+  .alerta-erro { background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; }
+  .alerta-ok { background: #e6f4ea; color: #1e6b34; border: 1px solid #b7dfc2; }
+
+  .flash-msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600; }
+  .flash-success { background: #e6f4ea; color: #1e6b34; border: 1px solid #b7dfc2; }
+  .flash-error { background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; }
+</style>
+
+<div class="pagina-titulo">Carregamento nº {{ cab.numero }}</div>
+<div class="empresa"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div class="flash-msg {% if category == 'success' %}flash-success{% else %}flash-error{% endif %}">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
+
+<div class="painel-estagio">
+  <div class="pe-topo">
+    <span class="pe-rotulo">Estágio</span>
+    <div class="trilha">
+      {% for n, nome in estagios %}
+      <span class="etapa {% if pos_estagio(n) < pos_estagio(cab.estagio) %}feita{% elif n == cab.estagio %}atual{% endif %}"><b>{{ pos_estagio(n) }}</b> {{ nome }}</span>
+      {% endfor %}
+    </div>
+  </div>
+  {% if not fechado %}
+  <div class="pe-aviso">✎ Este carregamento ainda está <strong>aberto</strong> (em montagem).</div>
+  {% endif %}
+  <details class="pe-historico" {% if historico_estagios %}open{% endif %}>
+    <summary>Histórico ({{ historico_estagios | length }})</summary>
+    <table id="tab-historico">
+      <tbody>
+        {% for h in historico_estagios %}
+        <tr><td>{{ h.quando }}</td><td>{{ h.de }} → <strong>{{ h.para }}</strong></td><td>{{ h.nome }}</td></tr>
+        {% else %}
+        <tr class="sem"><td colspan="3">Nenhuma mudança ainda — nasce em Lançado.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </details>
+</div>
+{% include "components/alteracoes_carregamento.html" %}
+
+<form id="form-carga" class="fechado">
+
+  <div class="bloco">
+    <h3>Cabeçalho</h3>
+    <div class="cabecalho">
+      <div class="campo">
+        <label>Nº do carregamento</label>
+        <div class="numero-carga">{{ cab.numero if cab.numero else 'gerado ao começar a digitar' }}</div>
+      </div>
+      <div class="campo">
+        <label>Data do pedido</label>
+        <div class="data-nav"><input type="date" name="data_pedido" id="data_pedido" value="{{ data_pedido }}" required></div>
+        <div class="dica">O valor unitário é o preço de compra deste dia</div>
+      </div>
+      <div class="campo">
+        <label>Data do carregamento</label>
+        <div class="data-nav"><input type="date" name="data_carregamento" id="data_carregamento"
+               value="{{ cab.data_carregamento.isoformat() if cab.data_carregamento else '' }}"></div>
+      </div>
+      <div class="campo">
+        <label>Carreta</label>
+        <select name="id_carreta" id="id_carreta" required>
+          <option value="">— escolha —</option>
+          {% for c in carretas %}
+            <option value="{{ c.id }}" {% if cab.id_carreta == c.id %}selected{% endif %}>
+              {{ c.placa }} — {{ '{:,}'.format(c.capacidade).replace(',', '.') }} L
+            </option>
+          {% endfor %}
+        </select>
+        <div class="dica" id="dica-carreta"></div>
+      </div>
+      <div class="campo">
+        <label>Cavalo</label>
+        <select name="id_cavalo" id="id_cavalo" required>
+          <option value="">— escolha —</option>
+          {% for c in cavalos %}
+            <option value="{{ c.id }}" {% if cab.id_cavalo == c.id %}selected{% endif %}>{{ c.placa }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="campo">
+        <label>Motorista</label>
+        <select name="id_motorista" id="id_motorista" required>
+          <option value="">— escolha —</option>
+          {% for m in motoristas %}
+            <option value="{{ m.id }}" data-cpf="{{ m.cpf or '' }}" {% if cab.id_motorista == m.id %}selected{% endif %}>{{ m.nome }}</option>
+          {% endfor %}
+        </select>
+        <div class="dica" id="dica-motorista"></div>
+      </div>
+      <div class="campo">
+        <label>Distribuidora</label>
+        <select name="id_fornecedor" id="id_fornecedor" required>
+          <option value="">— escolha —</option>
+          {% for d in distribuidoras %}
+            <option value="{{ d.id }}" {% if cab.id_fornecedor == d.id %}selected{% endif %}>{{ d.nome }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="campo">
+        <label>Base</label>
+        <input type="text" name="base" id="base" maxlength="60" style="text-transform:uppercase"
+               value="{{ cab.base if cab.base else '' }}">
+      </div>
+      <div class="campo">
+        <label>Terminal (se tiver)</label>
+        <input type="text" name="terminal" id="terminal" maxlength="60" style="text-transform:uppercase"
+               value="{{ cab.terminal if cab.terminal else '' }}">
+      </div>
+      <div class="campo">
+        <label>Tipo de frete</label>
+        <select name="tipo_frete" id="tipo_frete">
+          <option value="">—</option>
+          {% for t in tipos_frete %}<option value="{{ t }}" {% if cab.tipo_frete == t %}selected{% endif %}>{{ t }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="campo" style="grid-column: span 2;">
+        <label>Observação</label>
+        <input type="text" name="observacao" value="{{ cab.observacao if cab.observacao else '' }}">
+      </div>
+    </div>
+  </div>
+
+  <div class="bloco">
+    <h3>Composição do carregamento</h3>
+    <div class="grade-wrap">
+      <table class="grade">
+        <colgroup>
+          <col style="width:34px"><col style="width:220px"><col style="width:150px"><col style="width:190px">
+          <col style="width:120px"><col style="width:130px"><col style="width:140px"><col style="width:110px"><col style="width:36px">
+        </colgroup>
+        <thead>
+          <tr>
+            <th>#</th><th>Posto</th><th>CNPJ</th><th>Produto</th>
+            <th>Quantidade (L)</th><th>Valor unitário</th><th>Valor total</th><th>Código</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="linhas"></tbody>
+        <tfoot>
+          <tr>
+            <td colspan="4">TOTAL</td>
+            <td class="num" id="tot-qtd"></td>
+            <td></td>
+            <td class="num" id="tot-valor"></td>
+            <td colspan="2"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+
+</form>
+
+<div class="bloco" id="bloco-resumo">
+  <h3>Resumo da carga{% if cab.numero %} — nº {{ cab.numero }}{% endif %}</h3>
+  <div class="resumo-topo">
+    <div><span>Distribuidora:</span> <strong id="r-distribuidora">—</strong></div>
+    <div><span>Motorista:</span> <strong id="r-motorista">—</strong></div>
+    <div><span>Carreta / Cavalo:</span> <strong id="r-veiculo">—</strong></div>
+    <div><span>Data do pedido:</span> <strong id="r-pedido">—</strong></div>
+    <div><span>Data do carregamento:</span> <strong id="r-carregamento">—</strong></div>
+  </div>
+  <div class="comp-status" id="comp-status"></div>
+  <table class="resumo">
+    <thead>
+      <tr><th>Posto</th><th>CNPJ</th><th class="num">Volume (L)</th><th class="num">Valor a pagar (R$)</th><th title="Imagem do QR Code">QR Code</th><th title="O texto do QR Code, que se copia e cola no banco">Texto (copia e cola)</th><th title="Comprovante de pagamento do pedido deste posto">Comprovante</th></tr>
+    </thead>
+    <tbody id="r-linhas"></tbody>
+    <tfoot>
+      <tr><td colspan="2">TOTAL</td><td class="num" id="r-tot-qtd"></td><td class="num" id="r-tot-valor"></td><td class="col-qr" id="r-tot-qr"></td><td class="col-qr" id="r-tot-txt"></td><td class="col-qr" id="r-tot-comp"></td></tr>
+    </tfoot>
+  </table>
+  <div id="alerta-capacidade"></div>
+  <div class="qr-miniaturas" id="qr-miniaturas"></div>
+  <div class="qr-miniaturas" id="comp-miniaturas"></div>
+</div>
+
+<div class="qr-fundo" id="qr-fundo">
+  <div class="qr-janela" role="dialog" aria-modal="true">
+    <h3 id="qr-titulo"></h3>
+    <div class="qr-msg" id="qr-msg"></div>
+    <div class="qr-atual" id="qr-atual"></div>
+    <div class="qr-botoes">
+      <button type="button" id="qr-fechar">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const POSTOS = {{ postos | tojson }};
+const PRODUTOS = {{ produtos | tojson }};
+const CARRETAS = {{ carretas | tojson }};
+const ITENS = {{ itens | tojson }};
+const PRECOS = {{ precos | tojson }};
+// {id_fornecedor: {cod_filial: codigo}} — Configurações → Códigos dos Postos
+const CODIGOS = {{ codigos_postos | tojson }};
+const FECHADO = {{ fechado | tojson }};
+const QRS = {{ qrcodes | tojson }};
+let POSTOS_QR = [];   // postos do resumo, na ordem da tela
+let qrJanela = null;
+const PARTES_QR = {
+  imagem: { titulo: "QR Code (imagem)", vazio: "sem imagem" },
+  texto:  { titulo: "Texto do QR Code (copia e cola)", vazio: "sem texto" },
+  comprovante: { titulo: "Comprovante de pagamento", vazio: "sem comprovante" },
+};
+// Só consulta: QR Code e comprovante se anexam na Logística
+const COMPS = {{ comprovantes | tojson }};
+const GERAIS = {{ comprovantes_gerais | tojson }};   // colados "de uma vez", sem posto
+const PAGO_FORCADO = {{ pago_forcado | tojson }};
+let qrParte = "imagem";
+
+// ---------- números pt-BR ----------
+function paraNumero(texto) {
+  // tolera texto meio digitado: "1.234,5", "1234,", ",5"
+  let t = String(texto || "").trim();
+  if (!t) return 0;
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(/,/g, ".");
+  const partes = t.split(".");
+  if (partes.length > 2) t = partes.slice(0, -1).join("") + "." + partes[partes.length - 1];
+  const n = parseFloat(t);
+  return isNaN(n) ? 0 : n;
+}
+function fmt(n, casas) {
+  return Number(n || 0).toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
+}
+function fmtPreco(n) {
+  return Number(n || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+}
+function dataBR(iso) {
+  if (!iso) return "—";
+  const [a, m, d] = iso.split("-");
+  return `${d}/${m}/${a}`;
+}
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// ---------- grade ----------
+const corpo = document.getElementById("linhas");
+
+function opcoes(lista, selecionado, rotulo) {
+  return '<option value="">—</option>' + lista.map(x =>
+    `<option value="${esc(x.cod)}" ${String(x.cod) === String(selecionado) ? "selected" : ""}>${esc(rotulo(x))}</option>`
+  ).join("");
+}
+
+function novaLinha(item) {
+  item = item || {};
+  const tr = document.createElement("tr");
+  tr.innerHTML = `
+    <td class="num idx"></td>
+    <td><select name="item_filial">${opcoes(POSTOS, item.cod_filial, p => p.cod + " - " + p.nome)}</select></td>
+    <td class="cnpj"></td>
+    <td><select name="item_produto">${opcoes(PRODUTOS, item.cod_produto, p => p.nome)}</select></td>
+    <td class="num"><input name="item_quantidade" inputmode="numeric" value="${item.quantidade ? fmt(item.quantidade, 0) : ""}"></td>
+    <td class="num"><input name="item_preco" readonly tabindex="-1" class="preco-dia" title="Preço de compra do dia do pedido (Informar Preço de Compra)">
+        <span class="origem-preco"></span></td>
+    <td class="num total-linha"></td>
+    <td><input name="item_codigo" value="${esc(item.codigo || "")}" style="text-transform:uppercase" placeholder="E99-16"></td>
+    <td></td>`;
+  corpo.appendChild(tr);
+
+  const selPosto = tr.querySelector('[name="item_filial"]');
+  const inPreco = tr.querySelector('[name="item_preco"]');
+
+  const inCodigo = tr.querySelector('[name="item_codigo"]');
+  // aberto: o preço é sempre o do dia do pedido; fechado: o que foi gravado ao fechar
+  if (FECHADO) inPreco.value = item.preco_unitario ? fmtPreco(item.preco_unitario) : "";
+  else sugerirPreco(tr);
+  if (!item.codigo) inCodigo.value = codigoCadastrado(selPosto.value);
+  recalcular();
+  return tr;
+}
+
+function codigoCadastrado(codFilial) {
+  const dist = document.getElementById("id_fornecedor").value;
+  return ((CODIGOS[dist] || {})[codFilial]) || "";
+}
+
+// O valor unitário é obrigatoriamente o preço de compra do DIA do pedido
+// (Informar Preço de Compra). Não se digita nem se herda de dia anterior.
+function sugerirPreco(tr) {
+  const cod = tr.querySelector('[name="item_produto"]').value;
+  const inPreco = tr.querySelector('[name="item_preco"]');
+  const origem = tr.querySelector(".origem-preco");
+  const p = PRECOS[cod];
+  inPreco.value = p ? fmtPreco(p.preco) : "";
+  origem.textContent = cod && !p ? "sem preço no dia" : "";
+  origem.classList.toggle("sem-preco", !!(cod && !p));
+}
+
+function recalcular() {
+  let totQtd = 0, totValor = 0;
+  const porPosto = {};
+  corpo.querySelectorAll("tr").forEach((tr, i) => {
+    tr.querySelector(".idx").textContent = i + 1;
+    const cod = tr.querySelector('[name="item_filial"]').value;
+    const posto = POSTOS.find(p => String(p.cod) === cod);
+    tr.querySelector(".cnpj").textContent = posto ? (posto.cnpj || "sem CNPJ") : "";
+    tr.querySelector(".cnpj").style.color = posto && !posto.cnpj ? "#b00020" : "";
+    const qtd = paraNumero(tr.querySelector('[name="item_quantidade"]').value.replace(/\./g, ""));
+    const preco = paraNumero(tr.querySelector('[name="item_preco"]').value);
+    const valor = qtd * preco;
+    tr.querySelector(".total-linha").textContent = valor ? fmt(valor, 2) : "";
+    totQtd += qtd; totValor += valor;
+    if (posto && qtd) {
+      porPosto[cod] = porPosto[cod] || { posto, qtd: 0, valor: 0 };
+      porPosto[cod].qtd += qtd;
+      porPosto[cod].valor += valor;
+    }
+  });
+  document.getElementById("tot-qtd").textContent = fmt(totQtd, 0);
+  document.getElementById("tot-valor").textContent = fmt(totValor, 2);
+  montarResumo(porPosto, totQtd, totValor);
+}
+
+// ---------- resumo ----------
+function textoSelecionado(id) {
+  const s = document.getElementById(id);
+  return s.value ? s.options[s.selectedIndex].text.trim() : "—";
+}
+
+function montarResumo(porPosto, totQtd, totValor) {
+  const selMot = document.getElementById("id_motorista");
+  const cpf = selMot.value ? selMot.options[selMot.selectedIndex].dataset.cpf : "";
+  document.getElementById("dica-motorista").textContent = cpf ? "CPF " + cpf : "";
+  document.getElementById("r-distribuidora").textContent = textoSelecionado("id_fornecedor");
+  document.getElementById("r-motorista").textContent = textoSelecionado("id_motorista") + (cpf ? " (CPF " + cpf + ")" : "");
+  const carreta = CARRETAS.find(c => String(c.id) === document.getElementById("id_carreta").value);
+  const cavalo = textoSelecionado("id_cavalo");
+  document.getElementById("r-veiculo").textContent = (carreta ? carreta.placa : "—") + " / " + cavalo;
+  document.getElementById("r-pedido").textContent = dataBR(document.getElementById("data_pedido").value);
+  document.getElementById("r-carregamento").textContent = dataBR(document.getElementById("data_carregamento").value);
+  document.getElementById("dica-carreta").textContent = carreta
+    ? carreta.tanques.length + " tanques: " + carreta.tanques.map(t => fmt(t, 0)).join(" · ")
+    : "";
+
+  const linhas = Object.values(porPosto).sort((a, b) => a.posto.cod - b.posto.cod);
+  document.getElementById("r-linhas").innerHTML = linhas.length ? linhas.map(l => `
+    <tr><td>${esc(l.posto.nome)}</td><td>${esc(l.posto.cnpj || "—")}</td>
+        <td class="num">${fmt(l.qtd, 0)}</td><td class="num">${fmt(l.valor, 2)}</td>${celulaQr(l.posto)}</tr>`).join("")
+    : '<tr><td colspan="4" style="color:#777">Nenhuma linha na composição.</td></tr>';
+  desenharQrs(linhas.map(l => l.posto));
+  document.getElementById("r-tot-qtd").textContent = fmt(totQtd, 0);
+  document.getElementById("r-tot-valor").textContent = fmt(totValor, 2);
+
+  const alerta = document.getElementById("alerta-capacidade");
+  if (carreta && totQtd) {
+    const sobra = carreta.capacidade - totQtd;
+    alerta.className = "alerta " + (sobra < 0 ? "alerta-erro" : "alerta-ok");
+    alerta.textContent = sobra < 0
+      ? `Carga de ${fmt(totQtd, 0)} L passa da capacidade da carreta ${carreta.placa} (${fmt(carreta.capacidade, 0)} L) em ${fmt(-sobra, 0)} L.`
+      : `Carreta ${carreta.placa}: ${fmt(totQtd, 0)} de ${fmt(carreta.capacidade, 0)} L (sobram ${fmt(sobra, 0)} L).`;
+  } else {
+    alerta.className = ""; alerta.textContent = "";
+  }
+}
+
+ITENS.forEach(novaLinha);
+recalcular();
+document.querySelectorAll("#form-carga input, #form-carga select").forEach(el => { el.disabled = true; });
+
+// ---------- QR Code por posto ----------
+// Duas colunas: a IMAGEM do QR Code e o TEXTO (copia e cola). Cada uma abre a
+// janela só da sua parte, para ver.
+
+function temParte(cod, parte) {
+  if (parte === "comprovante") return !!COMPS[cod];
+  const q = QRS[cod]; return !!(q && q[parte]);
+}
+function dadosParte(cod, parte) { return parte === "comprovante" ? COMPS[cod] : QRS[cod]; }
+
+// miniatura do comprovante: PDF não abre em <img>, vira um quadro "PDF"
+function miniComp(c, alt) {
+  return c.pdf ? '<div class="pdf"><span>📄</span>PDF</div>' : `<img src="${esc(c.imagem)}" alt="${esc(alt)}">`;
+}
+
+function celulaQrParte(cod, nome, parte) {
+  const tem = temParte(cod, parte), P = PARTES_QR[parte];
+  let botao;
+  if (!tem) {
+    botao = `<button type="button" class="btn-qr" disabled>${P.vazio}</button>`;
+  } else {
+    botao = `<button type="button" class="btn-qr tem" onclick="abrirQr('${cod}','${parte}')">👁 Ver</button>`;
+  }
+  return `<td class="col-qr" data-posto="${cod}" data-nome="${nome}" data-parte="${parte}">${botao}</td>`;
+}
+
+function celulaQr(posto) {
+  const cod = String(posto.cod), nome = esc(posto.nome);
+  return celulaQrParte(cod, nome, "imagem") + celulaQrParte(cod, nome, "texto") + celulaQrParte(cod, nome, "comprovante");
+}
+
+async function copiarTexto(texto) {
+  try { await navigator.clipboard.writeText(texto); return true; }
+  catch (e) {
+    const ta = document.createElement("textarea"); ta.value = texto; document.body.appendChild(ta);
+    ta.select(); const ok = document.execCommand("copy"); ta.remove(); return ok;
+  }
+}
+function desenharQrs(postos) {
+  POSTOS_QR = postos;
+  const tot = document.getElementById("r-tot-qr"), totT = document.getElementById("r-tot-txt");
+  if (tot) tot.textContent = postos.filter(p => temParte(String(p.cod), "imagem")).length + "/" + postos.length;
+  if (totT) totT.textContent = postos.filter(p => temParte(String(p.cod), "texto")).length + "/" + postos.length;
+  // pago = nº de comprovantes (por posto + "de uma vez") alcança o nº de postos
+  const nPosto = postos.filter(p => temParte(String(p.cod), "comprovante")).length;
+  const nComp = nPosto + GERAIS.length;
+  const totC = document.getElementById("r-tot-comp");
+  if (totC) totC.textContent = nComp + "/" + postos.length + (GERAIS.length ? " (" + GERAIS.length + " de uma vez)" : "");
+  const st = document.getElementById("comp-status");
+  if (st) {
+    const falta = Math.max(postos.length - nComp, 0);
+    const sem = postos.filter(p => !temParte(String(p.cod), "comprovante")).map(p => p.nome);
+    const plural = n => n + " comprovante" + (n > 1 ? "s" : "");
+    const quais = !GERAIS.length && sem.length ? ": " + sem.join(", ") : "";
+    if (postos.length && !falta) { st.className = "comp-status ok"; st.textContent = "✅ Todos os comprovantes anexados (" + nComp + " de " + postos.length + ") — pago"; }
+    else if (PAGO_FORCADO) { st.className = "comp-status forcado"; st.textContent = "Pago sem comprovante" + (falta ? " — falta" + (falta > 1 ? "m " : " ") + plural(falta) + quais : ""); }
+    else { st.className = "comp-status"; st.textContent = "Falta" + (falta > 1 ? "m " : " ") + plural(falta) + " (" + nComp + " de " + postos.length + ")" + quais; }
+  }
+  const caixaC = document.getElementById("comp-miniaturas");
+  if (caixaC) {
+    const comC = postos.filter(p => temParte(String(p.cod), "comprovante"));
+    caixaC.innerHTML = !(comC.length + GERAIS.length) ? "" : '<div class="tit-mini">Comprovantes</div>' + comC.map(p =>
+      `<div class="qr-mini" onclick="abrirQr('${p.cod}','comprovante')" title="${esc(p.nome)} — clique para ampliar">
+         <div class="nome">${esc(p.nome)}</div><div class="quadro">${miniComp(COMPS[String(p.cod)], "Comprovante " + p.nome)}</div></div>`
+    ).join("") + GERAIS.map((g, i) =>
+      `<a class="qr-mini" href="${esc(g.imagem)}" target="_blank" title="Comprovante de uma vez ${i + 1} — abrir em tamanho real" style="text-decoration:none">
+         <div class="nome">De uma vez ${i + 1}</div><div class="quadro">${miniComp(g, "Comprovante")}</div></a>`
+    ).join("");
+  }
+  const caixa = document.getElementById("qr-miniaturas");
+  if (!caixa) return;
+  const com = postos.filter(p => temParte(String(p.cod), "imagem"));
+  if (!com.length) { caixa.innerHTML = ""; return; }
+  caixa.innerHTML = '<div class="tit-mini">QR Codes por posto</div>' + com.map(p => {
+    const q = QRS[String(p.cod)];
+    return `<div class="qr-mini" onclick="abrirQr('${p.cod}','imagem')" title="${esc(p.nome)} — clique para ampliar">
+              <div class="nome">${esc(p.nome)}</div><div class="quadro"><img src="${esc(q.imagem)}" alt="QR Code ${esc(p.nome)}"></div></div>`;
+  }).join("");
+}
+
+function qrMsg(t, tipo) { const m = document.getElementById("qr-msg"); m.textContent = t || ""; m.className = "qr-msg" + (tipo ? " " + tipo : ""); }
+function nomePosto(cod) { const p = POSTOS_QR.find(x => String(x.cod) === cod); return p ? p.nome : cod; }
+
+function desenharJanelaQr() {
+  const cod = qrJanela, q = dadosParte(cod, qrParte), P = PARTES_QR[qrParte];
+  const tem = temParte(cod, qrParte);
+  document.getElementById("qr-titulo").textContent = P.titulo + " — " + nomePosto(cod);
+  const atual = document.getElementById("qr-atual");
+  atual.innerHTML = "";
+  if (!tem) return;
+  if (qrParte !== "texto") {
+    const a = document.createElement("a"); a.href = q.imagem; a.target = "_blank"; a.title = "Abrir em tamanho real";
+    if (q.pdf) { a.className = "qr-pdf"; a.title = "Abrir o PDF em outra aba"; a.textContent = "📄 Abrir o PDF do comprovante"; }
+    else { const img = document.createElement("img"); img.src = q.imagem; img.alt = P.titulo; a.appendChild(img); }
+    atual.appendChild(a);
+  } else {
+    const ta = document.createElement("textarea"); ta.readOnly = true; ta.value = q.texto; atual.appendChild(ta);
+    const b = document.createElement("button"); b.type = "button"; b.className = "qr-copiar"; b.textContent = "Copiar texto";
+    b.onclick = async () => {
+      qrMsg(await copiarTexto(q.texto) ? "Texto copiado — cole no sistema de pagamento." : "Não foi possível copiar.",
+            "ok");
+    };
+    atual.appendChild(b);
+  }
+  const quem = document.createElement("div"); quem.className = "qr-quem";
+  quem.textContent = "Última alteração" + (q.quando ? " em " + q.quando : "") + (q.nome ? " · " + q.nome : "");
+  atual.appendChild(quem);
+}
+
+function abrirQr(cod, parte) {
+  qrJanela = String(cod);
+  qrParte = PARTES_QR[parte] ? parte : "imagem";
+  qrMsg("");
+  desenharJanelaQr();
+  document.getElementById("qr-fundo").classList.add("aberto");
+}
+function fecharQr() { document.getElementById("qr-fundo").classList.remove("aberto"); qrJanela = null; }
+
+document.getElementById("qr-fechar").addEventListener("click", fecharQr);
+document.getElementById("qr-fundo").addEventListener("click", ev => { if (ev.target.id === "qr-fundo") fecharQr(); });
+document.addEventListener("keydown", ev => {
+  const g = document.getElementById("modalConfirmacaoGlobal");
+  if (ev.key === "Escape" && qrJanela && !(g && getComputedStyle(g).display !== "none")) fecharQr();
+});
+
+</script>
+
+{% endblock %}

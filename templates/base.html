@@ -406,6 +406,10 @@
         gap: 10px;
         }
 
+        .brand {
+        flex-wrap: wrap;
+        }
+
         .brand img {
         height: 40px;
         }
@@ -463,6 +467,27 @@
     <div class="header-inner">
       <div class="brand">
         <img src="{{ url_for('static', filename='img/logo_matrx.png') }}" alt="MATRX">
+
+        {# Atalhos das empresas: à esquerda, ao lado do logo #}
+        {% if session.get("id_usuario") %}
+          {% set atalhos_topo = session.get("atalhos_empresas") or [] %}
+          {% set empresas_topo = (session.get("empresas_disponiveis") or [])
+               | selectattr("cod_empresa", "in", atalhos_topo) | list
+             if atalhos_topo else (session.get("empresas_disponiveis") or []) %}
+          {% if (session.get("empresas_disponiveis") or [])|length > 1 and empresas_topo %}
+            <div class="chips-empresa">
+              {% for emp in empresas_topo %}
+                {% if emp.cod_empresa == session.get("cod_empresa") %}
+                  <span class="chip-empresa ativa" title="{{ emp.cod_empresa }} - {{ emp.nome_fantasia }}">{{ emp.nome_fantasia | sigla_empresa }}</span>
+                {% else %}
+                  <a href="{{ url_for('auth.trocar_empresa_direto', cod=emp.cod_empresa) }}"
+                     class="chip-empresa"
+                     title="Trocar para {{ emp.cod_empresa }} - {{ emp.nome_fantasia }}">{{ emp.nome_fantasia | sigla_empresa }}</a>
+                {% endif %}
+              {% endfor %}
+            </div>
+          {% endif %}
+        {% endif %}
       </div>
 
       {% if session.get("id_usuario") %}
@@ -487,24 +512,6 @@
             <a href="{{ url_for('canivete.agenda') }}" class="btn-atalho-agenda" title="Ir para a Agenda">
               📅
             </a>
-          {% endif %}
-
-          {% set atalhos_topo = session.get("atalhos_empresas") or [] %}
-          {% set empresas_topo = (session.get("empresas_disponiveis") or [])
-               | selectattr("cod_empresa", "in", atalhos_topo) | list
-             if atalhos_topo else (session.get("empresas_disponiveis") or []) %}
-          {% if (session.get("empresas_disponiveis") or [])|length > 1 and empresas_topo %}
-            <div class="chips-empresa">
-              {% for emp in empresas_topo %}
-                {% if emp.cod_empresa == session.get("cod_empresa") %}
-                  <span class="chip-empresa ativa" title="{{ emp.cod_empresa }} - {{ emp.nome_fantasia }}">{{ emp.nome_fantasia | sigla_empresa }}</span>
-                {% else %}
-                  <a href="{{ url_for('auth.trocar_empresa_direto', cod=emp.cod_empresa) }}"
-                     class="chip-empresa"
-                     title="Trocar para {{ emp.cod_empresa }} - {{ emp.nome_fantasia }}">{{ emp.nome_fantasia | sigla_empresa }}</a>
-                {% endif %}
-              {% endfor %}
-            </div>
           {% endif %}
 
           <a href="{{ url_for('auth.trocar_empresa') }}" class="btn btn-secondary">

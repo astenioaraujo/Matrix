@@ -285,6 +285,8 @@
 
 <div class="status-rascunho" id="status-rascunho"></div>
 
+{% if id_carregamento %}{% include "components/alteracoes_carregamento.html" %}{% endif %}
+
 <form method="post" id="form-carga" novalidate{% if travado %} class="fechado"{% endif %}>
 
   <div id="caixa-erros" class="caixa-erros" style="display:none"></div>

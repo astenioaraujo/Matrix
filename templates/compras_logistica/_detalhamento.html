@@ -1,0 +1,72 @@
+{# Detalhamento dos carregamentos da lista: os dados da folha de Imprimir
+   Carregamentos da Logística, em texto e tabelas simples. Espera `detalhes`
+   (folhas de _montar_folha). #}
+{% from "compras_logistica/_envio.html" import marca_envio %}
+{% macro litros(v) %}{{ '{:,.0f}'.format(v or 0).replace(',', '.') }}{% endmacro %}
+<style>
+  .det-titulo { font-size: 26px; font-weight: 800; margin: 44px 0 12px; }
+  .det { margin-bottom: 30px; }
+  .det h3 { font-size: 17px; margin: 0 0 6px; }
+  .det h3 a { color: #4a148c; }
+  .det h3 .bola { margin-right: 4px; }
+  .det.alterado h3 a { color: #c62828; }
+  .det-alteracoes { display: table; box-sizing: border-box; background: #fdeaea; color: #c62828; border-left: 4px solid #c62828;
+                    padding: 8px 14px; margin-bottom: 8px; font-size: 13px; }
+  .det-alteracoes ul { margin: 2px 0 4px; padding-left: 20px; }
+  .det .aberto { font-size: 12px; color: #0d47a1; }
+  .det .dados { display: flex; flex-wrap: wrap; gap: 3px 22px; font-size: 14px; margin-bottom: 8px; max-width: 1200px; }
+  .det .dados span { color: #666; }
+  .det table { font-size: 13px; background: #fff; }
+  .det th, .det td { padding: 5px 9px; }
+  .det th.num { text-align: right; }
+  .det tbody tr:hover td { cursor: default; }
+  .det tr.sub td { font-weight: 700; background: #f5f5f5; }
+</style>
+
+<div class="det-titulo">Detalhamento</div>
+{% for c in detalhes %}
+<section class="det{% if c.alteracoes_novas %} alterado{% endif %}" data-sinal="{{ c.id_carregamento }}">
+  {% set sinal = 'Pedido alterado: falta dar ciência' if c.alteracoes_novas else ('Sem alteração pendente' ~ (' · ciência dada em ' ~ c.ciencia_br if c.ciencia_br else '')) %}
+  <h3><span class="bola{% if c.alteracoes_novas %} vermelha{% endif %}" role="img" aria-label="{{ sinal }}" title="{{ sinal }}"></span>
+    <a href="{{ url_for('operacoes.compras_logistica_carregamento', id_carregamento=c.id_carregamento) }}">Carregamento nº {{ c.numero }}</a> · {{ c.motorista or 'Sem motorista' }}{% if c.situacao != 'FECHADO' %} <span class="aberto">(aberto, em montagem)</span>{% endif %}
+    {% if c.alteracoes_novas %}<button type="button" class="btn-ciente" title="Vi que o pedido foi alterado"
+            onclick="darCiencia(this, '{{ url_for('operacoes.compras_logistica_ciente', id_carregamento=c.id_carregamento) }}', '{{ c.alteracoes_novas[0].momento }}')">✓ Ciente</button>{% endif %}
+  </h3>
+  {% if c.alteracoes_novas %}
+  <div class="det-alteracoes">
+    <strong>PEDIDO ALTERADO</strong>
+    {% for a in c.alteracoes_novas %}
+    <div>{{ a.quando }}{% if a.nome %} · {{ a.nome }}{% endif %}</div>
+    <ul>{% for l in a.linhas %}<li>{{ l }}</li>{% endfor %}</ul>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {{ marca_envio(c) }}
+  <div class="dados">
+    {% for rotulo, valor in [
+        ('Caminhão', c.cavalo), ('Carreta', c.carreta), ('Distribuidora', c.distribuidora), ('Base', c.base),
+        ('Terminal', c.terminal), ('Pedido', c.data_pedido.strftime('%d/%m/%Y')),
+        ('Carregamento', c.data_carregamento.strftime('%d/%m/%Y') if c.data_carregamento else ''), ('Frete', c.tipo_frete),
+        ('Transportadora', c.transportadora), ('Obs.', c.observacao)] %}
+    {% if valor or rotulo not in ('Terminal', 'Obs.') %}<div><span>{{ rotulo }}:</span> <strong>{{ valor or '—' }}</strong></div>{% endif %}
+    {% endfor %}
+  </div>
+  {% if c.postos %}
+    <table>
+      <thead><tr><th>Filial</th><th>Produto</th><th class="num">Quantidade (L)</th><th class="num">Preço (R$)</th><th class="num">Valor (R$)</th></tr></thead>
+      <tbody>
+        {% for p in c.postos %}
+        {% for l in p.linhas %}
+        <tr><td>{{ p.nome }}</td><td>{{ l.produto }}</td><td class="num">{{ litros(l.qtd) }}</td>
+            <td class="num">{{ '%.4f' | format(l.preco) | replace('.', ',') if (l.preco * 100) % 1 else l.preco | br }}</td><td class="num">{{ l.valor | br }}</td></tr>
+        {% endfor %}
+        {% if p.linhas | length > 1 %}<tr class="sub"><td colspan="2">Total {{ p.nome }}</td><td class="num">{{ litros(p.qtd) }}</td><td></td><td class="num">{{ p.valor | br }}</td></tr>{% endif %}
+        {% endfor %}
+      </tbody>
+      <tfoot><tr><td colspan="2">TOTAL</td><td class="num">{{ litros(c.qtd_total) }}</td><td></td><td class="num">{{ c.valor_total | br }}</td></tr></tfoot>
+    </table>
+  {% else %}
+  <div>Sem pedidos na composição.</div>
+  {% endif %}
+</section>
+{% endfor %}

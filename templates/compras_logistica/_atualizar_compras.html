@@ -1,0 +1,96 @@
+{# Botão do fim da lista: confere o dia e, no segundo botão, grava em Compras de Operações. #}
+<style>
+  .conf { margin: 40px 0 30px; }
+  .conf .linha { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .conf .seta { width: 38px; height: 38px; border: 1px solid #a5d6a7; border-radius: 8px; background: #c8e6c9; font-weight: 700; cursor: pointer; }
+  .conf .seta:hover { background: #a5d6a7; }
+  .conf input[type=date] { height: 38px; box-sizing: border-box; padding: 0 10px; border: 1px solid #bbb; border-radius: 8px; font-size: 15px; }
+  .conf .btn-conf { height: 38px; padding: 0 16px; border: 0; border-radius: 8px; background: #4a148c; color: #fff; font-weight: 700; cursor: pointer; }
+  .conf .btn-conf:disabled { opacity: .6; }
+  .conf .nota { font-size: 13px; color: #666; margin: 8px 0; }
+  .conf table { font-size: 13px; background: #fff; }
+  .conf th, .conf td { padding: 5px 9px; }
+  .conf th.num { text-align: right; }
+  .conf tbody tr:hover td { cursor: default; }
+  .conf td.dif { color: #c62828; font-weight: 700; }
+  .conf td.vazio { color: #999; font-style: italic; }
+  .conf small { color: #666; }
+  .conf-tag { display: inline-block; padding: 2px 8px; border-radius: 8px; font-size: 12px; font-weight: 700; background: #eee; }
+  .conf-tag.IGUAL { background: #e6f4ea; color: #1b7a37; }
+  .conf .btn-gravar { height: 38px; padding: 0 16px; border: 0; border-radius: 8px; background: #1b7a37; color: #fff; font-weight: 700; cursor: pointer; }
+  .conf .btn-gravar:disabled { opacity: .6; }
+  .conf-erro { color: #c62828; font-weight: 700; }
+  .conf-tag.ALTERAR, .conf-tag.CONFERIR { background: #fff3e0; color: #b45309; }
+  .conf-tag.INCLUIR { background: #e3f2fd; color: #0d47a1; }
+  .conf-tag.SAIU, .conf-tag.SO_OPERACOES { background: #fdeaea; color: #c62828; }
+  .conf-ok { color: #1b7a37; font-weight: 700; }
+  .conf-aviso { color: #b45309; font-weight: 600; }
+</style>
+<section class="conf" id="compras-operacoes">
+  <div class="det-titulo" style="font-size:26px;font-weight:800;margin:0 0 12px">Compras de Operações</div>
+  <div class="linha">
+    <button type="button" class="seta" onclick="andarConf(-1)" aria-label="Dia anterior">←</button>
+    <input type="date" id="conf-dia" value="{{ dia_compras.isoformat() }}" aria-label="Data do pedido" onchange="limparConf()">
+    <button type="button" class="seta" onclick="andarConf(1)" aria-label="Dia seguinte">→</button>
+    <button type="button" class="btn-conf" id="conf-btn" onclick="conferirCompras()">Atualizar Compras de Operações</button>
+  </div>
+  <div class="nota">Primeiro mostra o que vai mudar; só grava depois que você confirmar. Compra fechada e dia bloqueado não mudam.</div>
+  <div id="conf-resultado" aria-live="polite"></div>
+</section>
+<script>
+let confPedido = 0;                 // resposta de um dia que já não está na tela é descartada
+function limparConf() { confPedido++; document.getElementById("conf-resultado").innerHTML = ""; document.getElementById("conf-btn").disabled = false; }
+function andarConf(n) {
+  const campo = document.getElementById("conf-dia");
+  if (!campo.value) return;
+  const [a, m, d] = campo.value.split("-").map(Number), nova = new Date(a, m - 1, d + n);
+  campo.value = [nova.getFullYear(), String(nova.getMonth() + 1).padStart(2, "0"), String(nova.getDate()).padStart(2, "0")].join("-");
+  conferirCompras();
+}
+async function conferirCompras() {
+  limparConf();
+  const vez = confPedido, alvo = document.getElementById("conf-resultado"), botao = document.getElementById("conf-btn");
+  botao.disabled = true;
+  alvo.textContent = "Conferindo…";
+  let html = null;
+  try {
+    const r = await fetch("{{ url_for('operacoes.compras_logistica_compras') }}?data=" + encodeURIComponent(document.getElementById("conf-dia").value));
+    if (r.ok && !r.redirected) html = await r.text();
+  } catch (e) { /* sem rede */ }
+  if (vez !== confPedido) return;
+  botao.disabled = false;
+  if (html === null) alvo.textContent = "Não deu para conferir. Verifique a data e tente de novo."; else alvo.innerHTML = html;
+}
+async function gravarCompras(botao) {
+  const { dia, assinatura, n } = botao.dataset;
+  if (!await confirmarGlobal(`Gravar ${n} compra(s) de ${dia.split("-").reverse().join("/")} em Compras de Operações?`)) return;
+  const vez = ++confPedido, alvo = document.getElementById("conf-resultado");
+  botao.disabled = true;
+  let html = null;
+  try {
+    const r = await fetch("{{ url_for('operacoes.compras_logistica_compras') }}", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: dia, assinatura }) });
+    if ((r.ok || r.status === 409) && !r.redirected) html = await r.text();
+    if (r.ok && html !== null) {       // recarrega: as marcas dos pedidos e o aviso do topo mudaram
+      sessionStorage.setItem("comprasGravadas", JSON.stringify({ dia, html }));
+      return location.reload();
+    }
+  } catch (e) { /* sem resposta: pode ter gravado ou não */ }
+  if (vez !== confPedido) return;
+  if (html !== null) alvo.innerHTML = html;
+  else alvo.textContent = "Não houve resposta do servidor. Clique em Atualizar Compras de Operações para ver se gravou.";
+}
+addEventListener("load", () => {
+  const g = JSON.parse(sessionStorage.getItem("comprasGravadas") || "null");
+  if (!g) return;
+  sessionStorage.removeItem("comprasGravadas");
+  document.getElementById("conf-dia").value = g.dia;
+  document.getElementById("conf-resultado").innerHTML = g.html;
+  document.getElementById("compras-operacoes").scrollIntoView();
+});
+function reverCompras(dia) {
+  document.getElementById("conf-dia").value = dia;
+  document.getElementById("compras-operacoes").scrollIntoView({ behavior: "smooth" });
+  conferirCompras();
+}
+</script>

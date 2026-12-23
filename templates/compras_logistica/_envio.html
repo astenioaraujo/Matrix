@@ -1,0 +1,2 @@
+{# O pedido já foi para Compras de Operações? E continua igual ao que foi? #}
+{% macro marca_envio(c) %}{% if c.envio %}<div class="envio{% if c.envio.diferente %} difere{% endif %}" data-envio-dia="{{ c.envio.dia.isoformat() }}">{% if c.envio.diferente %}⚠ diferente da compra enviada em {{ c.envio.em.strftime('%d/%m às %Hh%M') }}{% else %}✔ gravado em Compras em {{ c.envio.em.strftime('%d/%m às %Hh%M') }}{% endif %}</div>{% endif %}{% endmacro %}

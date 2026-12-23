@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 34px; font-weight: 800; margin-bottom: 10px; }
+  .empresa { font-size: 22px; margin-bottom: 20px; }
+  .barra { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 16px; }
+  .barra label { display: block; font-weight: 700; margin-bottom: 4px; font-size: 13px; }
+  .barra input[type=date] { height: 38px; box-sizing: border-box; padding: 0 8px; border-radius: 8px; border: 1px solid #bbb; font: inherit; }
+  .btn-mes-nav { width: 38px; height: 38px; box-sizing: border-box; border: 1px solid #c7c7c7; border-radius: 9px;
+                 background: #c8e6c9; color: #111; font-size: 18px; font-weight: 900; display: inline-flex;
+                 align-items: center; justify-content: center; text-decoration: none; }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+
+  /* A folha: filial à esquerda, valor à direita, um traço entre os carregamentos */
+  .folha { display: inline-block; min-width: min(480px, 100%); box-sizing: border-box; background: #fff;
+           border: 1px solid #d9d9d9; border-radius: 16px; padding: 8px 24px 16px; box-shadow: 0 6px 20px rgba(0,0,0,.06); }
+  .folha table { width: 100%; border-collapse: collapse; font-size: 16px; }
+  .folha td { padding: 4px 0; border: none; background: none; }
+  .folha td.valor { text-align: right; padding-left: 40px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .folha tbody tr:first-child td { padding-top: 14px; }
+  .folha tr.fecho td { padding: 6px 0 14px; border-bottom: 2px solid #90a4ae; font-weight: 800; color: #1a237e; }
+  .folha tr.fecho a { color: inherit; }
+  .folha tr.geral td { padding-top: 14px; font-size: 18px; font-weight: 800; }
+  .aberto { font-size: 12px; font-weight: 700; color: #0d47a1; }
+  .falta { font-size: 12px; font-weight: 700; color: #c62828; }
+  .vazio { color: #666; padding: 20px; text-align: center; }
+</style>
+
+<div class="pagina-titulo">Resumo de Compras</div>
+<div class="empresa"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+{% set rota = 'operacoes.compras_logistica_resumo' %}
+<form class="barra" method="get" id="form-filtro">
+  <a class="btn-mes-nav" title="Dia anterior" href="{{ url_for(rota, de=(de - um_dia).isoformat(), ate=(ate - um_dia).isoformat()) }}">←</a>
+  <div>
+    <label for="de">Data inicial do pedido</label>
+    <input type="date" name="de" id="de" value="{{ de.isoformat() }}" onchange="filtrar(this)">
+  </div>
+  <div>
+    <label for="ate">Data final do pedido</label>
+    <input type="date" name="ate" id="ate" value="{{ ate.isoformat() }}" onchange="filtrar(this)">
+  </div>
+  <a class="btn-mes-nav" title="Próximo dia" href="{{ url_for(rota, de=(de + um_dia).isoformat(), ate=(ate + um_dia).isoformat()) }}">→</a>
+</form>
+<script>
+function filtrar(campo) {
+  const de = document.getElementById("de"), ate = document.getElementById("ate");
+  // digitando o ano, o campo passa por 0002, 0020…: espera a data ficar inteira
+  if ([de, ate].some(c => !(c.value >= "2000-01-01" && c.value <= "2100-12-31"))) return;
+  if (de.value > ate.value) (campo === ate ? de : ate).value = campo.value;
+  document.getElementById("form-filtro").submit();
+}
+</script>
+
+<div class="folha">
+  {% if blocos %}
+  <table>
+    {% for b in blocos %}
+    <tbody>
+      {% for f in b.filiais %}
+      <tr>
+        <td>{{ f.nome_filial or 'Sem filial' }}</td>
+        <td class="valor">{% if f.incompleto %}<span class="falta" title="Falta quantidade ou preço em algum produto">incompleto</span> {% endif %}{{ (f.valor or 0) | br }}</td>
+      </tr>
+      {% endfor %}
+      <tr class="fecho">
+        <td>
+          <a href="{{ url_for('operacoes.compras_logistica_carregamento', id_carregamento=b.id_carregamento) }}" title="Abrir o carregamento">{{ b.motorista or 'Sem motorista' }} · nº {{ b.numero }}</a>
+          {% if de != ate %} · {{ b.data_pedido.strftime('%d/%m') }}{% endif %}
+          {% if b.situacao != 'FECHADO' %}<span class="aberto">(em montagem)</span>{% endif %}
+        </td>
+        <td class="valor">{{ b.total | br }}</td>
+      </tr>
+    </tbody>
+    {% endfor %}
+    <tbody>
+      <tr class="geral">
+        <td>TOTAL ({{ blocos | length }} carregamento{{ 's' if blocos | length > 1 }})</td>
+        <td class="valor">{{ total_geral | br }}</td>
+      </tr>
+    </tbody>
+  </table>
+  {% else %}
+  <div class="vazio">Nenhum pedido {% if de == ate %}em {{ de.strftime('%d/%m/%Y') }}{% else %}de {{ de.strftime('%d/%m/%Y') }} a {{ ate.strftime('%d/%m/%Y') }}{% endif %}.</div>
+  {% endif %}
+</div>
+
+{% endblock %}

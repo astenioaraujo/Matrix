@@ -16,6 +16,7 @@ from psycopg2.extras import RealDictCursor
 
 from db import get_connection
 from security_helpers import permissao_obrigatoria, usuario_tem_permissao
+from services.alteracoes_carregamento_service import alteracoes, fotografar, registrar
 from services.imagem import preparar_foto_reduzida, reduzir_imagem_colada, reduzir_logo
 from services.pdf_reducao import preparar_pdf_reduzido
 from services.supabase_storage import (
@@ -690,6 +691,14 @@ def carregamentos_transportadora():
             flash("Transportadora não encontrada.", "error")
             return destino
 
+        # trava as linhas antes da fotografia: outra gravação não entra no meio
+        cur.execute("""
+            SELECT id_carregamento FROM logistica_carregamentos
+            WHERE cod_empresa = %s AND id_carregamento = ANY(%s)
+            ORDER BY id_carregamento FOR UPDATE
+        """, (cod_empresa, list(marcados | mostrados)))
+        antes = fotografar(cur, [r["id_carregamento"] for r in cur.fetchall()])
+
         postos = 0
         if transp["ativo"]:      # inativa só perde carregamento, não ganha
             cur.execute("""
@@ -706,6 +715,7 @@ def carregamentos_transportadora():
               AND id_transportadora = %s AND estagio <> %s
         """, (cod_empresa, list(mostrados - marcados), id_transportadora, ESTAGIO_FINALIZADO))
         tirados = cur.rowcount
+        registrar(cur, cod_empresa, antes)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -1091,6 +1101,7 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, volta
         """, (cod_empresa,))
         bases = [r["base"] for r in cur.fetchall()]     # sugestões do campo Base
         historico = _historico_estagios(cur, id_carregamento) if id_carregamento else []
+        alteracoes_pedido = alteracoes(cur, [id_carregamento])[id_carregamento] if id_carregamento else []
         qrcodes = _qrcodes_por_filial(cur, id_carregamento) if id_carregamento else {}
         comprovantes = _comprovantes_por_filial(cur, id_carregamento) if id_carregamento else {}
         comprovantes_gerais = _comprovantes_gerais(cur, id_carregamento) if id_carregamento else []
@@ -1122,6 +1133,7 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, volta
         tipos_frete=TIPOS_FRETE,
         bases=bases,
         historico_estagios=historico,
+        alteracoes_pedido=alteracoes_pedido,
         estagio_travado=(lambda t: t.strftime("%d/%m/%Y") if t else "")(
             _estagio_travado(cabecalho.get("estagio"), cabecalho.get("estagio_em"))) if cabecalho else "",
         pode_estagio=somente_leitura and _pode("ACOMPANHAR_CARREGAMENTOS"),
@@ -1267,7 +1279,9 @@ def api_salvar_carregamento():
             if r["situacao"] == "FECHADO":
                 return {"ok": False, "erro": "Carregamento fechado: reabra para alterar."}, 409
         cab, itens = _ler_estado(corpo.get("dados"))
+        antes = fotografar(cur, [id_carregamento]) if id_carregamento else {}
         id_carregamento, numero = _gravar_carregamento(cur, cod_empresa, id_carregamento, cab, itens)
+        registrar(cur, cod_empresa, antes)
         cur.execute("SELECT atualizado_em FROM logistica_carregamentos WHERE id_carregamento = %s",
                     (id_carregamento,))
         momento = cur.fetchone()["atualizado_em"]
@@ -1375,6 +1389,7 @@ def fechar_carregamento(id_carregamento):
         if erros:
             conn.rollback()
         else:
+            antes = fotografar(cur, [id_carregamento])
             precos = _precos_na_data(cur, cod_empresa, cab["data_pedido"])
             for r, it in zip(linhas, itens):
                 cur.execute("""UPDATE logistica_carregamentos_itens
@@ -1387,6 +1402,7 @@ def fechar_carregamento(id_carregamento):
                     id_usuario_fechamento = %s, nome_fechamento = %s, atualizado_em = NOW()
                 WHERE id_carregamento = %s
             """, (session.get("id_usuario"), session.get("nome_usuario"), id_carregamento))
+            registrar(cur, cod_empresa, antes)
             conn.commit()
     finally:
         cur.close()
@@ -1421,6 +1437,7 @@ def reabrir_carregamento(id_carregamento):
         motivo = _motivo_nao_reabre(cab, qtd_qr, qtd_comp) if cab else None
         r = None
         if cab and cab["situacao"] == "FECHADO" and not motivo:
+            antes = fotografar(cur, [id_carregamento])
             cur.execute("""
                 UPDATE logistica_carregamentos
                 SET situacao = 'ABERTO', fechado_em = NULL, id_usuario_fechamento = NULL,
@@ -1430,6 +1447,7 @@ def reabrir_carregamento(id_carregamento):
                 RETURNING numero
             """, (id_carregamento,))
             r = cur.fetchone()
+            registrar(cur, _empresa(), antes)
         conn.commit()
     finally:
         cur.close()

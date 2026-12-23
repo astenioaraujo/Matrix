@@ -1,0 +1,314 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+{% from "compras_logistica/_estagio_historico.html" import estilo_hist, quem_estagio %}
+{% from "compras_logistica/_envio.html" import marca_envio %}
+{{ estilo_hist() }}
+{% set nomes_meses = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'] %}
+
+<style>
+  .pagina-titulo { font-size: 34px; font-weight: 800; margin-bottom: 10px; }
+  .empresa { font-size: 22px; margin-bottom: 20px; }
+  .barra { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 16px; }
+  .barra label { display: block; font-weight: 700; margin-bottom: 4px; font-size: 13px; }
+  .barra select { padding: 8px; border-radius: 8px; border: 1px solid #bbb; }
+  .painel {
+    background: #fff; border: 1px solid #d9d9d9; border-radius: 16px;
+    padding: 16px; box-shadow: 0 6px 20px rgba(0,0,0,0.06); 
+    display: inline-block; box-sizing: border-box;
+  }
+  table { border-collapse: collapse; font-size: 14px; }
+  th, td { border: 1px solid #dcdcdc; padding: 8px 10px; white-space: nowrap; }
+  th { background: #f3e9f8; text-align: left; }
+  .num { text-align: right; }
+  th.col-sit, td.col-sit { width: 1%; padding: 8px 4px; text-align: center; font-size: 13px; }
+  /* Colunas enxutas: o nome que não cabe termina em reticências e aparece inteiro no mouse */
+  th.col-curta, td.col-curta { padding: 8px; text-align: center; }
+  th.col-placas, td.col-placas { padding: 8px 6px; font-size: 13px; }
+  .corta { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .corta.mot { max-width: 186px; }
+  .corta.transp { max-width: 108px; }
+  tbody tr:hover td { background: #faf5fd; cursor: pointer; }
+  tfoot td { font-weight: 800; background: #fff8c5; }
+  .vazio { color: #666; padding: 20px; text-align: center; }
+  .sit { font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 10px; }
+  .sit.ABERTO { background: #e3f2fd; color: #0d47a1; }
+  .sit.FECHADO { background: #e6f4ea; color: #1e6b34; }
+  .estagio-txt { font-weight: 700; color: #4a148c; }
+  .quem { display: block; font-size: 11px; color: #777; margin-top: 2px; }
+
+  .andamento { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; align-items: center; }
+  .andamento .tit { font-weight: 800; color: #6a1b9a; margin-right: 4px; }
+  .chip { border: 1px solid #c9b3d6; background: #fff; border-radius: 18px; padding: 6px 12px; font-size: 14px;
+          text-decoration: none; color: #4a148c; font-weight: 600; }
+  .chip strong { font-size: 16px; margin-left: 4px; }
+  .chip.zero { color: #aaa; border-color: #e5e5e5; }
+  .chip.ativo { background: #6a1b9a; color: #fff; border-color: #6a1b9a; }
+  .flash-msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 15px; font-weight: 600; }
+  .flash-success { background: #e6f4ea; color: #1e6b34; border: 1px solid #b7dfc2; }
+  .flash-error { background: #fdeaea; color: #9f2f2f; border: 1px solid #efc2c2; }
+
+  /* Pedido alterado: vermelho até o usuário clicar em Ciente; o mouse mostra o quê */
+  tbody tr.alterado > td { background: #fdeaea; color: #c62828; }
+  tbody tr.alterado:hover > td { background: #fbdcdc; }
+  .visto { display: block; font-size: 11px; color: #888; margin-top: 2px; }
+  .alterado-tag { position: relative; display: block; width: max-content; margin-top: 4px; padding: 2px 8px; border-radius: 10px;
+                  background: #c62828; color: #fff; font-size: 11px; font-weight: 800; cursor: help; }
+  .alterado-pop { display: none; position: absolute; left: 0; top: 100%; z-index: 600; width: max-content; max-width: 520px;
+                  background: #fff; color: #222; border: 1px solid #c62828; border-radius: 10px; padding: 8px 12px;
+                  box-shadow: 0 8px 24px rgba(0,0,0,.18); font-size: 12px; font-weight: 400; white-space: normal; cursor: default; }
+  .alterado-tag:hover .alterado-pop { display: block; }
+  .alterado-pop b { display: block; color: #c62828; margin-top: 4px; }
+  .alterado-pop span { display: block; padding: 2px 0; }
+
+  /* Sinal: verde = nada pendente, vermelho = alterado, esperando a ciência */
+  .bola { display: inline-block; width: 28px; height: 28px; border-radius: 50%; background: #2e9e4f; vertical-align: middle; }
+  .bola.vermelha { background: #d32f2f; }
+  .envio { font-size: 11px; font-weight: 700; color: #1b7a37; margin-top: 3px; }
+  .envio.difere { color: #c62828; }
+  .det .envio { font-size: 13px; margin: 0 0 6px; }
+  .aviso-reenviar { display: table; background: #fdeaea; color: #c62828; border-left: 4px solid #c62828; padding: 8px 14px; margin-bottom: 10px; }
+  .aviso-reenviar button { margin-left: 8px; padding: 4px 10px; border: 1px solid #c62828; border-radius: 8px; background: #fff; color: #c62828; font-weight: 700; cursor: pointer; }
+  .btn-ciente { margin-left: 6px; padding: 4px 8px; border: 1px solid #2e9e4f; border-radius: 8px; background: #fff;
+                color: #1e6b34; font-size: 12px; font-weight: 700; cursor: pointer; }
+  .btn-ciente:hover { background: #e6f4ea; }
+  .btn-ciente:disabled { opacity: .5; cursor: default; }
+  .erro-ciente { display: block; font-size: 11px; font-weight: 700; color: #c62828; }
+
+  /* QR Code */
+  td.col-qr { text-align: center; }
+  .qr-conta { font-size: 13px; font-weight: 700; color: #999; }
+  .qr-conta.parcial { color: #b26a00; }
+  .qr-conta.completo { color: #1e6b34; }
+  .barra .checks { display: flex; gap: 14px; padding: 8px 0; }
+  .barra .checks label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; margin: 0; cursor: pointer; }
+  .barra .quebra { flex-basis: 100%; height: 0; }
+  .barra input[type=date] { height: 38px; box-sizing: border-box; padding: 0 8px; border-radius: 8px; border: 1px solid #bbb; font: inherit; }
+  .barra .sem-uso { opacity: .45; }      /* o filtro que não está valendo: mês/ano ou datas */
+  .btn-filtrar { height: 38px; padding: 0 16px; border: none; border-radius: 9px; background: #6a1b9a; color: #fff; font-weight: 700; cursor: pointer; }
+  .volta-mes { align-self: center; font-size: 14px; font-weight: 700; color: #6a1b9a; margin-top: 18px; }
+  /* Mesmas setas do matricial. */
+  .btn-mes-nav { width: 38px; height: 38px; box-sizing: border-box; border: 1px solid #c7c7c7; border-radius: 9px;
+                 background: #c8e6c9; color: #111; font-size: 18px; font-weight: 900; display: inline-flex;
+                 align-items: center; justify-content: center; text-decoration: none; }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+  .pago-tag { display: block; font-size: 11px; font-weight: 800; color: #1e6b34; margin-top: 2px; }
+  .falta-tag { display: block; font-size: 11px; font-weight: 700; color: #9f2f2f; margin-top: 2px; }
+</style>
+
+<div class="pagina-titulo">Acompanhar Carregamentos</div>
+<div class="empresa"><strong>Empresa:</strong> {{ nome_empresa }}</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}
+    <div class="flash-msg {% if category == 'success' %}flash-success{% else %}flash-error{% endif %}">{{ message }}</div>
+  {% endfor %}
+{% endwith %}
+
+{% for d in dias_reenviar %}
+<div class="aviso-reenviar" data-reenviar="{{ d.isoformat() }}">⚠ Os pedidos de <strong>{{ d.strftime('%d/%m/%Y') }}</strong> mudaram na Logística depois de irem para Compras de Operações.
+  <button type="button" onclick="reverCompras('{{ d.isoformat() }}')">Ver e atualizar</button></div>
+{% endfor %}
+<div class="andamento" title="Carregamentos fechados ainda não finalizados, de qualquer mês">
+  <span class="tit">Em andamento:</span>
+  {% for n, nome in estagios if n != 7 %}
+  {% set qtd = em_andamento.get(n, 0) %}
+  <span class="chip {% if not qtd %}zero{% endif %}">{{ pos_estagio(n) }} · {{ nome }}<strong>{{ qtd }}</strong></span>
+  {% endfor %}
+</div>
+
+{# setas do matricial: mês a mês, o ano acompanha na virada #}
+{% set nav_ant = {'ano': ano - 1 if mes == 1 else ano, 'mes': 12 if mes == 1 else mes - 1} %}
+{% set nav_prox = {'ano': ano + 1 if mes == 12 else ano, 'mes': 1 if mes == 12 else mes + 1} %}
+{% set nav_rota = 'operacoes.compras_logistica_acompanhar' %}
+{% set nav_filtro = {'estagio': estagio or '', 'f': 1, 'andamento': 1 if ver_andamento else ''} %}
+{% set mes_off = 'sem-uso' if por_periodo else '' %}
+{% set data_off = '' if por_periodo else 'sem-uso' %}
+<form class="barra" method="get" id="form-filtro">
+  <input type="hidden" name="periodo" id="periodo" value="{{ '1' if por_periodo else '' }}">
+  <a class="btn-mes-nav" title="Mês anterior"
+     href="{{ url_for(nav_rota, ano=nav_ant.ano, mes=nav_ant.mes, **nav_filtro) }}">←</a>
+  <div class="{{ mes_off }}">
+    <label>Mês do pedido</label>
+    <select name="mes" onchange="filtrarMes()">
+      {% for n in nomes_meses %}<option value="{{ loop.index }}" {% if loop.index == mes %}selected{% endif %}>{{ n }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="{{ mes_off }}">
+    <label>Ano</label>
+    <select name="ano" onchange="filtrarMes()">
+      {% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}
+    </select>
+  </div>
+  <a class="btn-mes-nav" title="Próximo mês"
+     href="{{ url_for(nav_rota, ano=nav_prox.ano, mes=nav_prox.mes, **nav_filtro) }}">→</a>
+  <div>
+    <label>Estágio</label>
+    <select name="estagio" onchange="this.form.submit()">
+      <option value="">Todos</option>
+      {% for n, nome in estagios %}<option value="{{ n }}" {% if n == estagio %}selected{% endif %}>{{ pos_estagio(n) }} · {{ nome }}</option>{% endfor %}
+    </select>
+  </div>
+  <div>
+    <label>&nbsp;</label>
+    <input type="hidden" name="f" value="1">
+    <div class="checks">
+      <label {% if estagio %}title="Com um estágio escolhido, vale só o estágio"{% endif %}><input type="checkbox" name="andamento" value="1" {% if ver_andamento %}checked{% endif %} onchange="this.form.submit()"> Não finalizados</label>
+    </div>
+  </div>
+
+  <div class="quebra"></div>
+  {# as setas andam as duas datas um dia, mantendo o tamanho do período #}
+  <a class="btn-mes-nav" title="Dia anterior"
+     href="{{ url_for(nav_rota, ano=ano, mes=mes, periodo=1, de=(de - um_dia).isoformat(), ate=(ate - um_dia).isoformat(), **nav_filtro) }}">←</a>
+  <div class="{{ data_off }}">
+    <label>Data inicial</label>
+    <input type="date" name="de" id="de" value="{{ de.isoformat() }}" onchange="filtrarDatas(this)">
+  </div>
+  <div class="{{ data_off }}">
+    <label>Data final</label>
+    <input type="date" name="ate" id="ate" value="{{ ate.isoformat() }}" onchange="filtrarDatas(this)">
+  </div>
+  <a class="btn-mes-nav" title="Próximo dia"
+     href="{{ url_for(nav_rota, ano=ano, mes=mes, periodo=1, de=(de + um_dia).isoformat(), ate=(ate + um_dia).isoformat(), **nav_filtro) }}">→</a>
+  {% if por_periodo %}
+  <a class="volta-mes" href="{{ url_for(nav_rota, ano=ano, mes=mes, **nav_filtro) }}">Voltar ao mês</a>
+  {% else %}
+  <button type="button" class="btn-filtrar" onclick="filtrarDatas()">Filtrar por data</button>
+  {% endif %}
+</form>
+<script>
+// O sinal do pedido aparece na lista e no Detalhamento: a ciência vale para os dois
+async function darCiencia(botao, url, ate) {
+  const sinais = document.querySelectorAll(`[data-sinal="${botao.closest("[data-sinal]").dataset.sinal}"]`);
+  const botoes = [...sinais].flatMap(s => [...s.querySelectorAll(".btn-ciente")]);
+  botao.parentElement.querySelector(".erro-ciente")?.remove();
+  botoes.forEach(b => { b.disabled = true; });
+  let ok = false;
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ate }) });
+    ok = r.ok && (await r.json()).ok;
+  } catch (e) { /* sem rede ou sessão vencida: continua vermelho */ }
+  if (!ok) {
+    botoes.forEach(b => { b.disabled = false; });
+    botao.insertAdjacentHTML("afterend", '<span class="erro-ciente">Não gravou. Tente de novo.</span>');
+    return;
+  }
+  sinais.forEach(s => {
+    s.classList.remove("alterado");
+    s.querySelectorAll(".alterado-tag, .det-alteracoes, .btn-ciente, .erro-ciente").forEach(e => e.remove());
+    const bola = s.querySelector(".bola"), celula = bola.closest("td");
+    bola.classList.remove("vermelha");
+    bola.setAttribute("aria-label", "Sem alteração pendente");
+    (celula || bola).title = "Sem alteração pendente · ciência dada agora";
+    celula?.removeAttribute("onclick");
+  });
+}
+function enviarFiltro(periodo) {
+  document.getElementById("periodo").value = periodo;
+  document.getElementById("form-filtro").submit();
+}
+function filtrarMes() { enviarFiltro(""); }
+function filtrarDatas(campo) {
+  const de = document.getElementById("de"), ate = document.getElementById("ate");
+  // digitando o ano, o campo passa por 0002, 0020…: espera a data ficar inteira
+  if ([de, ate].some(c => !(c.value >= "2000-01-01" && c.value <= "2100-12-31"))) return;
+  if (de.value > ate.value) (campo === ate ? de : ate).value = campo === ate ? ate.value : de.value;
+  enviarFiltro("1");
+}
+</script>
+
+<div class="painel">
+  {% if carregamentos %}
+  <table>
+    <thead>
+      <tr>
+        <th>Nº</th>
+        <th class="col-sit" title="Situação: 🔒 fechado · vazio = aberto">🔒</th>
+        <th class="col-curta" title="Verde: sem alteração pendente · Vermelho: alterado, clique em Ciente depois de ver"></th>
+        <th class="col-est">Estágio</th>
+        <th class="col-curta" title="Postos com a imagem do QR Code / postos do carregamento">QR</th>
+        <th title="Postos com o texto copia e cola / postos do carregamento">Texto</th>
+        <th title="Postos com comprovante de pagamento / postos do carregamento">Comp.</th>
+        <th class="col-dtped" title="Data do pedido">Pedido</th>
+        <th title="Data do carregamento">Carreg.</th>
+        <th>Distribuidora</th>
+        <th class="col-mot">Motorista</th>
+        <th class="col-placas">Carreta / Cavalo</th>
+        <th class="num">Postos</th>
+        <th class="num">Volume (L)</th>
+        <th class="num">Valor (R$)</th>
+        <th title="Transportadora"><span class="corta transp">Transportadora</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for c in carregamentos %}
+      {% set url_ver = url_for('operacoes.compras_logistica_carregamento', id_carregamento=c.id_carregamento) %}
+      <tr data-sinal="{{ c.id_carregamento }}" {% if c.alteracoes_novas %}class="alterado" {% endif %}onclick="window.location='{{ url_ver }}'">
+        <td><strong>{{ c.numero }}</strong></td>
+        <td class="col-sit" title="{{ 'Fechado' if c.situacao == 'FECHADO' else 'Aberto' }}">{{ '🔒' if c.situacao == 'FECHADO' }}</td>
+        {% set sinal = 'Pedido alterado: falta dar ciência' if c.alteracoes_novas else ('Sem alteração pendente' ~ (' · ciência dada em ' ~ c.ciencia_br if c.ciencia_br else '')) %}
+        <td class="col-curta" {% if c.alteracoes_novas %}onclick="event.stopPropagation()" {% endif %}title="{{ sinal }}{% for a in c.alteracoes_novas %}{% for l in a.linhas %}&#10;{{ l }}{% endfor %}{% endfor %}"><span class="bola{% if c.alteracoes_novas %} vermelha{% endif %}" role="img" aria-label="{{ sinal }}"></span>{% if c.alteracoes_novas %}<button type="button" class="btn-ciente" title="Vi que o pedido foi alterado"
+              onclick="darCiencia(this, '{{ url_for('operacoes.compras_logistica_ciente', id_carregamento=c.id_carregamento) }}', '{{ c.alteracoes_novas[0].momento }}')">✓ Ciente</button>{% endif %}</td>
+        <td onclick="event.stopPropagation()">
+          {% call quem_estagio(c) %}
+          <span class="estagio-txt">{{ pos_estagio(c.estagio) }} · {{ nomes_estagio[c.estagio] }}</span>
+          {% endcall %}
+          <span class="visto" title="Quando você consultou este pedido pela última vez">👁 visto em {{ c.visto_br }}</span>
+          {{ marca_envio(c) }}
+          {% if c.alteracoes_novas %}
+          <span class="alterado-tag">PEDIDO ALTERADO
+            <span class="alterado-pop">
+              {% for a in c.alteracoes_novas %}
+              <b>{{ a.quando }}{% if a.nome %} · {{ a.nome }}{% endif %}</b>
+              {% for l in a.linhas %}<span>{{ l }}</span>{% endfor %}
+              {% endfor %}
+            </span>
+          </span>
+          {% endif %}
+        </td>
+        {% for qtd, oque in [(c.qtd_qr_img, 'a imagem do QR Code'), (c.qtd_qr_txt, 'o texto copia e cola')] %}
+        <td class="col-qr{% if loop.first %} col-curta{% endif %}" title="Postos com {{ oque }} / postos do carregamento">
+          <span class="qr-conta {% if c.qtd_postos and qtd >= c.qtd_postos %}completo{% elif qtd %}parcial{% endif %}">{{ qtd }}/{{ c.qtd_postos }}</span>
+        </td>
+        {% endfor %}
+        {% set falta_comp = c.qtd_postos - c.qtd_comp %}
+        <td class="col-qr" title="{% if falta_comp > 0 %}Falta{{ 'm' if falta_comp > 1 }} {{ falta_comp }} comprovante{{ 's' if falta_comp > 1 }}{% else %}Todos os comprovantes anexados{% endif %}">
+          <span class="qr-conta {% if c.qtd_postos and c.qtd_comp >= c.qtd_postos %}completo{% elif c.qtd_comp %}parcial{% endif %}">{{ c.qtd_comp }}/{{ c.qtd_postos }}</span>
+          {% if c.pago %}<span class="pago-tag">{{ 'pago s/ comp.' if c.pago_forcado and c.qtd_comp < c.qtd_postos else 'pago' }}</span>
+          {% elif c.qtd_postos %}<span class="falta-tag">falta{{ 'm' if falta_comp > 1 }} {{ falta_comp }}</span>{% endif %}
+        </td>
+        <td>{{ c.data_pedido.strftime('%d/%m/%Y') }}</td>
+        <td>{{ c.data_carregamento.strftime('%d/%m/%Y') if c.data_carregamento else '—' }}</td>
+        <td>{{ c.distribuidora or '—' }}</td>
+        <td><span class="corta mot" title="{{ c.motorista or '' }}">{{ c.motorista or '—' }}</span></td>
+        <td class="col-placas">{{ c.placa_carreta or '—' }} / {{ c.placa_cavalo or '—' }}</td>
+        <td class="num">{{ c.qtd_postos }}</td>
+        <td class="num">{{ '{:,.0f}'.format(c.volume).replace(',', '.') }}</td>
+        <td class="num">{{ c.valor | br }}</td>
+        <td title="{{ c.transportadora_nome or '' }}"><span class="corta transp">{{ c.transportadora or '' }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="13">TOTAL ({{ carregamentos|length }} carregamento{{ 's' if carregamentos|length > 1 }})</td>
+        <td class="num">{{ '{:,.0f}'.format(total_volume).replace(',', '.') }}</td>
+        <td class="num">{{ total_valor | br }}</td>
+        <td></td>
+      </tr>
+    </tfoot>
+  </table>
+  {% else %}
+    <div class="vazio">
+      Nenhum carregamento{% if ver_andamento and not estagio %} não finalizado{% endif %} {% if por_periodo %}{% if de == ate %}em {{ de.strftime('%d/%m/%Y') }}{% else %}de {{ de.strftime('%d/%m/%Y') }} a {{ ate.strftime('%d/%m/%Y') }}{% endif %}{% else %}em {{ nomes_meses[mes - 1] }}/{{ ano }}{% endif %}{% if estagio %} no estágio escolhido{% endif %}.
+    </div>
+  {% endif %}
+</div>
+
+{% if detalhes %}{% include "compras_logistica/_detalhamento.html" %}{% endif %}
+{% include "compras_logistica/_atualizar_compras.html" %}
+
+{% endblock %}
