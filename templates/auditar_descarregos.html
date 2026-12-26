@@ -149,12 +149,7 @@
   <tbody>
   {% for g in grupos %}
     {% if not loop.first %}<tr class="respiro"><td colspan="7"></td></tr>{% endif %}
-    <tr class="posto">
-      <td colspan="2">{{ g.cod_filial }} - {{ g.nome_filial }}</td>
-      <td class="n">{{ litros(g.gerente) }}</td><td class="n">{{ litros(g.operacoes) }}</td>
-      <td class="n {{ cor(g.diferenca) }}">{{ litros(g.diferenca, True) }}</td>
-      <td colspan="2">{{ g.linhas|length }} linha(s)</td>
-    </tr>
+    <tr class="posto"><td colspan="7">{{ g.cod_filial }} - {{ g.nome_filial }}</td></tr>
     {% for l in g.linhas %}
     <tr>
       <td>{{ l.data.strftime('%d/%m/%Y') }}</td><td>{{ l.produto }}</td>
@@ -164,6 +159,12 @@
       <td class="obs">{% for n in l.notas %}{{ n }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
     </tr>
     {% endfor %}
+    <tr class="posto">
+      <td colspan="2">Total {{ g.nome_filial }}</td>
+      <td class="n">{{ litros(g.gerente) }}</td><td class="n">{{ litros(g.operacoes) }}</td>
+      <td class="n {{ cor(g.diferenca) }}">{{ litros(g.diferenca, True) }}</td>
+      <td colspan="2">{{ g.linhas|length }} linha(s)</td>
+    </tr>
   {% endfor %}
     <tr class="respiro"><td colspan="7"></td></tr>
   </tbody>
