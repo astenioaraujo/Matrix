@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+<style>
+  .pagina-titulo { font-size: 34px; font-weight: 800; margin-bottom: 4px; }
+  .empresa       { font-size: 16px; color: #555; margin-bottom: 30px; }
+
+  .menu-botoes {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, 260px);
+    gap: 14px;
+    margin-bottom: 50px;
+  }
+
+  .menu-botoes a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 60px;
+    border-radius: 12px;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 16px;
+    color: #fff;
+    box-shadow: 0 3px 8px rgba(0,0,0,0.15);
+    transition: all 0.2s ease;
+    text-align: center;
+    padding: 0 10px;
+  }
+
+  .btn-perdas-sobras {
+    background: #2f353b;
+    border: 1px solid #2f353b;
+  }
+
+  .btn-perdas-sobras:hover {
+    background: #1d2125;
+    border-color: #1d2125;
+  }
+
+  .btn-auditar {
+    background: #1b387a;
+    border: 1px solid #1b387a;
+  }
+
+  .btn-auditar:hover {
+    background: #142b5e;
+    border-color: #142b5e;
+  }
+</style>
+
+<div class="pagina-titulo">Perdas e Sobras</div>
+
+<div class="empresa">
+  <strong>Empresa:</strong> {{ cod_empresa }} - {{ nome_empresa }}
+</div>
+
+<div class="menu-botoes">
+
+  {% if pode_consultar %}
+  <a href="{{ url_for('operacoes.consultar_perdas_sobras') }}" class="btn-perdas-sobras">
+    Consultar Perdas e Sobras
+  </a>
+  {% endif %}
+
+  {% if pode_auditar %}
+  <a href="{{ url_for('operacoes.auditar_descarregos') }}" class="btn-auditar">
+    Auditar Descarregos
+  </a>
+  {% endif %}
+
+</div>
+
+{% endblock %}

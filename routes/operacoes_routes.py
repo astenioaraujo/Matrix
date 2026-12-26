@@ -8,6 +8,11 @@ from calendar import monthrange
 
 from db import get_connection
 from services.estoques_service import linhas_estoque
+from services.auditoria_descarregos_service import (
+    agrupar_por_filial,
+    comparar_descarregos,
+    somar as somar_auditoria,
+)
 from services.compensacao_vendas_service import compensacoes_de_venda
 from services.afericoes_ciclos_service import (
     DIAS_SEMANA_AFERICAO,
@@ -271,8 +276,9 @@ def menu_operacoes():
             "pode_consultar_estoques": usuario_tem_permissao(
                 id_usuario, cod_empresa, "OPERACOES", "CONSULTAR_ESTOQUES"
             ),
-            "pode_consultar_perdas_sobras": usuario_tem_permissao(
-                id_usuario, cod_empresa, "OPERACOES", "CONSULTAR_PERDAS_SOBRAS"
+            "pode_consultar_perdas_sobras": any(
+                usuario_tem_permissao(id_usuario, cod_empresa, "OPERACOES", opcao)
+                for opcao in ("CONSULTAR_PERDAS_SOBRAS", "AUDITAR_DESCARREGOS")
             ),
             "pode_consultar_vendas": usuario_tem_permissao(
                 id_usuario, cod_empresa, "OPERACOES", "CONSULTAR_VENDAS"
@@ -6629,6 +6635,170 @@ def consultar_saldo_emprestimos():
 # CONSULTAR PERDAS E SOBRAS
 # --------------------------------
 
+# Primeiro nível de Perdas e Sobras (26/12/2026). Sem permissão própria: abre
+# com a de qualquer opção de dentro, então quem já consultava continua entrando.
+@operacoes_bp.route("/perdas-sobras/menu")
+def menu_perdas_sobras():
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    pode_consultar = _pode_afericoes("CONSULTAR_PERDAS_SOBRAS")
+    pode_auditar = _pode_afericoes("AUDITAR_DESCARREGOS")
+    if not (pode_consultar or pode_auditar):
+        flash("Você não tem acesso a Perdas e Sobras.", "error")
+        return redirect(url_for("operacoes.menu_operacoes"))
+
+    return render_template(
+        "menu_perdas_sobras.html",
+        pode_consultar=pode_consultar,
+        pode_auditar=pode_auditar,
+        cod_empresa=session.get("cod_empresa", ""),
+        nome_empresa=session.get("nome_empresa", ""),
+        url_voltar=url_for("operacoes.menu_operacoes"),
+        texto_voltar="← Voltar",
+    )
+
+
+SITUACOES_AUDITORIA = {
+    "DIFERENCA": "Quantidade diferente",
+    "SEM_OPERACOES": "Operações não lançou",
+    "SEM_GERENTE": "Gerente não informou",
+    "IGUAL": "Igual",
+}
+MESES_AUDITORIA = ("Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho",
+                   "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro")
+
+
+# Descarrego informado pelo gerente na medição × lançado por Operações.
+# A conta está em services/auditoria_descarregos_service.py. Nada gravado.
+@operacoes_bp.route("/perdas-sobras/auditar-descarregos")
+@permissao_obrigatoria(
+    "OPERACOES",
+    "AUDITAR_DESCARREGOS",
+    redirecionar_para="operacoes.menu_perdas_sobras",
+)
+def auditar_descarregos():
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    cod_empresa = str(session["cod_empresa"]).strip()
+    superusuario = str(session.get("tipo_global") or "").strip().lower() == "superusuario"
+    hoje = hoje_br()
+
+    ano = request.args.get("ano", type=int) or hoje.year
+    mes = request.args.get("mes", type=int) or hoje.month
+    if not (2000 <= ano <= hoje.year and 1 <= mes <= 12) or (ano, mes) > (hoje.year, hoje.month):
+        ano, mes = hoje.year, hoje.month
+
+    # O descarrego de hoje só é informado na medição de amanhã.
+    ontem = hoje - timedelta(days=1)
+    inicio_mes = date(ano, mes, 1)
+    fim_mes = date(ano, mes, monthrange(ano, mes)[1])
+    de, ate = inicio_mes, max(inicio_mes, min(fim_mes, ontem))
+
+    # As datas só valem com periodo=1 (o usuário mexeu nelas); sem isso são só
+    # a sugestão do mês escolhido.
+    periodo_ativo = False
+    if request.args.get("periodo") == "1":
+        try:
+            d1 = date.fromisoformat(request.args.get("de") or "")
+            d2 = date.fromisoformat(request.args.get("ate") or "")
+        except ValueError:
+            flash("Informe a data inicial e a data final.", "error")
+        else:
+            d1, d2 = min(d1, d2), max(d1, d2)
+            de, ate = min(d1, ontem), min(d2, ontem)
+            if (ate - de).days > 400:
+                de = ate - timedelta(days=400)
+                flash("O período vai até 400 dias; a data inicial foi ajustada.", "error")
+            periodo_ativo = True
+
+    exibicao = "resumo" if request.args.get("exibicao") == "resumo" else "todos"
+    # o formulário manda um "0" escondido antes do checkbox; vale o último
+    so_dif = (request.args.getlist("so_dif") or ["1"])[-1] == "1"
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("""
+            SELECT cod_filial, nome_filial FROM filiais
+             WHERE cod_empresa = %s AND ativo = TRUE
+             ORDER BY cod_filial
+        """, (cod_empresa,))
+        filiais = cur.fetchall()
+        if not superusuario:
+            permitidas = {int(x) for x in usuario_filiais_ativas(session["id_usuario"], cod_empresa)}
+            filiais = [f for f in filiais if int(f["cod_filial"]) in permitidas]
+        codigos = [int(f["cod_filial"]) for f in filiais]
+
+        filial_sel = request.args.get("cod_filial", type=int)
+        if filial_sel not in codigos:
+            filial_sel = None
+
+        linhas = comparar_descarregos(
+            cur, cod_empresa, [filial_sel] if filial_sel is not None else codigos, de, ate,
+            visiveis=None if superusuario else set(codigos))
+
+        cur.execute("""
+            SELECT EXTRACT(YEAR FROM MIN(data_descarrego))::int AS ano
+              FROM descarregos_combustiveis WHERE cod_empresa = %s
+        """, (cod_empresa,))
+        primeiro_ano = cur.fetchone()["ano"] or hoje.year
+    finally:
+        cur.close()
+        conn.close()
+
+    # No resumo os totais são de todos os descarregos do posto; o filtro só
+    # tira da lista a filial sem nenhuma diferença.
+    if exibicao == "resumo":
+        grupos = agrupar_por_filial(linhas)
+        if so_dif:
+            grupos = [g for g in grupos if any(l["situacao"] != "IGUAL" for l in g["linhas"])]
+    else:
+        if so_dif:
+            linhas = [l for l in linhas if l["situacao"] != "IGUAL"]
+        grupos = agrupar_por_filial(linhas)
+
+    def url_com(**troca):
+        args = dict(ano=ano, mes=mes, cod_filial=filial_sel, exibicao=exibicao,
+                    so_dif=1 if so_dif else 0)
+        if periodo_ativo:
+            args.update(periodo=1, de=de.isoformat(), ate=ate.isoformat())
+        args.update(troca)
+        return url_for("operacoes.auditar_descarregos", **args)
+
+    def url_mes(d):
+        return url_com(ano=d.year, mes=d.month, periodo=None, de=None, ate=None)
+
+    def url_dias(n):
+        return url_com(periodo=1, de=(de + timedelta(days=n)).isoformat(),
+                       ate=(ate + timedelta(days=n)).isoformat())
+
+    seguinte = fim_mes + timedelta(days=1)
+
+    return render_template(
+        "auditar_descarregos.html",
+        cod_empresa=cod_empresa,
+        nome_empresa=session.get("nome_empresa", ""),
+        ano=ano, mes=mes, de=de, ate=ate, ontem=ontem, periodo_ativo=periodo_ativo,
+        meses=MESES_AUDITORIA,
+        anos=list(range(min(primeiro_ano, ano), hoje.year + 1)),
+        filiais=filiais, filial_sel=filial_sel,
+        exibicao=exibicao, so_dif=so_dif,
+        grupos=grupos,
+        total=somar_auditoria([l for g in grupos for l in g["linhas"]]),
+        situacoes=SITUACOES_AUDITORIA,
+        url_anterior=url_mes(inicio_mes - timedelta(days=1)),
+        url_seguinte=url_mes(seguinte) if seguinte <= hoje else None,
+        url_mes=url_mes(inicio_mes),
+        url_dia_antes=url_dias(-1),
+        url_dia_depois=url_dias(1) if ate < ontem else None,
+        url_filial=lambda f: url_com(cod_filial=f, exibicao="todos"),
+        url_voltar=url_for("operacoes.menu_perdas_sobras"),
+        texto_voltar="← Voltar",
+    )
+
+
 @operacoes_bp.route("/estoques/perdas-sobras")
 @permissao_obrigatoria(
     "OPERACOES",
@@ -7373,7 +7543,7 @@ def consultar_perdas_sobras():
         total_positivos=total_positivos,
         exibicao=exibicao,
         blocos_perdas_sobras=blocos_perdas_sobras,
-        url_voltar=url_for("operacoes.menu_operacoes"),
+        url_voltar=url_for("operacoes.menu_perdas_sobras"),
         texto_voltar="← Voltar",
     )
         

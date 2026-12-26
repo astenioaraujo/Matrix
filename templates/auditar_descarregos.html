@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+{% macro litros(v, sinal=False) %}{% if v is none %}—{% else %}{{ ('+' if sinal and v > 0 else '') ~ '{:,.2f}'.format(v).replace(',', 'X').replace('.', ',').replace('X', '.') }}{% endif %}{% endmacro %}
+{% macro cor(v) %}{{ 'mais' if v > 0.005 else ('menos' if v < -0.005 else '') }}{% endmacro %}
+
+<style>
+  .pagina-titulo { font-size: 34px; font-weight: 800; margin-bottom: 4px; }
+  .empresa { font-size: 16px; color: #555; margin-bottom: 18px; }
+  .filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+  .grupo-mes { display: inline-flex; gap: 10px; align-items: center; }
+  .grupo-mes.apagado { opacity: .45; }
+  .voltar-mes { color: #1a4fa0; font-size: 14px; }
+  .filtros select, .filtros input[type="date"] { padding: 8px 9px; border-radius: 6px; border: 1px solid #bbb; font-size: 14px; }
+  .filtros label { font-size: 14px; display: inline-flex; align-items: center; gap: 6px; }
+  .btn-mes-nav {
+    width: 38px; height: 38px; border-radius: 6px; background: #c8e6c9; color: #111;
+    font-weight: 800; font-size: 18px; display: inline-flex; align-items: center;
+    justify-content: center; text-decoration: none;
+  }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+  .btn-mes-nav.off { opacity: .35; pointer-events: none; }
+  .nota-tela { color: #555; font-size: 14px; margin-bottom: 14px; }
+  .flash { color: #9f2f2f; font-weight: 600; margin-bottom: 12px; }
+  .painel { display: inline-block; min-width: 100%; box-sizing: border-box; }
+  table.aud { border-collapse: collapse; background: #fff; font-size: 14px; margin-bottom: 26px; }
+  table.aud th, table.aud td { border: 1px solid #ddd; padding: 5px 10px; white-space: nowrap; }
+  table.aud th { background: #2f353b; color: #fff; text-align: center; }
+  table.aud td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  table.aud tr.posto td { background: #e4e7ea; font-weight: 700; }
+  table.aud tr.total td { background: #fff3c4; font-weight: 800; }
+  table.aud td.obs { white-space: normal; max-width: 460px; color: #555; font-size: 13px; }
+  .mais { color: #1e6b34; font-weight: 700; }
+  .menos { color: #b3261e; font-weight: 700; }
+  .s-SEM_OPERACOES, .s-SEM_GERENTE { color: #9a5b00; font-weight: 700; }
+  .s-IGUAL { color: #777; }
+  table.aud a { color: #1a4fa0; text-decoration: none; }
+  .vazio { padding: 16px; background: #eef7ef; border-radius: 8px; display: inline-block; }
+</style>
+
+<div class="pagina-titulo">Auditar Descarregos</div>
+<div class="empresa"><strong>Empresa:</strong> {{ cod_empresa }} - {{ nome_empresa }}</div>
+
+{% for categoria, msg in get_flashed_messages(with_categories=true) %}<div class="flash">{{ msg }}</div>{% endfor %}
+
+<form method="get" id="filtros">
+  <input type="hidden" name="periodo" id="periodo" value="{{ 1 if periodo_ativo else 0 }}">
+  <div class="filtros">
+    <span class="grupo-mes {{ 'apagado' if periodo_ativo }}">
+      <a class="btn-mes-nav" href="{{ url_anterior }}" title="Mês anterior">←</a>
+      <select name="mes" onchange="filtrarPeloMes()">
+        {% for m in meses %}<option value="{{ loop.index }}" {{ 'selected' if loop.index == mes }}>{{ m }}</option>{% endfor %}
+      </select>
+      <select name="ano" onchange="filtrarPeloMes()">
+        {% for a in anos %}<option value="{{ a }}" {{ 'selected' if a == ano }}>{{ a }}</option>{% endfor %}
+      </select>
+      <a class="btn-mes-nav {{ '' if url_seguinte else 'off' }}" href="{{ url_seguinte or '#' }}" title="Mês seguinte">→</a>
+    </span>
+
+    <select name="cod_filial" onchange="this.form.submit()">
+      {% if filiais|length != 1 %}<option value="">Todas as filiais</option>{% endif %}
+      {% for f in filiais %}<option value="{{ f.cod_filial }}" {{ 'selected' if f.cod_filial == filial_sel }}>{{ f.cod_filial }} - {{ f.nome_filial }}</option>{% endfor %}
+    </select>
+
+    <select name="exibicao" onchange="this.form.submit()">
+      <option value="todos" {{ 'selected' if exibicao == 'todos' }}>Todos os descarregos</option>
+      <option value="resumo" {{ 'selected' if exibicao == 'resumo' }}>Resumo por filial</option>
+    </select>
+
+    <input type="hidden" name="so_dif" value="0">
+    <label><input type="checkbox" name="so_dif" value="1" {{ 'checked' if so_dif }} onchange="this.form.submit()"> Só com diferença</label>
+  </div>
+
+  <div class="filtros">
+    <a class="btn-mes-nav" href="{{ url_dia_antes }}" title="Um dia para trás">←</a>
+    <label>Data inicial <input type="date" name="de" value="{{ de.isoformat() }}" max="{{ ontem.isoformat() }}" onchange="filtrarPelasDatas()"></label>
+    <label>Data final <input type="date" name="ate" value="{{ ate.isoformat() }}" max="{{ ontem.isoformat() }}" onchange="filtrarPelasDatas()"></label>
+    <a class="btn-mes-nav {{ '' if url_dia_depois else 'off' }}" href="{{ url_dia_depois or '#' }}" title="Um dia para a frente">→</a>
+    {% if periodo_ativo %}<a class="voltar-mes" href="{{ url_mes }}">Voltar ao mês</a>{% endif %}
+  </div>
+</form>
+<script>
+  const formAud = document.getElementById("filtros");
+  function filtrarPeloMes() {
+    document.getElementById("periodo").value = "0";
+    formAud.submit();
+  }
+  // Digitando o ano o campo passa por 0002, 0020…: só filtra com data inteira.
+  function filtrarPelasDatas() {
+    const boa = v => { const a = parseInt(v.slice(0, 4), 10); return a >= 2000 && a <= 2100; };
+    if (!boa(formAud.de.value) || !boa(formAud.ate.value)) return;
+    document.getElementById("periodo").value = "1";
+    formAud.submit();
+  }
+</script>
+
+<div class="nota-tela">
+  Litros. Diferença = informado pelo gerente na medição − lançado por Operações, no dia do descarrego
+  (a medição da manhã traz o descarrego da véspera). Vai até ontem.
+</div>
+
+{% if not grupos %}
+  <div class="vazio">Nenhum{{ 'a diferença' if so_dif else ' descarrego' }} no período.</div>
+
+{% elif exibicao == 'resumo' %}
+<div class="painel">
+<table class="aud">
+  <thead>
+    <tr>
+      <th rowspan="2">Filial</th><th rowspan="2">Descarregos</th>
+      <th rowspan="2">Gerente</th><th rowspan="2">Operações</th><th rowspan="2">Diferença</th>
+      <th colspan="3">Quantidade diferente</th>
+      <th colspan="2">Operações não lançou</th><th colspan="2">Gerente não informou</th>
+    </tr>
+    <tr><th>Qtd.</th><th>A mais</th><th>A menos</th><th>Qtd.</th><th>Litros</th><th>Qtd.</th><th>Litros</th></tr>
+  </thead>
+  {% macro celulas(t) %}
+      <td class="n">{{ t.qtd }}</td><td class="n">{{ litros(t.gerente) }}</td><td class="n">{{ litros(t.operacoes) }}</td>
+      <td class="n {{ cor(t.diferenca) }}">{{ litros(t.diferenca, True) }}</td>
+      <td class="n">{{ t.qtd_dif or '' }}</td>
+      <td class="n mais">{{ litros(t.a_mais, True) if t.a_mais else '' }}</td>
+      <td class="n menos">{{ litros(t.a_menos) if t.a_menos else '' }}</td>
+      <td class="n">{{ t.qtd_sem_operacoes or '' }}</td><td class="n mais">{{ litros(t.sem_operacoes, True) if t.qtd_sem_operacoes else '' }}</td>
+      <td class="n">{{ t.qtd_sem_gerente or '' }}</td><td class="n menos">{{ litros(t.sem_gerente) if t.qtd_sem_gerente else '' }}</td>
+  {% endmacro %}
+  <tbody>
+    {% for g in grupos %}
+    <tr>
+      <td><a href="{{ url_filial(g.cod_filial) }}" title="Ver os descarregos">{{ g.cod_filial }} - {{ g.nome_filial }}</a></td>
+      {{ celulas(g) }}
+    </tr>
+    {% endfor %}
+  </tbody>
+  <tfoot><tr class="total"><td>TOTAL</td>{{ celulas(total) }}</tr></tfoot>
+</table>
+</div>
+
+{% else %}
+<div class="painel">
+<table class="aud">
+  <thead><tr><th>Data</th><th>Produto</th><th>Gerente</th><th>Operações</th><th>Diferença</th><th>Situação</th><th>Onde o outro lado lançou</th></tr></thead>
+  <tbody>
+  {% for g in grupos %}
+    <tr class="posto">
+      <td colspan="2">{{ g.cod_filial }} - {{ g.nome_filial }}</td>
+      <td class="n">{{ litros(g.gerente) }}</td><td class="n">{{ litros(g.operacoes) }}</td>
+      <td class="n {{ cor(g.diferenca) }}">{{ litros(g.diferenca, True) }}</td>
+      <td colspan="2">{{ g.linhas|length }} linha(s)</td>
+    </tr>
+    {% for l in g.linhas %}
+    <tr>
+      <td>{{ l.data.strftime('%d/%m/%Y') }}</td><td>{{ l.produto }}</td>
+      <td class="n">{{ litros(l.gerente) }}</td><td class="n">{{ litros(l.operacoes) }}</td>
+      <td class="n {{ cor(l.diferenca) }}">{{ litros(l.diferenca, True) }}</td>
+      <td class="s-{{ l.situacao }}">{{ situacoes[l.situacao] }}</td>
+      <td class="obs">{% for n in l.notas %}{{ n }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+    </tr>
+    {% endfor %}
+  {% endfor %}
+  </tbody>
+  <tfoot><tr class="total">
+    <td colspan="2">TOTAL</td><td class="n">{{ litros(total.gerente) }}</td><td class="n">{{ litros(total.operacoes) }}</td>
+    <td class="n {{ cor(total.diferenca) }}">{{ litros(total.diferenca, True) }}</td><td colspan="2">{{ total.qtd }} linha(s)</td>
+  </tr></tfoot>
+</table>
+</div>
+{% endif %}
+
+{% endblock %}

@@ -45,6 +45,7 @@
 
 <form method="get" class="filtros">
   <input type="hidden" name="ep" value="{{ endpoint }}">
+  {% if origem %}<input type="hidden" name="de" value="{{ origem }}">{% endif %}
   <a class="btn-mes-nav {{ '' if url_anterior else 'off' }}" href="{{ url_anterior or '#' }}" title="Dia anterior">←</a>
   <input type="date" name="data" value="{{ dia.isoformat() }}" max="{{ hoje.isoformat() }}" onchange="this.form.submit()">
   <select name="periodo" onchange="this.form.submit()">
@@ -76,7 +77,7 @@
       <td class="hora">{{ l.hora_local.strftime('%d/%m/%Y %H:%M:%S') }}</td>
       <td>{{ l.nome_usuario or l.id_usuario }}</td>
       <td class="t-{{ l.tipo }}">{{ tipos.get(l.tipo, l.tipo) }}</td>
-      <td class="tela">{% if l.endpoint and not endpoint %}<a href="{{ url_for('log_uso.consultar', ep=l.endpoint, data=dia.isoformat(), periodo=periodo) }}" title="Só esta tela">{{ l.tela or l.endpoint }}</a>{% else %}{{ l.tela or l.endpoint or '' }}{% endif %}</td>
+      <td class="tela">{% if l.endpoint and not endpoint %}<a href="{{ url_for('log_uso.consultar', ep=l.endpoint, data=dia.isoformat(), periodo=periodo, de=origem or None) }}" title="Só esta tela">{{ l.tela or l.endpoint }}</a>{% else %}{{ l.tela or l.endpoint or '' }}{% endif %}</td>
       <td>{{ l.resumo or '' }}</td>
     </tr>
   {% endfor %}
@@ -86,5 +87,13 @@
 {% else %}
   <p>Nada registrado neste período.</p>
 {% endif %}
+
+{# Fecha o log: fica no lugar do "L" e, como o Voltar do topo, leva à tela de
+   onde o log foi aberto (_origem, em log_uso_routes.py). #}
+<a href="{{ url_voltar }}" id="fechar-log" title="Fechar o log e voltar" aria-label="Fechar o log e voltar"
+   style="position:fixed; left:10px; bottom:10px; z-index:900; width:24px; height:24px;
+          line-height:24px; text-align:center; border-radius:6px; font:700 13px/24px Arial, sans-serif;
+          color:#555; background:#eee; border:1px solid #ccc; text-decoration:none; opacity:.55;"
+   onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=.55">✕</a>
 
 {% endblock %}

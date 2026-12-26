@@ -7,6 +7,8 @@ e só os últimos 6 meses (o expurgo também apaga o que passou disso).
 
 from datetime import date, datetime, timedelta, time as dtime
 
+from urllib.parse import urlsplit
+
 from flask import Blueprint, render_template, request, session, redirect, url_for, flash
 from psycopg2.extras import RealDictCursor
 
@@ -33,6 +35,24 @@ def _pode():
                                  "CONFIGURACOES", "LOG_USO")
 
 
+def _origem():
+    """Tela de onde o log foi aberto (caminho interno), para o Voltar e o ✕.
+
+    Na abertura sai do Referer do clique no "L"; daí em diante anda no `de` da
+    URL, porque ao filtrar o Referer passa a ser o próprio log.
+    """
+    de = (request.args.get("de") or "").strip()
+    if not de:
+        ref = urlsplit(request.referrer or "")
+        if ref.netloc == request.host:
+            de = ref.path + (f"?{ref.query}" if ref.query else "")
+    # só caminho do próprio sistema: nada de "//site" nem "/\\site"
+    if (not de.startswith("/") or de.startswith("//") or "\\" in de
+            or any(ord(c) < 32 for c in de) or de.startswith(log_uso_bp.url_prefix)):
+        return ""
+    return de
+
+
 @log_uso_bp.route("/")
 def consultar():
     if "id_usuario" not in session:
@@ -55,6 +75,7 @@ def consultar():
     periodo = request.args.get("periodo") or "1"
     if periodo not in PERIODOS:
         periodo = "1"
+    origem = _origem()
     endpoint = (request.args.get("ep") or "").strip()
     tipo = (request.args.get("tipo") or "").strip().upper()
     if tipo not in TIPOS:
@@ -126,7 +147,7 @@ def consultar():
     def url_dia(d):
         return url_for("log_uso.consultar", data=d.isoformat(), periodo=periodo,
                        ep=endpoint or None, tipo=tipo or None,
-                       usuario=id_usuario or None)
+                       usuario=id_usuario or None, de=origem or None)
 
     return render_template(
         "log_uso.html",
@@ -137,6 +158,11 @@ def consultar():
         url_anterior=url_dia(dia - timedelta(days=1)) if dia > limite_antigo else None,
         url_seguinte=url_dia(dia + timedelta(days=1)) if dia < hoje else None,
         url_todas_telas=url_for("log_uso.consultar", data=dia.isoformat(), periodo=periodo,
-                                tipo=tipo or None, usuario=id_usuario or None),
+                                tipo=tipo or None, usuario=id_usuario or None,
+                                de=origem or None),
         meses=MESES_RETENCAO,
+        # sem origem (log aberto direto pelo endereço), volta ao menu principal
+        origem=origem,
+        url_voltar=origem or url_for("sistema.selecionar_sistema"),
+        texto_voltar="← Voltar",
     )
