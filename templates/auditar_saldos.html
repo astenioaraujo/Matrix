@@ -29,6 +29,8 @@
   .grade td.sinal { text-align: center; }
   .grade td.obs { font-size: 12px; color: #8a4b00; }
   .grade tr.difere td.diferenca { color: #c62828; font-weight: 800; }
+  .grade tfoot td { background: #f3f3f3; font-weight: 800; border-top: 2px solid #9a9a9a; }
+  .grade tfoot td.difere { color: #c62828; }
   .grade tr.vazio td { color: #999; }
   .bola { display: inline-block; width: 22px; height: 22px; border-radius: 50%; background: #2e9e4f; vertical-align: middle; }
   .bola.vermelha { background: #d32f2f; }
@@ -125,6 +127,14 @@
       </tr>
       {% endfor %}
     </tbody>
+    {% set total = linhas | sum(attribute="diferenca") %}
+    <tfoot>
+      <tr>
+        <td colspan="5">TOTAL DAS DIFERENÇAS</td>
+        <td class="valor {% if total %}difere{% endif %}">{{ valor(total) }}</td>
+        {% if com_obs %}<td></td>{% endif %}
+      </tr>
+    </tfoot>
   </table>
 </div>
 {% else %}
