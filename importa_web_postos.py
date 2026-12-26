@@ -9,6 +9,8 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from psycopg2.extras import execute_values
 
+from services import saldos_iniciais_fluxo_service as saldos_iniciais
+
 
 def get_connection():
     return psycopg2.connect(
@@ -869,6 +871,7 @@ def limpar_historico_analitico(codigo, descricao):
 
 
 def limpar_detalhamento_importacao(cur, cod_empresa):
+    saldos_iniciais.limpar_importados(cur, str(cod_empresa).strip())
     cur.execute("""
         DELETE FROM importacoes_detalhamento
         WHERE cod_empresa = %s
@@ -1180,6 +1183,7 @@ def Importa_Fluxo_Caixa_PDF_Analitico(cod_empresa_fixo, caminho_pdf,
         nome_filial_atual = None
         conta_atual = None
         historico_conta_atual = None
+        leitor_saldos = saldos_iniciais.LeitorSaldosIniciais()
 
         for linha_original in linhas_pdf:
             linha = re.sub(r"\s+", " ", (linha_original or "").strip())
@@ -1203,6 +1207,7 @@ def Importa_Fluxo_Caixa_PDF_Analitico(cod_empresa_fixo, caminho_pdf,
                 if normalizar_texto(_nome_filial_pdf(linha)) in ignorar_norm:
                     # Secao de filial ignorada: sem filial corrente, tudo
                     # ate a proxima "Filial:" e pulado.
+                    leitor_saldos.ler_filial(None, None, ano_atual, mes_atual)
                     cod_filial_atual = None
                     nome_filial_atual = None
                     conta_atual = None
@@ -1218,6 +1223,10 @@ def Importa_Fluxo_Caixa_PDF_Analitico(cod_empresa_fixo, caminho_pdf,
 
                 cod_filial_atual = cod_filial_detectada
                 nome_filial_atual = nome_filial_detectada
+                leitor_saldos.ler_filial(
+                    cod_filial_atual, normalizar_texto(_nome_filial_pdf(linha)),
+                    ano_atual, mes_atual
+                )
 
                 if (cod_filial_atual, nome_filial_atual) not in filiais_lidas:
                     filiais_lidas.append((cod_filial_atual, nome_filial_atual))
@@ -1229,6 +1238,8 @@ def Importa_Fluxo_Caixa_PDF_Analitico(cod_empresa_fixo, caminho_pdf,
 
             if _RE_CARIMBO_ANALITICO.match(linha):
                 continue
+
+            leitor_saldos.ler_linha(linha_norm)
 
             if any(linha_norm.startswith(p)
                    for p in _PREFIXOS_IGNORADOS_ANALITICO):
@@ -1331,6 +1342,12 @@ def Importa_Fluxo_Caixa_PDF_Analitico(cod_empresa_fixo, caminho_pdf,
         # remocao das sinteticas, que sao justamente essas duas linhas.
         auditoria_movimento = calcular_auditoria_movimento_pdf(conn, cod_empresa)
 
+        saldos_lidos, filiais_sem_saldo = leitor_saldos.conferir({
+            (l["cod_filial"], l["ano"], l["mes"]): l["movimento_pdf"]
+            for l in auditoria_movimento["linhas"]
+        })
+        saldos_iniciais.gravar_importados(cur, cod_empresa, saldos_lidos)
+
         qtd_sinteticas_removidas = remover_contas_sinteticas_importadas(
             conn,
             cod_empresa
@@ -1386,6 +1403,8 @@ def Importa_Fluxo_Caixa_PDF_Analitico(cod_empresa_fixo, caminho_pdf,
             ],
             "filial_unica": len(filiais_lidas) == 1,
             "filiais_ignoradas": filiais_ignoradas,
+            "saldos_iniciais_lidos": len(saldos_lidos),
+            "filiais_sem_saldo": sorted({c for c, _, _ in filiais_sem_saldo}),
         }
 
     except Exception:

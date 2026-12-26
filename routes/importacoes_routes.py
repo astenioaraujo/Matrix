@@ -10,6 +10,7 @@ from flask import Blueprint, render_template, request, redirect, url_for, sessio
 from psycopg2.extras import RealDictCursor
 
 from db import get_connection
+from services import saldos_iniciais_fluxo_service as saldos_iniciais
 from services.trava_financeiro_service import barrar_sem_permissao
 from importa_web_postos import (
     Importa_Web_Postos,
@@ -626,6 +627,7 @@ def limpar_importacoes():
         """, (session["cod_empresa"],))
 
         qtd_detalhes = cur.rowcount
+        saldos_iniciais.limpar_importados(cur, session["cod_empresa"])
         conn.commit()
 
         msg = f"{qtd} lançamento(s) importado(s) foram excluído(s)."
@@ -969,6 +971,7 @@ def transferir_importacoes():
         """, (cod_empresa,))
 
         total_detalhes_transferidos = cur.rowcount
+        total_saldos = saldos_iniciais.transferir(cur, cod_empresa)
 
         cur.execute("""
             DELETE FROM importacoes
@@ -994,6 +997,8 @@ def transferir_importacoes():
             if total_detalhes_substituidos:
                 msg += f", substituindo {total_detalhes_substituidos} anterior(es)"
             msg += "."
+        if total_saldos:
+            msg += f" Saldo inicial gravado para {total_saldos} filial(is)."
         if total_substituidos:
             msg += (
                 f" {total_substituidos} lançamento(s) anteriores de "

@@ -306,6 +306,8 @@ formulário — quem cuida do temporário é a rota.
 > **filial 4**, que sozinha faz ~1,1 milhão, e ainda apagou o que a filial 4 tinha em 08/2026.
 > Sem quebra por filial o relatório é o consolidado da empresa: não há o que adivinhar.
 
+**Saldo inicial do relatório** (26/12/2026, `services/saldos_iniciais_fluxo_service.py`, `migrations/criar_fluxo_caixa_saldos_iniciais.sql`): lido do cabeçalho do PDF analítico, por filial e mês, em `importacoes_saldos_iniciais` → `lancamentos_saldos_iniciais` na transferência (período que chega sem saldo mantém o antigo). O cabeçalho não diz se o saldo é da filial ou do relatório inteiro: só grava quando o "Saldo" (movimento) dele é igual ao movimento das contas da filial; as demais são listadas na tela. **Não há saldo por banco no relatório**, e o saldo do WebPostos não é o real (Bonito I, 08/2026: −1.211.012,38, contra ~274 mil em Saldos); serve de comparação a **variação diária**: Σ `lancamentos_detalhamento` do posto no dia = variação do saldo do sistema em Saldos (todas as contas, com SALDO CONTA/WEB), ao centavo quando os dois lados foram lançados. Ainda não há tela que compare.
+
 **Importar zero contas é erro explícito**, não sucesso — antes a tela dizia "concluída" e a
 consulta abria vazia, sem ninguém saber por quê.
 

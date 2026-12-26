@@ -152,6 +152,14 @@
         </div>
       {% endif %}
 
+      <div class="aviso-tela">
+        Saldo inicial lido em {{ resultado_pdf["saldos_iniciais_lidos"] }} filial(is).
+        {% if resultado_pdf["filiais_sem_saldo"] %}
+          Sem saldo inicial próprio no relatório: filial(is)
+          {{ resultado_pdf["filiais_sem_saldo"]|join(", ") }}. O restante da importação não muda.
+        {% endif %}
+      </div>
+
       <div class="cartoes">
         <div class="cartao">
           <div class="rotulo">Contas importadas</div>
