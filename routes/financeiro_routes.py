@@ -9,6 +9,7 @@ import re
 import io
 from psycopg2.extras import RealDictCursor, execute_batch
 from db import get_connection
+from services.auditoria_saldos_fluxo_service import comparar_com_fluxo, resumir_dia
 from services.trava_financeiro_service import barrar_sem_permissao
 from services.analise_fiado_service import analisar_fiado
 from services.vendas_mb_service import (
@@ -6184,10 +6185,12 @@ def auditar_saldos():
         if not escolhidas:
             id_area, escolhidas = None, areas
 
-        filiais_por_area = {
-            a["id_area"]: {int(f["cod_filial"]) for f in filiais_da_area(cur, cod_empresa, a["id_area"])}
-            for a in escolhidas
-        }
+        filiais_por_area, nomes_filiais = {}, {}
+        for a in escolhidas:
+            da_area = {int(f["cod_filial"]): f["nome_filial"]
+                       for f in filiais_da_area(cur, cod_empresa, a["id_area"])}
+            filiais_por_area[a["id_area"]] = set(da_area)
+            nomes_filiais.update(da_area)
         filiais = sorted(set().union(*filiais_por_area.values()))
 
         # O mês inteiro; no mês corrente, até ontem (o saldo de hoje só fecha amanhã).
@@ -6212,6 +6215,14 @@ def auditar_saldos():
             GROUP BY s.data, s.cod_filial
         """, (cod_empresa, filiais, dias))
         linhas = _resumo_auditoria_saldos(cur.fetchall(), dias, escolhidas, filiais_por_area)
+
+        contra_fluxo = comparar_com_fluxo(
+            cur, cod_empresa, nomes_filiais, dias,
+            lambda d: dia_util_anterior(d, feriados),
+            lambda d: dia_util_seguinte(d, feriados),
+        )
+        for linha in linhas:
+            linha["fluxo"] = resumir_dia(contra_fluxo.get(linha["data"], []))
 
         cur.execute("""
             SELECT EXTRACT(YEAR FROM MIN(data))::int AS ano FROM saldos_bancarios WHERE cod_empresa = %s
@@ -6659,6 +6670,16 @@ def dia_util_anterior(data, feriados):
             return anterior
         anterior -= timedelta(days=1)
     return anterior
+
+
+def dia_util_seguinte(data, feriados):
+    """Dia útil imediatamente posterior."""
+    seguinte = data + timedelta(days=1)
+    for _ in range(60):
+        if eh_dia_util(seguinte, feriados):
+            return seguinte
+        seguinte += timedelta(days=1)
+    return seguinte
 
 
 def data_minima_editavel(cod_empresa):

@@ -30,7 +30,12 @@
   .grade td.obs { font-size: 12px; color: #8a4b00; }
   .grade tr.difere td.diferenca { color: #c62828; font-weight: 800; }
   .grade tfoot td { background: #f3f3f3; font-weight: 800; border-top: 2px solid #9a9a9a; }
-  .grade tfoot td.difere { color: #c62828; }
+  .grade td.negrito-vermelho { color: #c62828; font-weight: 800; }
+  .grade th.fluxo { background: #cfe8d5; }
+  .grade th.espaco, .grade td.espaco { background: #fff; border-top: none; border-bottom: none; padding: 0; width: 14px; min-width: 14px; }
+  .grade tr.detalhe > td { background: #fafafa; padding: 12px 16px; }
+  .grade tr.detalhe .grade { margin-left: auto; font-size: 13px; background: #fff; }
+  .abrir { border: none; background: none; color: #1a73e8; font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
   .grade tr.vazio td { color: #999; }
   .bola { display: inline-block; width: 22px; height: 22px; border-radius: 50%; background: #2e9e4f; vertical-align: middle; }
   .bola.vermelha { background: #d32f2f; }
@@ -88,9 +93,22 @@
 
 {% if linhas %}
 {% set com_obs = linhas | selectattr("compensadas") | list or linhas | selectattr("areas_sem_lancamento") | list %}
+{% macro bola(situacao, vazio="Sem lançamento") %}
+  {%- if situacao == "bate" %}<span class="bola" role="img" aria-label="Bate" title="Bate"></span>
+  {%- elif situacao == "difere" %}<span class="bola vermelha" role="img" aria-label="Há diferença" title="Há diferença"></span>
+  {%- else %}<span class="bola cinza" role="img" aria-label="{{ vazio }}" title="{{ vazio }}"></span>{% endif -%}
+{% endmacro %}
+{% set colunas = 10 + (1 if com_obs else 0) %}
+
 <div class="painel-grade">
   <table class="grade">
     <thead>
+      <tr>
+        <th colspan="6">Banco × Sistema</th>
+        <th class="espaco"></th>
+        <th colspan="3" class="fluxo" title="De um dia útil para o outro, a variação do saldo do sistema tem que ser igual aos lançamentos do fluxo de caixa da filial">Sistema × Fluxo de Caixa</th>
+        {% if com_obs %}<th rowspan="2">Observação</th>{% endif %}
+      </tr>
       <tr>
         <th>Situação</th>
         <th>Data</th>
@@ -98,17 +116,17 @@
         <th>Saldo nos Bancos</th>
         <th class="sistema">Saldo no Sistema</th>
         <th>Diferença</th>
-        {% if com_obs %}<th>Observação</th>{% endif %}
+        <th class="espaco"></th>
+        <th class="fluxo">Situação</th>
+        <th class="fluxo">Filiais com diferença</th>
+        <th class="fluxo">Diferença</th>
       </tr>
     </thead>
     <tbody>
       {% for l in linhas %}
+      {% set fx = l.fluxo %}
       <tr class="{{ l.situacao }}">
-        <td class="sinal">
-          {% if l.situacao == "bate" %}<span class="bola" role="img" aria-label="Saldos batem" title="Saldos batem"></span>
-          {% elif l.situacao == "difere" %}<span class="bola vermelha" role="img" aria-label="Há diferença" title="Há diferença"></span>
-          {% else %}<span class="bola cinza" role="img" aria-label="Sem lançamento" title="Sem lançamento"></span>{% endif %}
-        </td>
+        <td class="sinal">{{ bola(l.situacao) }}</td>
         <td>{{ l.data.strftime("%d/%m/%Y") }}</td>
         <td>{{ l.dia_semana }}</td>
         {% if l.situacao == "vazio" %}
@@ -118,6 +136,15 @@
         <td class="valor">{{ valor(l.sistema) }}</td>
         <td class="valor diferenca">{{ valor(l.diferenca) }}</td>
         {% endif %}
+        <td class="espaco"></td>
+        <td class="sinal">{{ bola(fx.situacao, "Sem dados para comparar") }}</td>
+        <td class="sinal">
+          <button type="button" class="abrir" aria-expanded="false" aria-controls="det-{{ loop.index }}" onclick="abrirFiliais(this)">
+            <span class="seta">▸</span>
+            {% if fx.comparadas %}{{ fx.diferentes }} de {{ fx.comparadas }}{% else %}ver filiais{% endif %}
+          </button>
+        </td>
+        <td class="valor {% if fx.situacao == 'difere' %}negrito-vermelho{% endif %}">{% if fx.comparadas %}{{ valor(fx.diferenca) }}{% endif %}</td>
         {% if com_obs %}
         <td class="obs">
           {% if l.compensadas %}<div>O total bate, mas {{ l.compensadas }} contas têm diferenças que se compensam</div>{% endif %}
@@ -125,18 +152,61 @@
         </td>
         {% endif %}
       </tr>
+      <tr class="detalhe" id="det-{{ loop.index }}" hidden>
+        <td colspan="{{ colunas }}">
+          <table class="grade">
+            <thead>
+              <tr>
+                <th class="fluxo">Situação</th>
+                <th class="fluxo">Filial</th>
+                <th class="sistema">Variação no Sistema</th>
+                <th class="fluxo">Movimento no Fluxo</th>
+                <th class="fluxo">Diferença</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for f in fx.filiais %}
+              <tr class="{{ 'vazio' if f.motivo else '' }}">
+                <td class="sinal">{{ bola("vazio" if f.motivo else "difere" if f.diferenca else "bate", f.motivo) }}</td>
+                <td>{{ f.cod_filial }} - {{ f.nome_filial }}</td>
+                {% if f.motivo %}
+                <td colspan="3">{{ f.motivo }}</td>
+                {% else %}
+                <td class="valor">{{ valor(f.variacao) }}</td>
+                <td class="valor">{{ valor(f.fluxo) }}</td>
+                <td class="valor {% if f.diferenca %}negrito-vermelho{% endif %}">{{ valor(f.diferenca) }}</td>
+                {% endif %}
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </td>
+      </tr>
       {% endfor %}
     </tbody>
     {% set total = linhas | sum(attribute="diferenca") %}
+    {% set total_fluxo = linhas | sum(attribute="fluxo.diferenca") %}
     <tfoot>
       <tr>
         <td colspan="5">TOTAL DAS DIFERENÇAS</td>
-        <td class="valor {% if total %}difere{% endif %}">{{ valor(total) }}</td>
+        <td class="valor {% if total %}negrito-vermelho{% endif %}">{{ valor(total) }}</td>
+        <td class="espaco"></td>
+        <td colspan="2"></td>
+        <td class="valor {% if total_fluxo %}negrito-vermelho{% endif %}">{{ valor(total_fluxo) }}</td>
         {% if com_obs %}<td></td>{% endif %}
       </tr>
     </tfoot>
   </table>
 </div>
+
+<script>
+  function abrirFiliais(botao) {
+    const linha = document.getElementById(botao.getAttribute("aria-controls"));
+    linha.hidden = !linha.hidden;
+    botao.setAttribute("aria-expanded", String(!linha.hidden));
+    botao.querySelector(".seta").textContent = linha.hidden ? "▸" : "▾";
+  }
+</script>
 {% else %}
   <div class="aviso">{{ "Nenhum dia nessa situação neste mês." if situacao else "Nenhum dia a auditar neste mês." }}</div>
 {% endif %}
