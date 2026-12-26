@@ -113,6 +113,11 @@
   .linha-filial td     { background: #eef4ff; font-weight: 900; font-size: 15px; }
   .linha-total-filial td { background: #f5f5f5; font-weight: 900; }
   .linha-total-geral td  { background: #dfe6e9; font-weight: 900; font-size: 15px; }
+  /* Filial e produto repetidos no fim da linha: nas colunas da direita, os da esquerda já saíram da tela */
+  .col-rotulo-direita { width: 230px; text-align: right; }
+  th.col-rotulo-direita, tbody td.col-rotulo-direita { color: #9e9e9e; background: #fafafa; font-weight: 600; font-size: 14px; }
+  tbody .linha-filial td.col-rotulo-direita { background: #eef4ff; color: #616161; }
+  .linha-filial td.faixa { border-left: none; border-right: none; }
   .linha-espaco td { height: 12px; border: none; background: #fff; }
 
   .total-calculado, .total-litros { background: #fffbe6; font-weight: 900; }
@@ -210,6 +215,7 @@
           <th class="col-num col-financeiro">Compras R$</th>
           <th class="col-num col-financeiro">Trânsito R$</th>
           <th class="col-num col-financeiro">Total R$</th>
+          <th class="col-rotulo-direita">Filial / Produto</th>
         </tr>
       </thead>
 
@@ -256,8 +262,9 @@
               <td class="col-num col-financeiro">{{ ns.f_compras_rs | br }}</td>
               <td class="col-num col-financeiro">{{ ns.f_transito_rs | br }}</td>
               <td class="col-num col-financeiro">{{ ns.f_total_rs | br }}</td>
+              <td class="col-rotulo-direita">Total Filial</td>
             </tr>
-            <tr class="linha-espaco"><td colspan="22"></td></tr>
+            <tr class="linha-espaco"><td colspan="2"></td></tr>
             {% endif %}
 
             {% set ns.filial_atual = l.cod_filial %}
@@ -271,7 +278,13 @@
             {% set ns.f_transito_rs = 0 %}{% set ns.f_total_rs = 0 %}
 
             <tr class="linha-filial">
-              <td colspan="20">{{ l.cod_filial }} - {{ l.nome_filial }}</td>
+              {# Um trecho por grupo de colunas, para a faixa acompanhar a visualização escolhida #}
+              <td colspan="2" class="faixa">{{ l.cod_filial }} - {{ l.nome_filial }}</td>
+              <td colspan="8" class="faixa col-operacional"></td>
+              <td colspan="6" class="faixa col-somente-total"></td>
+              <td colspan="2" class="faixa col-perdas-estoques"></td>
+              <td colspan="4" class="faixa col-financeiro"></td>
+              <td class="col-rotulo-direita">{{ l.cod_filial }} - {{ l.nome_filial }}</td>
             </tr>
 
           {% endif %}
@@ -349,6 +362,7 @@
             <td class="col-num col-financeiro">{{ compras_rs | br }}</td>
             <td class="col-num col-financeiro">{{ transito_rs | br }}</td>
             <td class="col-num col-financeiro">{{ total_rs | br }}</td>
+            <td class="col-rotulo-direita">{{ l.cod_produto }} - {{ l.produto }}</td>
           </tr>
 
         {% endfor %}
@@ -377,9 +391,10 @@
             <td class="col-num col-financeiro">{{ ns.f_compras_rs | br }}</td>
             <td class="col-num col-financeiro">{{ ns.f_transito_rs | br }}</td>
             <td class="col-num col-financeiro">{{ ns.f_total_rs | br }}</td>
+            <td class="col-rotulo-direita">Total Filial</td>
           </tr>
 
-          <tr class="linha-espaco"><td colspan="22"></td></tr>
+          <tr class="linha-espaco"><td colspan="2"></td></tr>
 
           <tr class="linha-total-geral">
             <td colspan="2">TOTAL GERAL</td>
@@ -403,6 +418,7 @@
             <td class="col-num col-financeiro">{{ ns.g_compras_rs | br }}</td>
             <td class="col-num col-financeiro">{{ ns.g_transito_rs | br }}</td>
             <td class="col-num col-financeiro">{{ ns.g_total_rs | br }}</td>
+            <td class="col-rotulo-direita">TOTAL GERAL</td>
           </tr>
         {% endif %}
 
@@ -439,6 +455,7 @@
     const est  = wrapper.classList.contains("vis-estoques");
 
     function celulaVisivel(el) {
+      if (el.classList.contains("col-rotulo-direita")) return false;  // só ajuda na tela
       if (simp && el.classList.contains("col-somente-total")) return false;
       if (simp && el.classList.contains("col-financeiro"))    return false;
       if (est  && el.classList.contains("col-operacional"))   return false;
