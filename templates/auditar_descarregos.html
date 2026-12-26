@@ -85,9 +85,19 @@
     <a class="btn-mes-nav {{ '' if url_dia_depois else 'off' }}" href="{{ url_dia_depois or '#' }}" title="Um dia para a frente">→</a>
     {% if periodo_ativo %}<a class="voltar-mes" href="{{ url_mes }}">Voltar ao mês</a>{% endif %}
   </div>
+
+  <div class="filtros">
+    <label><input type="checkbox" name="falta" value="gerente" {{ 'checked' if falta == 'gerente' }} onchange="filtrarFalta(this)"> Falta informação do gerente</label>
+    <label><input type="checkbox" name="falta" value="operacoes" {{ 'checked' if falta == 'operacoes' }} onchange="filtrarFalta(this)"> Falta informação de Operações</label>
+  </div>
 </form>
 <script>
   const formAud = document.getElementById("filtros");
+  // Um ou outro: marcar um desmarca o outro.
+  function filtrarFalta(caixa) {
+    formAud.querySelectorAll('input[name="falta"]').forEach(c => { if (c !== caixa) c.checked = false; });
+    formAud.submit();
+  }
   function filtrarPeloMes() {
     document.getElementById("periodo").value = "0";
     formAud.submit();
@@ -107,7 +117,7 @@
 </div>
 
 {% if not grupos %}
-  <div class="vazio">Nenhum{{ 'a diferença' if so_dif else ' descarrego' }} no período.</div>
+  <div class="vazio">Nenhum{% if falta %} descarrego sem informação {{ 'do gerente' if falta == 'gerente' else 'de Operações' }}{% elif so_dif %}a diferença{% else %} descarrego{% endif %} no período.</div>
 
 {% elif exibicao == 'resumo' %}
 <div class="painel">

@@ -6716,6 +6716,11 @@ def auditar_descarregos():
     exibicao = "resumo" if request.args.get("exibicao") == "resumo" else "todos"
     # o formulário manda um "0" escondido antes do checkbox; vale o último
     so_dif = (request.args.getlist("so_dif") or ["1"])[-1] == "1"
+    # quem deixou de informar: um ou outro, nunca os dois
+    falta = request.args.get("falta") or ""
+    situacao_falta = {"gerente": "SEM_GERENTE", "operacoes": "SEM_OPERACOES"}.get(falta)
+    if not situacao_falta:
+        falta = ""
 
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -6748,6 +6753,9 @@ def auditar_descarregos():
         cur.close()
         conn.close()
 
+    if situacao_falta:
+        linhas = [l for l in linhas if l["situacao"] == situacao_falta]
+
     # No resumo os totais são de todos os descarregos do posto; o filtro só
     # tira da lista a filial sem nenhuma diferença.
     if exibicao == "resumo":
@@ -6761,7 +6769,7 @@ def auditar_descarregos():
 
     def url_com(**troca):
         args = dict(ano=ano, mes=mes, cod_filial=filial_sel, exibicao=exibicao,
-                    so_dif=1 if so_dif else 0)
+                    so_dif=1 if so_dif else 0, falta=falta or None)
         if periodo_ativo:
             args.update(periodo=1, de=de.isoformat(), ate=ate.isoformat())
         args.update(troca)
@@ -6784,7 +6792,7 @@ def auditar_descarregos():
         meses=MESES_AUDITORIA,
         anos=list(range(min(primeiro_ano, ano), hoje.year + 1)),
         filiais=filiais, filial_sel=filial_sel,
-        exibicao=exibicao, so_dif=so_dif,
+        exibicao=exibicao, so_dif=so_dif, falta=falta,
         grupos=grupos,
         total=somar_auditoria([l for g in grupos for l in g["linhas"]]),
         situacoes=SITUACOES_AUDITORIA,
