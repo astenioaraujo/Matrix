@@ -6089,6 +6089,167 @@ def informar_saldos():
     )
 
 
+# Filtro Situação de Auditar Saldos: chave = `situacao` de cada dia.
+SITUACOES_AUDITAR_SALDOS = {
+    "difere": "Com diferença",
+    "bate": "Batendo",
+    "vazio": "Sem lançamento",
+}
+
+
+def _resumo_auditoria_saldos(linhas, dias, areas, filiais_por_area):
+    """Uma linha por dia útil: saldo nos bancos x saldo no sistema.
+
+    `linhas` vem somada por data e filial. A filial entra uma vez só no total,
+    mesmo que esteja em mais de uma área. Dia sem valor nenhum fica como "sem
+    lançamento" — zero contra zero não é saldo conferido.
+    """
+    por_dia = defaultdict(dict)
+    for r in linhas:
+        por_dia[r["data"]][int(r["cod_filial"])] = r
+
+    resumo = []
+    for dia in dias:
+        do_dia = {f: r for f, r in por_dia.get(dia, {}).items() if r["com_valor"]}
+        banco = sum((r["banco"] for r in do_dia.values()), Decimal("0"))
+        sistema = sum((r["sistema"] for r in do_dia.values()), Decimal("0"))
+        contas_diferentes = sum(r["diferentes"] for r in do_dia.values())
+        diferenca = banco - sistema
+
+        if not do_dia:
+            situacao = "vazio"
+        elif diferenca or contas_diferentes:
+            situacao = "difere"
+        else:
+            situacao = "bate"
+
+        resumo.append({
+            "data": dia,
+            "dia_semana": DIAS_SEMANA_PT[dia.weekday()],
+            "banco": banco,
+            "sistema": sistema,
+            "diferenca": diferenca,
+            "situacao": situacao,
+            # total fecha, mas porque uma conta compensa a outra
+            "compensadas": contas_diferentes if not diferenca else 0,
+            "areas_sem_lancamento": [
+                a["nome_area"] for a in areas
+                if filiais_por_area[a["id_area"]]
+                and not filiais_por_area[a["id_area"]] & do_dia.keys()
+            ] if do_dia else [],
+        })
+    return resumo
+
+
+@financeiro_bp.route("/saldos/auditar")
+@permissao_obrigatoria("FINANCEIRO", "INFORMAR_SALDOS")
+def auditar_saldos():
+    """Bancos x sistema no mês, uma linha por dia útil. Só leitura.
+
+    O acesso é o de Informar Saldos: a mesma permissão e as mesmas áreas.
+    """
+    cod_empresa = str(session["cod_empresa"]).strip()
+    feriados = carregar_feriados(cod_empresa)
+    hoje = _hoje_local()
+    ontem = hoje - timedelta(days=1)
+    # Abre no mês do último dia útil: no dia 1º, o mês corrente ainda não tem o que auditar.
+    padrao = dia_util_anterior(hoje, feriados)
+
+    ano = request.args.get("ano", type=int)
+    mes = request.args.get("mes", type=int)
+    if not ano or not 2000 <= ano <= 2100:
+        ano = padrao.year
+    if not mes or not 1 <= mes <= 12:
+        mes = padrao.month
+    situacao = request.args.get("situacao", "")
+    if situacao not in SITUACOES_AUDITAR_SALDOS:
+        situacao = ""
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("""
+            SELECT id_area, nome_area
+            FROM areas
+            WHERE cod_empresa = %s AND ativo = TRUE
+            ORDER BY nome_area
+        """, (cod_empresa,))
+        areas = cur.fetchall()
+        if str(session.get("tipo_global") or "").strip().lower() != "superusuario":
+            areas_ok = areas_permitidas_usuario(cur, cod_empresa, session["id_usuario"])
+            areas = [a for a in areas if a["id_area"] in areas_ok]
+
+        id_area = request.args.get("area", type=int)
+        escolhidas = [a for a in areas if a["id_area"] == id_area]
+        if not escolhidas:
+            id_area, escolhidas = None, areas
+
+        filiais_por_area = {
+            a["id_area"]: {int(f["cod_filial"]) for f in filiais_da_area(cur, cod_empresa, a["id_area"])}
+            for a in escolhidas
+        }
+        filiais = sorted(set().union(*filiais_por_area.values()))
+
+        # O mês inteiro; no mês corrente, até ontem (o saldo de hoje só fecha amanhã).
+        inicio = date(ano, mes, 1)
+        fim = (inicio + timedelta(days=31)).replace(day=1) - timedelta(days=1)
+        dias = [inicio + timedelta(days=n) for n in range(fim.day)]
+        dias = [d for d in dias if d <= ontem and eh_dia_util(d, feriados)]
+
+        # Só contas bancárias: em Estoques e Recebíveis o sistema é espelho do banco.
+        cur.execute("""
+            SELECT s.data, s.cod_filial,
+                   SUM(COALESCE(s.saldo_banco, 0))   AS banco,
+                   SUM(COALESCE(s.saldo_sistema, 0)) AS sistema,
+                   COUNT(*) FILTER (WHERE COALESCE(s.saldo_banco, 0) <> COALESCE(s.saldo_sistema, 0)) AS diferentes,
+                   BOOL_OR(COALESCE(s.saldo_banco, 0) <> 0 OR COALESCE(s.saldo_sistema, 0) <> 0) AS com_valor
+            FROM saldos_bancarios s
+            JOIN contas_bancarias c
+              ON c.id_conta_bancaria = s.id_conta_bancaria
+             AND c.cod_empresa = s.cod_empresa
+             AND c.ativo = TRUE
+            WHERE s.cod_empresa = %s AND s.cod_filial = ANY(%s) AND s.data = ANY(%s)
+            GROUP BY s.data, s.cod_filial
+        """, (cod_empresa, filiais, dias))
+        linhas = _resumo_auditoria_saldos(cur.fetchall(), dias, escolhidas, filiais_por_area)
+
+        cur.execute("""
+            SELECT EXTRACT(YEAR FROM MIN(data))::int AS ano FROM saldos_bancarios WHERE cod_empresa = %s
+        """, (cod_empresa,))
+        primeiro_ano = cur.fetchone()["ano"] or hoje.year
+    finally:
+        cur.close()
+        conn.close()
+
+    contagem = {chave: sum(l["situacao"] == chave for l in linhas) for chave in SITUACOES_AUDITAR_SALDOS}
+    if situacao:
+        linhas = [l for l in linhas if l["situacao"] == situacao]
+
+    def url_mes(data):
+        return url_for("financeiro.auditar_saldos", area=id_area, ano=data.year, mes=data.month,
+                       situacao=situacao or None)
+
+    return render_template(
+        "auditar_saldos.html",
+        empresa_ativa=cod_empresa,
+        nome_empresa_ativa=session["nome_empresa"],
+        url_voltar=url_for("financeiro.menu_saldos"),
+        areas=areas,
+        id_area=id_area,
+        ano=ano,
+        mes=mes,
+        anos=sorted(set(range(primeiro_ano, hoje.year + 1)) | {ano}),
+        nomes_meses=["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho",
+                     "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"],
+        situacao=situacao,
+        situacoes=SITUACOES_AUDITAR_SALDOS,
+        contagem=contagem,
+        linhas=linhas,
+        url_anterior=url_mes(inicio - timedelta(days=1)),
+        url_proximo=url_mes(fim + timedelta(days=1)) if fim < hoje else None,
+    )
+
+
 @financeiro_bp.route("/saldos/variacoes")
 @permissao_obrigatoria("FINANCEIRO", "CONSULTAR_VARIACOES_SALDOS")
 def consultar_variacoes_saldos():

@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "components/nav.html" %}
+
+{% macro valor(v) %}{{ "{:,.2f}".format(v).replace(",", "X").replace(".", ",").replace("X", ".") }}{% endmacro %}
+
+<style>
+  .pagina-titulo { font-size: 34px; font-weight: 800; margin-bottom: 8px; color: #111; }
+  .pagina-subtitulo { font-size: 20px; margin-bottom: 20px; color: #222; }
+
+  .painel-controles { background: #fff; border: 1px solid #d9d9d9; border-radius: 14px; padding: 18px 20px;
+                      margin-bottom: 24px; display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-end; }
+  .campo label { display: block; font-weight: 700; margin-bottom: 6px; font-size: 13px; color: #444; }
+  .campo select { padding: 8px 10px; border-radius: 8px; border: 1px solid #bbb;
+                                             min-width: 100px; height: 38px; box-sizing: border-box; }
+  .periodo { display: flex; gap: 10px; align-items: flex-end; }
+  .btn-mes-nav { width: 38px; height: 38px; border: 1px solid #c7c7c7; border-radius: 9px; background: #c8e6c9;
+                 color: #111; font-size: 18px; font-weight: 900; box-sizing: border-box; display: inline-flex;
+                 align-items: center; justify-content: center; text-decoration: none; }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+  .btn-mes-nav.apagada { background: #eee; color: #bbb; }
+  .painel-grade { display: inline-block; background: #fff; border: 1px solid #d9d9d9; border-radius: 14px;
+                  padding: 18px 20px; box-sizing: border-box; }
+  .grade { border-collapse: collapse; font-size: 14px; }
+  .grade th, .grade td { border: 1px solid #d9d9d9; padding: 7px 14px; white-space: nowrap; }
+  .grade th { background: #bdd7ee; text-align: center; font-weight: 700; }
+  .grade th.sistema { background: #d9c7f0; }
+  .grade td.valor { text-align: right; min-width: 120px; }
+  .grade td.sinal { text-align: center; }
+  .grade td.obs { font-size: 12px; color: #8a4b00; }
+  .grade tr.difere td.diferenca { color: #c62828; font-weight: 800; }
+  .grade tr.vazio td { color: #999; }
+  .bola { display: inline-block; width: 22px; height: 22px; border-radius: 50%; background: #2e9e4f; vertical-align: middle; }
+  .bola.vermelha { background: #d32f2f; }
+  .bola.cinza { background: #cfcfcf; }
+  .aviso { background: #fff4e5; color: #8a4b00; border: 1px solid #f0c27b; padding: 10px 16px; border-radius: 10px;
+           font-weight: 700; margin-bottom: 16px; }
+</style>
+
+<div class="pagina-titulo">Auditar Saldos</div>
+<div class="pagina-subtitulo"><strong>Empresa:</strong> {{ empresa_ativa }} - {{ nome_empresa_ativa }}</div>
+
+{% if not areas %}
+  <div class="aviso">Nenhuma área de Saldos liberada para o seu usuário.</div>
+{% else %}
+
+<form method="get" class="painel-controles">
+  <div class="campo">
+    <label for="area">Área</label>
+    <select name="area" id="area" onchange="this.form.submit()">
+      {% if areas | length > 1 %}<option value="">Todas</option>{% endif %}
+      {% for a in areas %}
+        <option value="{{ a.id_area }}" {% if a.id_area == id_area %}selected{% endif %}>{{ a.nome_area }}</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="periodo">
+    <a class="btn-mes-nav" href="{{ url_anterior }}" title="Mês anterior">←</a>
+    <div class="campo">
+      <label for="ano">Ano</label>
+      <select name="ano" id="ano" onchange="this.form.submit()">
+        {% for a in anos %}<option value="{{ a }}" {% if a == ano %}selected{% endif %}>{{ a }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="campo">
+      <label for="mes">Mês</label>
+      <select name="mes" id="mes" onchange="this.form.submit()">
+        {% for nome in nomes_meses %}<option value="{{ loop.index }}" {% if loop.index == mes %}selected{% endif %}>{{ nome }}</option>{% endfor %}
+      </select>
+    </div>
+    {% if url_proximo %}<a class="btn-mes-nav" href="{{ url_proximo }}" title="Próximo mês">→</a>
+    {% else %}<span class="btn-mes-nav apagada" title="Mês ainda não começou">→</span>{% endif %}
+  </div>
+
+  <div class="campo">
+    <label for="situacao">Situação</label>
+    <select name="situacao" id="situacao" onchange="this.form.submit()">
+      <option value="">Todas ({{ contagem.values() | sum }})</option>
+      {% for chave, rotulo in situacoes.items() %}
+        <option value="{{ chave }}" {% if chave == situacao %}selected{% endif %}>{{ rotulo }} ({{ contagem[chave] }})</option>
+      {% endfor %}
+    </select>
+  </div>
+</form>
+
+{% if linhas %}
+{% set com_obs = linhas | selectattr("compensadas") | list or linhas | selectattr("areas_sem_lancamento") | list %}
+<div class="painel-grade">
+  <table class="grade">
+    <thead>
+      <tr>
+        <th>Situação</th>
+        <th>Data</th>
+        <th>Dia</th>
+        <th>Saldo nos Bancos</th>
+        <th class="sistema">Saldo no Sistema</th>
+        <th>Diferença</th>
+        {% if com_obs %}<th>Observação</th>{% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for l in linhas %}
+      <tr class="{{ l.situacao }}">
+        <td class="sinal">
+          {% if l.situacao == "bate" %}<span class="bola" role="img" aria-label="Saldos batem" title="Saldos batem"></span>
+          {% elif l.situacao == "difere" %}<span class="bola vermelha" role="img" aria-label="Há diferença" title="Há diferença"></span>
+          {% else %}<span class="bola cinza" role="img" aria-label="Sem lançamento" title="Sem lançamento"></span>{% endif %}
+        </td>
+        <td>{{ l.data.strftime("%d/%m/%Y") }}</td>
+        <td>{{ l.dia_semana }}</td>
+        {% if l.situacao == "vazio" %}
+        <td colspan="3" style="text-align:center">Sem lançamento</td>
+        {% else %}
+        <td class="valor">{{ valor(l.banco) }}</td>
+        <td class="valor">{{ valor(l.sistema) }}</td>
+        <td class="valor diferenca">{{ valor(l.diferenca) }}</td>
+        {% endif %}
+        {% if com_obs %}
+        <td class="obs">
+          {% if l.compensadas %}<div>O total bate, mas {{ l.compensadas }} contas têm diferenças que se compensam</div>{% endif %}
+          {% if l.areas_sem_lancamento %}<div>Sem lançamento: {{ l.areas_sem_lancamento | join(", ") }}</div>{% endif %}
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+  <div class="aviso">{{ "Nenhum dia nessa situação neste mês." if situacao else "Nenhum dia a auditar neste mês." }}</div>
+{% endif %}
+{% endif %}
+
+{% endblock %}
