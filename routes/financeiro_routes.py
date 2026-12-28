@@ -6137,7 +6137,6 @@ def _resumo_auditoria_saldos(linhas, dias, areas, filiais_por_area):
                 if filiais_por_area[a["id_area"]]
                 and not filiais_por_area[a["id_area"]] & do_dia.keys()
             ] if do_dia else [],
-            # avaliação área por área: é ela que libera a edição
             "areas_com_diferenca": [
                 a for a in areas
                 if any(do_dia[f]["diferentes"] for f in filiais_por_area[a["id_area"]] & do_dia.keys())
@@ -6151,8 +6150,8 @@ def _resumo_auditoria_saldos(linhas, dias, areas, filiais_por_area):
 def auditar_saldos():
     """Bancos x sistema no mês, uma linha por dia útil.
 
-    Não altera saldo nenhum, mas auditar libera para edição, por área, os dias
-    em que os bancos não batem com o sistema (liberar_areas_com_diferenca).
+    Só leitura. O dia com diferença fica aberto para edição em Informar Saldos
+    por si só, auditado ou não (filiais_abertas_por_diferenca).
 
     O acesso é o de Informar Saldos: a mesma permissão e as mesmas áreas.
     """
@@ -6248,13 +6247,6 @@ def auditar_saldos():
                 for f, contas in contas_por_dia[linha["data"]].items()
             ]
 
-        dias_por_area = defaultdict(list)
-        for linha in linhas:
-            for a in linha["areas_com_diferenca"]:
-                dias_por_area[a["id_area"]].append(linha["data"])
-        liberados = liberar_areas_com_diferenca(cur, cod_empresa, session["id_usuario"], dias_por_area)
-        conn.commit()
-
         contra_fluxo = comparar_com_fluxo(
             cur, cod_empresa, nomes_filiais, dias,
             lambda d: dia_util_anterior(d, feriados),
@@ -6295,9 +6287,6 @@ def auditar_saldos():
         situacoes=SITUACOES_AUDITAR_SALDOS,
         contagem=contagem,
         linhas=linhas,
-        liberacoes=[{"nome_area": a["nome_area"], "dias": liberados[a["id_area"]]}
-                    for a in escolhidas if a["id_area"] in liberados],
-        liberado_ate=_agora_local() + timedelta(hours=HORAS_LIBERACAO_SALDOS),
         url_anterior=url_mes(inicio - timedelta(days=1)),
         url_proximo=url_mes(fim + timedelta(days=1)) if fim < hoje else None,
     )
@@ -6766,45 +6755,38 @@ def data_minima_normal(cod_empresa):
     return data
 
 
-def liberar_areas_com_diferenca(cur, cod_empresa, id_usuario, dias_por_area):
-    """Libera, por HORAS_LIBERACAO_SALDOS, cada área nos dias em que ela difere.
+def filiais_abertas_por_diferenca(cur, cod_empresa, data_ref):
+    """Filiais das áreas em que os bancos não batem com o sistema na data.
 
-    Chamada por Auditar Saldos com {id_area: [datas]}. Auditar de novo renova o
-    prazo. Dias que já estão na janela normal não precisam de liberação. Devolve
-    o que foi liberado, no mesmo formato.
+    Enquanto a área tiver diferença (a bola vermelha de Informar Saldos), o dia
+    fica aberto para edição nela, sem prazo; bateu, fecha sozinho. Conta a conta,
+    só contas bancárias ativas: o mesmo critério da bola (conferirContas, em
+    saldos.html) e de Auditar Saldos. `cur` é cursor comum.
     """
-    minima = data_minima_normal(cod_empresa)
-    liberados = {a: antigos for a, dias in dias_por_area.items()
-                 if (antigos := [d for d in dias if d < minima])}
-    registros = [(cod_empresa, a, d, id_usuario)
-                 for a, dias in sorted(liberados.items()) for d in sorted(dias)]
-    if registros:
-        execute_batch(cur, """
-            INSERT INTO saldos_liberacao_areas (cod_empresa, id_area, data, id_usuario_ativou)
-            VALUES (%s, %s, %s, %s)
-            ON CONFLICT (cod_empresa, id_area, data)
-            DO UPDATE SET ativado_em = now(), id_usuario_ativou = EXCLUDED.id_usuario_ativou
-        """, registros)
-    return liberados
-
-
-def datas_liberadas_area(cur, cod_empresa, id_area):
-    """{data: até quando} das liberações da auditoria ainda valendo na área.
-    `cur` é RealDictCursor."""
     cur.execute("""
-        SELECT data, ativado_em FROM saldos_liberacao_areas
-         WHERE cod_empresa = %s AND id_area = %s
-           AND ativado_em > now()::timestamp - %s * interval '1 hour'
-    """, (cod_empresa, id_area, HORAS_LIBERACAO_SALDOS))
-    return {r["data"]: _ativado_em_local(r["ativado_em"]) + timedelta(hours=HORAS_LIBERACAO_SALDOS)
-            for r in cur.fetchall()}
+        SELECT DISTINCT af.cod_filial
+          FROM areas_filiais af
+         WHERE af.cod_empresa = %s
+           AND af.id_area IN (
+                SELECT af2.id_area
+                  FROM saldos_bancarios s
+                  JOIN contas_bancarias c
+                    ON c.id_conta_bancaria = s.id_conta_bancaria
+                   AND c.cod_empresa = s.cod_empresa
+                   AND c.ativo = TRUE
+                  JOIN areas_filiais af2
+                    ON af2.cod_empresa = s.cod_empresa AND af2.cod_filial = s.cod_filial
+                 WHERE s.cod_empresa = %s AND s.data = %s
+                   AND COALESCE(s.saldo_banco, 0) <> COALESCE(s.saldo_sistema, 0))
+    """, (cod_empresa, cod_empresa, data_ref))
+    return {int(linha[0]) for linha in cur.fetchall()}
 
 
 def erro_data_bloqueada(cod_empresa, data_ref, cod_filiais):
     """Mensagem de recusa, ou None se todas as filiais podem ser editadas na data.
 
     Fora da janela normal (ou da liberação manual, que vale para a empresa), só
-    passa a filial de área liberada pela auditoria naquela data.
+    passa a filial de área com diferença entre bancos e sistema naquela data.
     """
     data_minima = data_minima_editavel(cod_empresa)
     if data_ref >= data_minima:
@@ -6813,15 +6795,7 @@ def erro_data_bloqueada(cod_empresa, data_ref, cod_filiais):
     conn = get_connection()
     cur = conn.cursor()
     try:
-        cur.execute("""
-            SELECT DISTINCT af.cod_filial
-              FROM saldos_liberacao_areas l
-              JOIN areas_filiais af
-                ON af.cod_empresa = l.cod_empresa AND af.id_area = l.id_area
-             WHERE l.cod_empresa = %s AND l.data = %s
-               AND l.ativado_em > now()::timestamp - %s * interval '1 hour'
-        """, (cod_empresa, data_ref, HORAS_LIBERACAO_SALDOS))
-        liberadas = {int(linha[0]) for linha in cur.fetchall()}
+        liberadas = filiais_abertas_por_diferenca(cur, cod_empresa, data_ref)
     finally:
         cur.close()
         conn.close()
@@ -8621,7 +8595,6 @@ def api_consultar_saldos():
             for origem in ORIGENS_CR
         }
 
-        liberadas = datas_liberadas_area(cur, cod_empresa, id_area)
     finally:
         cur.close()
         conn.close()
@@ -8651,8 +8624,6 @@ def api_consultar_saldos():
         )
         # Importação dos valores de estoque (Operações): só quando a data está
         # bloqueada lá; importado = linha travada e botão "Desfazer importação".
-        bloco["liberado_ate"] = (
-            liberadas[data_atual].strftime("%H:%M") if data_atual in liberadas else None)
         bloco["bloqueio_operacoes"] = data_atual in datas_bloqueadas_operacoes
         bloco["medicao_estoque_tooltip"] = medicao_estoque_tooltip_por_dia.get(data_atual)
         for linha in bloco["recebiveis"]:

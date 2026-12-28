@@ -1001,8 +1001,8 @@
   function montarBlocoDia(dia, filiais, modo, editavel, podeDuplicarContas, podeDuplicarRecebiveis) {
     const badge = dia.inicio_competencia ? '<span class="badge-competencia">Início da competência</span>' : "";
     const conferencia = conferirContas(dia, filiais);
-    const liberado = dia.liberado_ate
-      ? `<span class="badge-liberado">Liberado para edição até ${dia.liberado_ate}</span>` : "";
+    const liberado = PODE_LANCAMENTO && !noPrazo(dia) && conferencia.comDiferenca.size
+      ? '<span class="badge-liberado">Aberto para edição enquanto houver diferença</span>' : "";
 
     // Variação e Valores Informados só fazem sentido em cima do saldo bancário real (modo Bancos),
     // e cada um ainda depende de a empresa ter ligado a opção em Configurar Saldos →
@@ -1090,10 +1090,21 @@
     return { ontemStr, podeDuplicarContas, podeDuplicarRecebiveis };
   }
 
+  function noPrazo(dia) {
+    return !DATA_MINIMA_EDITAVEL || dia.data >= DATA_MINIMA_EDITAVEL;
+  }
+
+  /* Fora do prazo, o dia fica aberto enquanto a área tiver diferença entre
+     bancos e sistema (bola vermelha). A trava de verdade é a do servidor,
+     filiais_abertas_por_diferenca, com o mesmo critério. */
+  function diaAberto(dia) {
+    return noPrazo(dia) || conferirContas(dia, ultimaResposta.filiais).comDiferenca.size > 0;
+  }
+
   /* Os 4 argumentos de montarBlocoDia para um dia específico */
   function contextoDia(dia, editavelBase, ctx) {
     return [
-      editavelBase && (!DATA_MINIMA_EDITAVEL || dia.data >= DATA_MINIMA_EDITAVEL || !!dia.liberado_ate),
+      editavelBase && diaAberto(dia),
       dia.data === ctx.ontemStr && ctx.podeDuplicarContas,
       dia.data === ctx.ontemStr && ctx.podeDuplicarRecebiveis,
     ];

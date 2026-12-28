@@ -93,11 +93,8 @@
   </div>
 </form>
 
-{% if liberacoes %}
-<div class="aviso">
-  Liberado para edição em Informar Saldos até {{ liberado_ate.strftime("%H:%M") }}, nos dias em que os bancos não batem com o sistema:
-  {% for l in liberacoes %}<div>{{ l.nome_area }}: {% for d in l.dias %}{{ d.strftime("%d/%m") }}{{ ", " if not loop.last }}{% endfor %}</div>{% endfor %}
-</div>
+{% if contagem["difere"] %}
+<div class="aviso">Os dias com diferença ficam abertos para edição em Informar Saldos, na área que difere, até os bancos baterem com o sistema.</div>
 {% endif %}
 
 {% if linhas %}
