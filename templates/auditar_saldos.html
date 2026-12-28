@@ -35,6 +35,8 @@
   .grade th.espaco, .grade td.espaco { background: #fff; border-top: none; border-bottom: none; padding: 0; width: 14px; min-width: 14px; }
   .grade tr.detalhe > td { background: #fafafa; padding: 12px 16px; }
   .grade tr.detalhe .grade { margin-left: auto; font-size: 13px; background: #fff; }
+  .grade tr.detalhe .grade.esquerda { margin-left: 0; }
+  .grade .link-diferenca { color: inherit; font-weight: 800; }
   .abrir { border: none; background: none; color: #1a73e8; font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
   .grade tr.vazio td { color: #999; }
   .bola { display: inline-block; width: 22px; height: 22px; border-radius: 50%; background: #2e9e4f; vertical-align: middle; }
@@ -91,8 +93,16 @@
   </div>
 </form>
 
+{% if liberacoes %}
+<div class="aviso">
+  Liberado para edição em Informar Saldos até {{ liberado_ate.strftime("%H:%M") }}, nos dias em que os bancos não batem com o sistema:
+  {% for l in liberacoes %}<div>{{ l.nome_area }}: {% for d in l.dias %}{{ d.strftime("%d/%m") }}{{ ", " if not loop.last }}{% endfor %}</div>{% endfor %}
+</div>
+{% endif %}
+
 {% if linhas %}
-{% set com_obs = linhas | selectattr("compensadas") | list or linhas | selectattr("areas_sem_lancamento") | list %}
+{% set mostrar_areas = not id_area and areas | length > 1 %}
+{% set com_obs = (mostrar_areas and linhas | selectattr("areas_com_diferenca") | list) or linhas | selectattr("compensadas") | list or linhas | selectattr("areas_sem_lancamento") | list %}
 {% macro bola(situacao, vazio="Sem lançamento") %}
   {%- if situacao == "bate" %}<span class="bola" role="img" aria-label="Bate" title="Bate"></span>
   {%- elif situacao == "difere" %}<span class="bola vermelha" role="img" aria-label="Há diferença" title="Há diferença"></span>
@@ -134,7 +144,12 @@
         {% else %}
         <td class="valor">{{ valor(l.banco) }}</td>
         <td class="valor">{{ valor(l.sistema) }}</td>
-        <td class="valor diferenca">{{ valor(l.diferenca) }}</td>
+        <td class="valor diferenca">
+          {% if l.filiais_diferentes %}
+          <button type="button" class="abrir link-diferenca" aria-expanded="false" aria-controls="dif-{{ loop.index }}"
+                  title="Ver as filiais com diferença" onclick="abrirFiliais(this)"><span class="seta">▸</span> <u>{{ valor(l.diferenca) }}</u></button>
+          {% else %}{{ valor(l.diferenca) }}{% endif %}
+        </td>
         {% endif %}
         <td class="espaco"></td>
         <td class="sinal">{{ bola(fx.situacao, "Sem dados para comparar") }}</td>
@@ -147,11 +162,47 @@
         <td class="valor {% if fx.situacao == 'difere' %}negrito-vermelho{% endif %}">{% if fx.comparadas %}{{ valor(fx.diferenca) }}{% endif %}</td>
         {% if com_obs %}
         <td class="obs">
+          {% if mostrar_areas and l.areas_com_diferenca %}<div>Com diferença: {{ l.areas_com_diferenca | map(attribute="nome_area") | join(", ") }}</div>{% endif %}
           {% if l.compensadas %}<div>O total bate, mas {{ l.compensadas }} contas têm diferenças que se compensam</div>{% endif %}
           {% if l.areas_sem_lancamento %}<div>Sem lançamento: {{ l.areas_sem_lancamento | join(", ") }}</div>{% endif %}
         </td>
         {% endif %}
       </tr>
+      {% if l.filiais_diferentes %}
+      <tr class="detalhe" id="dif-{{ loop.index }}" hidden>
+        <td colspan="{{ colunas }}">
+          <table class="grade esquerda">
+            <thead>
+              <tr>
+                <th>Filial</th>
+                <th>Conta</th>
+                <th>Saldo no Banco</th>
+                <th class="sistema">Saldo no Sistema</th>
+                <th>Diferença</th>
+                <th>Diferença da Filial</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for f in l.filiais_diferentes %}
+              {% for c in f.contas %}
+              <tr>
+                {% if loop.first %}<td rowspan="{{ f.contas | length }}">{{ f.cod_filial }} - {{ f.nome_filial }}</td>{% endif %}
+                <td>{{ c.conta }}</td>
+                <td class="valor">{{ valor(c.banco) }}</td>
+                <td class="valor">{{ valor(c.sistema) }}</td>
+                <td class="valor">{{ valor(c.diferenca) }}</td>
+                {% if loop.first %}<td rowspan="{{ f.contas | length }}" class="valor negrito-vermelho">{{ valor(f.diferenca) }}</td>{% endif %}
+              </tr>
+              {% endfor %}
+              {% endfor %}
+            </tbody>
+            <tfoot>
+              <tr><td colspan="5">TOTAL</td><td class="valor negrito-vermelho">{{ valor(l.diferenca) }}</td></tr>
+            </tfoot>
+          </table>
+        </td>
+      </tr>
+      {% endif %}
       <tr class="detalhe" id="det-{{ loop.index }}" hidden>
         <td colspan="{{ colunas }}">
           <table class="grade">

@@ -488,7 +488,7 @@
   #barra-soma button:hover { background:#fed7aa; }
 
   /* ── Bloqueios de digitação ───────────────────────────────────────────
-     Dia fora do prazo (só ontem, anteontem e o dia anterior são digitáveis)
+     Dia fora do prazo (só hoje e os DIAS_EDICAO_CAIXA anteriores são digitáveis)
      ou célula cujo valor é soma de um detalhamento. Nos dois casos o input
      fica readonly; aqui é só o aviso visual. */
   td.td-travada { background:#f1f5f9 !important; }
@@ -1027,7 +1027,7 @@
         {% set tot_total.v   = tot_total.v   + soma.v %}
         {% set tot_totalcx.v = tot_totalcx.v + tcx %}
 
-        {# Só ontem, anteontem e o dia anterior a esse aceitam digitação —
+        {# Só hoje e os DIAS_EDICAO_CAIXA dias anteriores aceitam digitação —
            mais as datas antigas abertas por liberação temporária. #}
         {% set dia_liberado = d in datas_liberadas %}
         {% set dia_editavel = (edicao_ini <= d <= edicao_fim) or dia_liberado %}

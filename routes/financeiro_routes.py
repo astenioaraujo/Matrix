@@ -4340,10 +4340,9 @@ def acessos_caixas():
 
 # Janela de digitação do caixa. Por convenção da operação, o caixa que se
 # confere hoje é o de ontem, mas a digitação do próprio dia de hoje também é
-# liberada. Data futura nunca pode ser digitada, e mais de três dias atrás já
-# se considera fechado. Sobram hoje, ontem, anteontem e o dia anterior a
-# anteontem.
-DIAS_EDICAO_CAIXA = 3
+# liberada. Data futura nunca pode ser digitada, e mais de quatro dias corridos
+# atrás já se considera fechado. Sobram hoje e os quatro dias anteriores.
+DIAS_EDICAO_CAIXA = 4
 
 
 def _liberacoes_caixa_vigentes(cod_empresa):
@@ -6138,6 +6137,11 @@ def _resumo_auditoria_saldos(linhas, dias, areas, filiais_por_area):
                 if filiais_por_area[a["id_area"]]
                 and not filiais_por_area[a["id_area"]] & do_dia.keys()
             ] if do_dia else [],
+            # avaliação área por área: é ela que libera a edição
+            "areas_com_diferenca": [
+                a for a in areas
+                if any(do_dia[f]["diferentes"] for f in filiais_por_area[a["id_area"]] & do_dia.keys())
+            ],
         })
     return resumo
 
@@ -6145,7 +6149,10 @@ def _resumo_auditoria_saldos(linhas, dias, areas, filiais_por_area):
 @financeiro_bp.route("/saldos/auditar")
 @permissao_obrigatoria("FINANCEIRO", "INFORMAR_SALDOS")
 def auditar_saldos():
-    """Bancos x sistema no mês, uma linha por dia útil. Só leitura.
+    """Bancos x sistema no mês, uma linha por dia útil.
+
+    Não altera saldo nenhum, mas auditar libera para edição, por área, os dias
+    em que os bancos não batem com o sistema (liberar_areas_com_diferenca).
 
     O acesso é o de Informar Saldos: a mesma permissão e as mesmas áreas.
     """
@@ -6216,6 +6223,38 @@ def auditar_saldos():
         """, (cod_empresa, filiais, dias))
         linhas = _resumo_auditoria_saldos(cur.fetchall(), dias, escolhidas, filiais_por_area)
 
+        # O que o clique na Diferença abre: as filiais do dia, com as contas que não batem.
+        cur.execute("""
+            SELECT s.data, s.cod_filial, COALESCE(c.apelido, c.banco) AS conta,
+                   COALESCE(s.saldo_banco, 0)   AS banco,
+                   COALESCE(s.saldo_sistema, 0) AS sistema
+            FROM saldos_bancarios s
+            JOIN contas_bancarias c
+              ON c.id_conta_bancaria = s.id_conta_bancaria
+             AND c.cod_empresa = s.cod_empresa
+             AND c.ativo = TRUE
+            WHERE s.cod_empresa = %s AND s.cod_filial = ANY(%s) AND s.data = ANY(%s)
+              AND COALESCE(s.saldo_banco, 0) <> COALESCE(s.saldo_sistema, 0)
+            ORDER BY s.data, s.cod_filial, c.ordem, c.banco
+        """, (cod_empresa, filiais, dias))
+        contas_por_dia = defaultdict(lambda: defaultdict(list))
+        for r in cur.fetchall():
+            contas_por_dia[r["data"]][int(r["cod_filial"])].append(
+                {**r, "diferenca": r["banco"] - r["sistema"]})
+        for linha in linhas:
+            linha["filiais_diferentes"] = [
+                {"cod_filial": f, "nome_filial": nomes_filiais[f], "contas": contas,
+                 "diferenca": sum(c["diferenca"] for c in contas)}
+                for f, contas in contas_por_dia[linha["data"]].items()
+            ]
+
+        dias_por_area = defaultdict(list)
+        for linha in linhas:
+            for a in linha["areas_com_diferenca"]:
+                dias_por_area[a["id_area"]].append(linha["data"])
+        liberados = liberar_areas_com_diferenca(cur, cod_empresa, session["id_usuario"], dias_por_area)
+        conn.commit()
+
         contra_fluxo = comparar_com_fluxo(
             cur, cod_empresa, nomes_filiais, dias,
             lambda d: dia_util_anterior(d, feriados),
@@ -6256,6 +6295,9 @@ def auditar_saldos():
         situacoes=SITUACOES_AUDITAR_SALDOS,
         contagem=contagem,
         linhas=linhas,
+        liberacoes=[{"nome_area": a["nome_area"], "dias": liberados[a["id_area"]]}
+                    for a in escolhidas if a["id_area"] in liberados],
+        liberado_ate=_agora_local() + timedelta(hours=HORAS_LIBERACAO_SALDOS),
         url_anterior=url_mes(inicio - timedelta(days=1)),
         url_proximo=url_mes(fim + timedelta(days=1)) if fim < hoje else None,
     )
@@ -6575,6 +6617,9 @@ FUSO_LOCAL = ZoneInfo("America/Sao_Paulo")
 # Duração da liberação temporária de saldos, em horário local.
 HORAS_LIBERACAO_SALDOS = 4
 
+# Dias úteis antes de hoje que ficam abertos para digitação em Saldos.
+DIAS_UTEIS_EDICAO_SALDOS = 3
+
 # Mesma ideia para o caixa — a janela normal de digitação é curta, e a
 # liberação abre uma data antiga por um tempo limitado.
 HORAS_LIBERACAO_CAIXAS = 4
@@ -6683,8 +6728,10 @@ def dia_util_seguinte(data, feriados):
 
 
 def data_minima_editavel(cod_empresa):
-    """Normalmente só os dois últimos dias úteis são editáveis. Uma liberação
-    temporária recente abaixa esse limite para a data liberada."""
+    """Normalmente só os três últimos dias úteis são editáveis. Uma liberação
+    temporária recente abaixa esse limite para a data liberada; nunca sobe:
+    liberar uma data que já está no prazo não fecha as anteriores."""
+    normal = data_minima_normal(cod_empresa)
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
     try:
@@ -6703,12 +6750,85 @@ def data_minima_editavel(cod_empresa):
     if liberacao:
         ativado = _ativado_em_local(liberacao["ativado_em"])
         if (_agora_local() - ativado) < timedelta(hours=HORAS_LIBERACAO_SALDOS):
-            return liberacao["data_liberada_desde"]
+            return min(liberacao["data_liberada_desde"], normal)
 
-    # dois últimos dias úteis: numa segunda-feira libera sexta e quinta,
-    # não sábado e domingo (que a tela nem gera)
+    return normal
+
+
+def data_minima_normal(cod_empresa):
+    """Os últimos DIAS_UTEIS_EDICAO_SALDOS dias úteis, sem liberação nenhuma:
+    numa segunda-feira libera sexta, quinta e quarta, não sábado e domingo
+    (que a tela nem gera)."""
     feriados = carregar_feriados(cod_empresa, date.today() - timedelta(days=60), date.today())
-    return dia_util_anterior(dia_util_anterior(date.today(), feriados), feriados)
+    data = date.today()
+    for _ in range(DIAS_UTEIS_EDICAO_SALDOS):
+        data = dia_util_anterior(data, feriados)
+    return data
+
+
+def liberar_areas_com_diferenca(cur, cod_empresa, id_usuario, dias_por_area):
+    """Libera, por HORAS_LIBERACAO_SALDOS, cada área nos dias em que ela difere.
+
+    Chamada por Auditar Saldos com {id_area: [datas]}. Auditar de novo renova o
+    prazo. Dias que já estão na janela normal não precisam de liberação. Devolve
+    o que foi liberado, no mesmo formato.
+    """
+    minima = data_minima_normal(cod_empresa)
+    liberados = {a: antigos for a, dias in dias_por_area.items()
+                 if (antigos := [d for d in dias if d < minima])}
+    registros = [(cod_empresa, a, d, id_usuario)
+                 for a, dias in sorted(liberados.items()) for d in sorted(dias)]
+    if registros:
+        execute_batch(cur, """
+            INSERT INTO saldos_liberacao_areas (cod_empresa, id_area, data, id_usuario_ativou)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (cod_empresa, id_area, data)
+            DO UPDATE SET ativado_em = now(), id_usuario_ativou = EXCLUDED.id_usuario_ativou
+        """, registros)
+    return liberados
+
+
+def datas_liberadas_area(cur, cod_empresa, id_area):
+    """{data: até quando} das liberações da auditoria ainda valendo na área.
+    `cur` é RealDictCursor."""
+    cur.execute("""
+        SELECT data, ativado_em FROM saldos_liberacao_areas
+         WHERE cod_empresa = %s AND id_area = %s
+           AND ativado_em > now()::timestamp - %s * interval '1 hour'
+    """, (cod_empresa, id_area, HORAS_LIBERACAO_SALDOS))
+    return {r["data"]: _ativado_em_local(r["ativado_em"]) + timedelta(hours=HORAS_LIBERACAO_SALDOS)
+            for r in cur.fetchall()}
+
+
+def erro_data_bloqueada(cod_empresa, data_ref, cod_filiais):
+    """Mensagem de recusa, ou None se todas as filiais podem ser editadas na data.
+
+    Fora da janela normal (ou da liberação manual, que vale para a empresa), só
+    passa a filial de área liberada pela auditoria naquela data.
+    """
+    data_minima = data_minima_editavel(cod_empresa)
+    if data_ref >= data_minima:
+        return None
+
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT DISTINCT af.cod_filial
+              FROM saldos_liberacao_areas l
+              JOIN areas_filiais af
+                ON af.cod_empresa = l.cod_empresa AND af.id_area = l.id_area
+             WHERE l.cod_empresa = %s AND l.data = %s
+               AND l.ativado_em > now()::timestamp - %s * interval '1 hour'
+        """, (cod_empresa, data_ref, HORAS_LIBERACAO_SALDOS))
+        liberadas = {int(linha[0]) for linha in cur.fetchall()}
+    finally:
+        cur.close()
+        conn.close()
+
+    if cod_filiais and set(cod_filiais) <= liberadas:
+        return None
+    return f"Data bloqueada para edição. Só é possível lançar a partir de {data_minima.strftime('%d/%m/%Y')}."
 
 
 # =========================
@@ -8500,6 +8620,8 @@ def api_consultar_saldos():
             for d in datas_consultadas
             for origem in ORIGENS_CR
         }
+
+        liberadas = datas_liberadas_area(cur, cod_empresa, id_area)
     finally:
         cur.close()
         conn.close()
@@ -8529,6 +8651,8 @@ def api_consultar_saldos():
         )
         # Importação dos valores de estoque (Operações): só quando a data está
         # bloqueada lá; importado = linha travada e botão "Desfazer importação".
+        bloco["liberado_ate"] = (
+            liberadas[data_atual].strftime("%H:%M") if data_atual in liberadas else None)
         bloco["bloqueio_operacoes"] = data_atual in datas_bloqueadas_operacoes
         bloco["medicao_estoque_tooltip"] = medicao_estoque_tooltip_por_dia.get(data_atual)
         for linha in bloco["recebiveis"]:
@@ -8578,10 +8702,6 @@ def api_lancar_saldos_bancarios():
     if not lancamentos:
         return jsonify({"ok": False, "erro": "Informe ao menos um lançamento."}), 400
 
-    data_minima = data_minima_editavel(cod_empresa)
-    if data_lancamento < data_minima:
-        return jsonify({"ok": False, "erro": f"Data bloqueada para edição. Só é possível lançar a partir de {data_minima.strftime('%d/%m/%Y')}."}), 403
-
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -8613,6 +8733,10 @@ def api_lancar_saldos_bancarios():
                 saldo_sistema = saldo_banco
 
             registros.append((cod_empresa, cod_filial, data_lancamento, id_conta_bancaria, saldo_banco, saldo_sistema, id_usuario))
+
+        bloqueio = erro_data_bloqueada(cod_empresa, data_lancamento, {r[1] for r in registros})
+        if bloqueio:
+            return jsonify({"ok": False, "erro": bloqueio}), 403
 
         execute_batch(cur, """
             INSERT INTO saldos_bancarios (
@@ -8652,10 +8776,6 @@ def api_lancar_saldos_recebiveis():
     if not lancamentos:
         return jsonify({"ok": False, "erro": "Informe ao menos um lançamento."}), 400
 
-    data_minima = data_minima_editavel(cod_empresa)
-    if data_lancamento < data_minima:
-        return jsonify({"ok": False, "erro": f"Data bloqueada para edição. Só é possível lançar a partir de {data_minima.strftime('%d/%m/%Y')}."}), 403
-
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -8678,6 +8798,10 @@ def api_lancar_saldos_recebiveis():
                 return jsonify({"ok": False, "erro": f"Filial {cod_filial} não permitida para este usuário."}), 403
 
             registros.append((cod_empresa, cod_filial, data_lancamento, id_indicador_recebivel, valor_banco, valor_sistema, id_usuario))
+
+        bloqueio = erro_data_bloqueada(cod_empresa, data_lancamento, {r[1] for r in registros})
+        if bloqueio:
+            return jsonify({"ok": False, "erro": bloqueio}), 403
 
         # Linha importada de Operações não aceita digitação: só depois de
         # "Desfazer importação". A tela já deixa o campo readonly; aqui é a
@@ -8744,17 +8868,16 @@ def _contexto_importacao_base(cur, cod_empresa, dados):
     if not data_ref:
         raise ErroConsulta("Informe a data no formato YYYY-MM-DD.", 400)
 
-    # Mesma trava de datas do lançamento manual (dois últimos dias úteis).
-    data_minima = data_minima_editavel(cod_empresa)
-    if data_ref < data_minima:
-        raise ErroConsulta(
-            f"Data bloqueada para edição. Só é possível lançar a partir de {data_minima.strftime('%d/%m/%Y')}.", 403)
-
     filiais = filiais_permitidas_usuario(cur, cod_empresa, id_area)
     if not filiais:
         raise ErroConsulta("Nenhuma filial disponível para esta área.", 403)
 
     codigos_filiais = [int(f["cod_filial"]) for f in filiais]
+
+    # Mesma trava de datas do lançamento manual.
+    bloqueio = erro_data_bloqueada(cod_empresa, data_ref, codigos_filiais)
+    if bloqueio:
+        raise ErroConsulta(bloqueio, 403)
 
     # cod_filiais_permitidas_lancamento lê por posição (r[0]); precisa de
     # cursor comum, não do RealDictCursor usado aqui.
@@ -9280,10 +9403,6 @@ def api_lancar_valores_informados():
     if not lancamentos:
         return jsonify({"ok": False, "erro": "Informe ao menos um lançamento."}), 400
 
-    data_minima = data_minima_editavel(cod_empresa)
-    if data_lancamento < data_minima:
-        return jsonify({"ok": False, "erro": f"Data bloqueada para edição. Só é possível lançar a partir de {data_minima.strftime('%d/%m/%Y')}."}), 403
-
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -9306,6 +9425,10 @@ def api_lancar_valores_informados():
                 return jsonify({"ok": False, "erro": f"Filial {cod_filial} não permitida para este usuário."}), 403
 
             registros.append((cod_empresa, cod_filial, data_lancamento, perdas_sobras, aplicacoes_antecipacoes, extras, emprestimos_devolucoes, despesas, despesas_caixa, id_usuario))
+
+        bloqueio = erro_data_bloqueada(cod_empresa, data_lancamento, {r[1] for r in registros})
+        if bloqueio:
+            return jsonify({"ok": False, "erro": bloqueio}), 403
 
         # Campo importado de Operações não aceita digitação: primeiro
         # "Desfazer importação". Trava de verdade (vale para chamada direta

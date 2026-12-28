@@ -186,6 +186,35 @@
     margin-bottom: 24px;
   }
 
+  .bola {
+    display: inline-block;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #2e9e4f;
+    vertical-align: middle;
+  }
+
+  .bola.vermelha { background: #d32f2f; }
+  .bola.cinza { background: #cfcfcf; }
+
+  .bola.pequena {
+    width: 12px;
+    height: 12px;
+    margin-right: 5px;
+  }
+
+  .badge-liberado {
+    background: #fff4e5;
+    color: #8a4b00;
+    border: 1px solid #f0c27b;
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
   .dia-titulo {
     font-size: 20px;
     font-weight: 800;
@@ -729,17 +758,44 @@
     return modo === "sistema" ? "tabela-modo-sistema" : "";
   }
 
-  function theadColunas(filiais, modo) {
+  /* Banco x sistema nas Contas Bancárias, conta a conta (em Estoques e
+     Recebíveis o sistema é espelho do banco). Mesmo critério de Auditar
+     Saldos: diferenças que se compensam entre contas também contam. */
+  function conferirContas(dia, filiais) {
+    const comDiferenca = new Set();
+    let temValor = false;
+    dia.contas_bancarias.forEach(c => filiais.forEach(f => {
+      const vb = c.saldo_banco[f.cod_filial] || 0;
+      const vs = c.saldo_sistema[f.cod_filial] || 0;
+      if (vb !== 0 || vs !== 0) temValor = true;
+      if (Math.round((vb - vs) * 100) !== 0) comDiferenca.add(f.cod_filial);
+    }));
+    return { comDiferenca, temValor };
+  }
+
+  function bola(classe, dica) {
+    return `<span class="bola ${classe}" role="img" aria-label="${dica}" title="${dica}"></span>`;
+  }
+
+  function bolaDoDia(conferencia) {
+    if (conferencia.comDiferenca.size) return bola("vermelha", "Há diferença entre bancos e sistema");
+    if (!conferencia.temValor) return bola("cinza", "Sem lançamento");
+    return bola("", "Bancos e sistema batem");
+  }
+
+  function theadColunas(filiais, modo, comDiferenca) {
+    const nome = f => (comDiferenca && comDiferenca.has(f.cod_filial)
+      ? bola("vermelha pequena", "Banco diferente do sistema") : "") + escapeHtml(f.nome_filial);
     let cols = "";
     let subhead = "";
     if (modo === "lado_a_lado") {
-      filiais.forEach(f => { cols += `<th colspan="2" class="fim-filial">${escapeHtml(f.nome_filial)}</th>`; });
+      filiais.forEach(f => { cols += `<th colspan="2" class="fim-filial">${nome(f)}</th>`; });
       cols += `<th colspan="2">TOTAL</th>`;
       subhead = '<tr class="subhead"><th></th>';
       filiais.forEach(() => { subhead += '<th>Banco</th><th class="fim-filial">Sistema</th>'; });
       subhead += "<th>Banco</th><th>Sistema</th></tr>";
     } else {
-      filiais.forEach(f => { cols += `<th>${escapeHtml(f.nome_filial)}</th>`; });
+      filiais.forEach(f => { cols += `<th>${nome(f)}</th>`; });
       cols += `<th>TOTAL</th>`;
     }
     return { cols, subhead };
@@ -777,8 +833,8 @@
     return linha;
   }
 
-  function montarTabelaBloco(titulo, linhas, subtotal, tipo, dataStr, filiais, modo, editavel, mostrarCabecalho, totalGeral, mostrarBotaoDuplicar, bloqueioOperacoes, importacaoCr, medicaoTooltip) {
-    const { cols, subhead } = theadColunas(filiais, modo);
+  function montarTabelaBloco(titulo, linhas, subtotal, tipo, dataStr, filiais, modo, editavel, mostrarCabecalho, totalGeral, mostrarBotaoDuplicar, bloqueioOperacoes, importacaoCr, medicaoTooltip, comDiferenca) {
+    const { cols, subhead } = theadColunas(filiais, modo, comDiferenca);
 
     // Coluna de importação só existe quando há botão para mostrar: linha ligada
     // a uma origem de estoque, modo Bancos e dia ainda editável.
@@ -944,6 +1000,9 @@
 
   function montarBlocoDia(dia, filiais, modo, editavel, podeDuplicarContas, podeDuplicarRecebiveis) {
     const badge = dia.inicio_competencia ? '<span class="badge-competencia">Início da competência</span>' : "";
+    const conferencia = conferirContas(dia, filiais);
+    const liberado = dia.liberado_ate
+      ? `<span class="badge-liberado">Liberado para edição até ${dia.liberado_ate}</span>` : "";
 
     // Variação e Valores Informados só fazem sentido em cima do saldo bancário real (modo Bancos),
     // e cada um ainda depende de a empresa ter ligado a opção em Configurar Saldos →
@@ -960,8 +1019,8 @@
 
     return `
       <div class="dia-card" data-data="${dia.data}">
-        <div class="dia-titulo">${formatarDataBR(dia.data)}${dia.dia_semana ? " - " + dia.dia_semana : ""} ${badge}</div>
-        ${montarTabelaBloco("Contas Bancárias", dia.contas_bancarias, dia.subtotal_contas, "bancario", dia.data, filiais, modo, editavel, true, null, podeDuplicarContas)}
+        <div class="dia-titulo">${bolaDoDia(conferencia)} ${formatarDataBR(dia.data)}${dia.dia_semana ? " - " + dia.dia_semana : ""} ${badge} ${liberado}</div>
+        ${montarTabelaBloco("Contas Bancárias", dia.contas_bancarias, dia.subtotal_contas, "bancario", dia.data, filiais, modo, editavel, true, null, podeDuplicarContas, undefined, undefined, undefined, conferencia.comDiferenca)}
         ${blocoRecebiveis}
         ${blocosDeVariacao}
       </div>
@@ -1034,7 +1093,7 @@
   /* Os 4 argumentos de montarBlocoDia para um dia específico */
   function contextoDia(dia, editavelBase, ctx) {
     return [
-      editavelBase && (!DATA_MINIMA_EDITAVEL || dia.data >= DATA_MINIMA_EDITAVEL),
+      editavelBase && (!DATA_MINIMA_EDITAVEL || dia.data >= DATA_MINIMA_EDITAVEL || !!dia.liberado_ate),
       dia.data === ctx.ontemStr && ctx.podeDuplicarContas,
       dia.data === ctx.ontemStr && ctx.podeDuplicarRecebiveis,
     ];
@@ -1364,6 +1423,8 @@
       let valorBanco = item.saldo_banco[codFilial] || 0;
       let valorSistema = item.saldo_sistema[codFilial] || 0;
       if (campo === "saldo_banco") valorBanco = novoValor; else valorSistema = novoValor;
+      // o servidor espelha essas contas; sem isto a bola piscaria vermelha até recarregar
+      if (tipo === "bancario" && item.espelhar_sistema) valorSistema = valorBanco;
 
       if (tipo === "bancario") {
         url = "/api/saldos/bancarios";
