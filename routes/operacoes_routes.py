@@ -7020,6 +7020,7 @@ def consultar_perdas_sobras():
                         WHEN POSITION('S500' IN txt) > 0 THEN 'C4'
                         WHEN POSITION('ADIT' IN txt) > 0 THEN 'C2'
                         WHEN POSITION('ETAN' IN txt) > 0 THEN 'C3'
+                        WHEN POSITION('PODIUM' IN txt) > 0 THEN 'C6'
                         WHEN POSITION('GASOL' IN txt) > 0 THEN 'C1'
                         ELSE NULL
                     END AS cod_produto,
@@ -7046,6 +7047,7 @@ def consultar_perdas_sobras():
                         WHEN POSITION('S500' IN txt) > 0 THEN 'C4'
                         WHEN POSITION('ADIT' IN txt) > 0 THEN 'C2'
                         WHEN POSITION('ETAN' IN txt) > 0 THEN 'C3'
+                        WHEN POSITION('PODIUM' IN txt) > 0 THEN 'C6'
                         WHEN POSITION('GASOL' IN txt) > 0 THEN 'C1'
                         ELSE NULL
                     END

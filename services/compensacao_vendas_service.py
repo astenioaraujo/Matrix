@@ -64,6 +64,7 @@ def compensacoes_de_venda(cur, cod_empresa, data_ini, data_fim):
                        WHEN POSITION('S500' IN txt) > 0 THEN 'C4'
                        WHEN POSITION('ADIT' IN txt) > 0 THEN 'C2'
                        WHEN POSITION('ETAN' IN txt) > 0 THEN 'C3'
+                       WHEN POSITION('PODIUM' IN txt) > 0 THEN 'C6'
                        WHEN POSITION('GASOL' IN txt) > 0 THEN 'C1'
                    END AS cod_produto,
                    SUM(COALESCE(quantidade, 0)) AS total,
