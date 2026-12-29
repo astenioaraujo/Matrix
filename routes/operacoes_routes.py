@@ -8,6 +8,7 @@ from calendar import monthrange
 
 from db import get_connection
 from services.estoques_service import linhas_estoque
+from services.auditoria_medicoes_service import auditar_medicoes_do_dia
 from services.auditoria_descarregos_service import (
     agrupar_por_filial,
     comparar_descarregos,
@@ -278,7 +279,7 @@ def menu_operacoes():
             ),
             "pode_consultar_perdas_sobras": any(
                 usuario_tem_permissao(id_usuario, cod_empresa, "OPERACOES", opcao)
-                for opcao in ("CONSULTAR_PERDAS_SOBRAS", "AUDITAR_DESCARREGOS")
+                for opcao in ("CONSULTAR_PERDAS_SOBRAS", "AUDITAR_DESCARREGOS", "AUDITAR_MEDICOES")
             ),
             "pode_consultar_vendas": usuario_tem_permissao(
                 id_usuario, cod_empresa, "OPERACOES", "CONSULTAR_VENDAS"
@@ -6644,7 +6645,8 @@ def menu_perdas_sobras():
 
     pode_consultar = _pode_afericoes("CONSULTAR_PERDAS_SOBRAS")
     pode_auditar = _pode_afericoes("AUDITAR_DESCARREGOS")
-    if not (pode_consultar or pode_auditar):
+    pode_auditar_medicoes = _pode_afericoes("AUDITAR_MEDICOES")
+    if not (pode_consultar or pode_auditar or pode_auditar_medicoes):
         flash("Você não tem acesso a Perdas e Sobras.", "error")
         return redirect(url_for("operacoes.menu_operacoes"))
 
@@ -6652,6 +6654,7 @@ def menu_perdas_sobras():
         "menu_perdas_sobras.html",
         pode_consultar=pode_consultar,
         pode_auditar=pode_auditar,
+        pode_auditar_medicoes=pode_auditar_medicoes,
         cod_empresa=session.get("cod_empresa", ""),
         nome_empresa=session.get("nome_empresa", ""),
         url_voltar=url_for("operacoes.menu_operacoes"),
@@ -6802,6 +6805,86 @@ def auditar_descarregos():
         url_dia_antes=url_dias(-1),
         url_dia_depois=url_dias(1) if ate < ontem else None,
         url_filial=lambda f: url_com(cod_filial=f, exibicao="todos"),
+        url_voltar=url_for("operacoes.menu_perdas_sobras"),
+        texto_voltar="← Voltar",
+    )
+
+
+SITUACOES_MEDICAO = {
+    "ERRADA": "Errada",
+    "SUSPEITA": "Suspeita",
+    "DIFERENCA_REAL": "Certa, mas há diferença",
+    "SEM_CONFERENCIA": "Sem como conferir",
+    "NAO_MEDIDA": "Não medida",
+    "CERTA": "Certa",
+}
+
+
+# Diz, tanque a tanque, se a medição do dia está errada. As regras estão em
+# services/auditoria_medicoes_service.py. Nada gravado.
+@operacoes_bp.route("/perdas-sobras/auditar-medicoes")
+@permissao_obrigatoria(
+    "OPERACOES",
+    "AUDITAR_MEDICOES",
+    redirecionar_para="operacoes.menu_perdas_sobras",
+)
+def auditar_medicoes():
+    if "id_usuario" not in session or "cod_empresa" not in session:
+        return redirect(url_for("auth.index"))
+
+    cod_empresa = str(session["cod_empresa"]).strip()
+    superusuario = str(session.get("tipo_global") or "").strip().lower() == "superusuario"
+    hoje = hoje_br()
+    # Abre em ontem: a medição só é conferida depois que as vendas sobem.
+    try:
+        dia = date.fromisoformat(request.args.get("data") or "")
+    except ValueError:
+        dia = hoje - timedelta(days=1)
+    if not (2000 <= dia.year and dia <= hoje):
+        dia = hoje - timedelta(days=1)
+    # o formulário manda um "0" escondido antes do checkbox; vale o último
+    so_atencao = (request.args.getlist("so_atencao") or ["1"])[-1] == "1"
+
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cur.execute("SELECT cod_filial FROM filiais WHERE cod_empresa = %s AND ativo = TRUE", (cod_empresa,))
+        codigos = {int(f["cod_filial"]) for f in cur.fetchall()}
+        if not superusuario:
+            codigos &= {int(x) for x in usuario_filiais_ativas(session["id_usuario"], cod_empresa)}
+        linhas = auditar_medicoes_do_dia(cur, cod_empresa, sorted(codigos), dia)
+    finally:
+        cur.close()
+        conn.close()
+
+    contagem = {s: sum(l["situacao"] == s for l in linhas) for s in SITUACOES_MEDICAO}
+    total = len(linhas)
+    sem_vendas = sorted({(l["cod_filial"], l["nome_filial"]) for l in linhas if l["sem_vendas"]})
+    # a certa com explicação aponta venda, descarrego ou véspera a corrigir
+    if so_atencao:
+        linhas = [l for l in linhas if l["situacao"] != "CERTA" or l["explicacao"]]
+        # as filiais sem vendas já estão no aviso do topo
+        linhas = [l for l in linhas if not (l["sem_vendas"] and l["situacao"] == "SEM_CONFERENCIA")]
+    grupos = []
+    for l in linhas:
+        if not grupos or grupos[-1]["cod_filial"] != l["cod_filial"]:
+            grupos.append({"cod_filial": l["cod_filial"], "nome_filial": l["nome_filial"], "linhas": []})
+        grupos[-1]["linhas"].append(l)
+
+    def url_dia(d):
+        return url_for("operacoes.auditar_medicoes", data=d.isoformat(), so_atencao=1 if so_atencao else 0)
+
+    return render_template(
+        "auditar_medicoes.html",
+        cod_empresa=cod_empresa,
+        nome_empresa=session.get("nome_empresa", ""),
+        dia=dia, hoje=hoje, vespera=dia - timedelta(days=1),
+        dia_semana=("Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira",
+                    "Sexta-feira", "Sábado", "Domingo")[dia.weekday()],
+        so_atencao=so_atencao, grupos=grupos, sem_vendas=sem_vendas, contagem=contagem, total=total,
+        situacoes=SITUACOES_MEDICAO,
+        url_anterior=url_dia(dia - timedelta(days=1)),
+        url_seguinte=url_dia(dia + timedelta(days=1)) if dia < hoje else None,
         url_voltar=url_for("operacoes.menu_perdas_sobras"),
         texto_voltar="← Voltar",
     )

@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% include "components/nav.html" %}
+
+{% macro litros(v, sinal=False) %}{% if v is none %}—{% else %}{{ ('+' if sinal and v > 0 else '') ~ '{:,.2f}'.format(v).replace(',', 'X').replace('.', ',').replace('X', '.') }}{% endif %}{% endmacro %}
+
+<style>
+  .pagina-titulo { font-size: 34px; font-weight: 800; margin-bottom: 4px; }
+  .empresa { font-size: 16px; color: #555; margin-bottom: 18px; }
+  .filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+  .filtros input[type="date"] { padding: 8px 9px; border-radius: 6px; border: 1px solid #bbb; font-size: 14px; }
+  .filtros label { font-size: 14px; display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; }
+  .btn-mes-nav {
+    width: 38px; height: 38px; border-radius: 6px; background: #c8e6c9; color: #111;
+    font-weight: 800; font-size: 18px; display: inline-flex; align-items: center;
+    justify-content: center; text-decoration: none;
+  }
+  .btn-mes-nav:hover { background: #a5d6a7; }
+  .btn-mes-nav.off { opacity: .35; pointer-events: none; }
+  .flash { color: #9f2f2f; font-weight: 600; margin-bottom: 12px; }
+  .nota-tela { color: #555; font-size: 14px; margin-bottom: 14px; max-width: 900px; }
+  .resumo { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .selo { padding: 3px 10px; border-radius: 12px; font-size: 13px; font-weight: 700; white-space: nowrap; display: inline-block; }
+  .s-ERRADA { background: #b3261e; color: #fff; }
+  .s-SUSPEITA { background: #ffe08a; color: #5c4300; }
+  .s-DIFERENCA_REAL { background: #d6e4fb; color: #1b387a; }
+  .s-SEM_CONFERENCIA, .s-NAO_MEDIDA { background: #e4e7ea; color: #444; }
+  .s-CERTA { background: #d9f0dc; color: #1e6b34; }
+  .painel { display: inline-block; min-width: 100%; box-sizing: border-box; }
+  table.aud { border-collapse: collapse; font-size: 14px; margin-bottom: 26px; }
+  table.aud th, table.aud td { border: 1px solid #ddd; padding: 5px 10px; white-space: nowrap; }
+  table.aud th { background: #2f353b; color: #fff; text-align: center; }
+  table.aud td { background: #fff; }
+  table.aud td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  table.aud td.medida { font-weight: 700; }
+  table.aud tr.posto td { background: #e4e7ea; font-weight: 700; }
+  table.aud td.obs { white-space: normal; min-width: 340px; max-width: 520px; font-size: 13px; }
+  .aviso { background: #fff4d6; border: 1px solid #f0d58a; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 14px; max-width: 900px; }
+  .vazio { padding: 16px; background: #eef7ef; border-radius: 8px; display: inline-block; }
+</style>
+
+<div class="pagina-titulo">Auditar Medições</div>
+<div class="empresa"><strong>Empresa:</strong> {{ cod_empresa }} - {{ nome_empresa }}</div>
+
+{% for categoria, msg in get_flashed_messages(with_categories=true) %}<div class="flash">{{ msg }}</div>{% endfor %}
+
+<form method="get" class="filtros" id="filtros">
+  <a class="btn-mes-nav" href="{{ url_anterior }}" title="Dia anterior">←</a>
+  <input type="date" name="data" value="{{ dia.isoformat() }}" max="{{ hoje.isoformat() }}" onchange="filtrarData()">
+  <a class="btn-mes-nav {{ '' if url_seguinte else 'off' }}" href="{{ url_seguinte or '#' }}" title="Dia seguinte">→</a>
+  <strong>{{ dia_semana }}</strong>
+  <input type="hidden" name="so_atencao" value="0">
+  <label><input type="checkbox" name="so_atencao" value="1" {{ 'checked' if so_atencao }} onchange="this.form.submit()"> Só o que pede atenção</label>
+</form>
+<script>
+  // Digitando o ano o campo passa por 0002, 0020…: só filtra com data inteira.
+  function filtrarData() {
+    const f = document.getElementById("filtros"), a = parseInt(f.data.value.slice(0, 4), 10);
+    if (a >= 2000 && a <= 2100) f.submit();
+  }
+</script>
+
+<div class="resumo">
+  {% for s, nome in situacoes.items() if contagem[s] %}<span class="selo s-{{ s }}">{{ nome }}: {{ contagem[s] }}</span>{% endfor %}
+</div>
+
+<div class="nota-tela">
+  Litros. Esperado = medição de {{ vespera.strftime('%d/%m') }} + descarrego − venda daquele dia.
+  A medição só é dada como errada com prova, em geral a medição do dia seguinte; sem ela, fica suspeita.
+</div>
+
+{% if sem_vendas %}
+<div class="aviso">As vendas de {{ vespera.strftime('%d/%m') }} ainda não subiram, e sem elas a medição não é conferida:
+  {% for cod, nome in sem_vendas %}{{ cod }} - {{ nome }}{{ ', ' if not loop.last }}{% endfor %}.</div>
+{% endif %}
+
+{% if not grupos %}
+  <div class="vazio">{% if total %}Nenhuma medição{{ " conferida" if sem_vendas }} pede atenção neste dia.{% else %}Nenhum tanque para auditar.{% endif %}</div>
+{% else %}
+<div class="painel">
+<table class="aud">
+  <thead><tr>
+    <th>Produto</th><th>Situação</th><th>Medição</th><th>Esperado</th><th>Diferença</th><th>Por quê</th>
+    <th>Medição {{ vespera.strftime('%d/%m') }}</th><th>Descarrego</th><th>Venda</th>
+    <th title="Diferença aceita neste tanque: 4 vezes a oscilação comum dele, entre 200 e 500 L">Limite</th>
+  </tr></thead>
+  <tbody>
+  {% for g in grupos %}
+    <tr class="posto"><td colspan="10">{{ g.cod_filial }} - {{ g.nome_filial }}</td></tr>
+    {% for l in g.linhas %}{% set c = l.conta %}
+    <tr>
+      <td>{{ l.produto }}</td>
+      <td><span class="selo s-{{ l.situacao }}">{{ situacoes[l.situacao] }}</span></td>
+      <td class="n medida">{{ litros(l.medida) }}</td>
+      <td class="n">{{ litros(c.esperado if c else none) }}</td>
+      <td class="n">{{ litros(c.diferenca if c else none, True) }}</td>
+      <td class="obs">{{ l.explicacao }}</td>
+      <td class="n">{{ litros(c.anterior if c else none) }}</td>
+      <td class="n">{{ litros(c.descarrego if c else none) }}</td>
+      <td class="n">{{ litros(c.venda if c else none) }}</td>
+      <td class="n">{{ litros(l.limite) }}</td>
+    </tr>
+    {% endfor %}
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+
+{% endblock %}
