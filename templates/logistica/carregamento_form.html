@@ -30,7 +30,7 @@
   .grade .cnpj { color: #444; white-space: nowrap; font-size: 13px; }
   .grade .total-linha { font-weight: 700; white-space: nowrap; }
   .grade .origem-preco { font-size: 11px; color: #777; display: block; text-align: right; }
-  .grade input.preco-dia { background: #f3f6f9; border-color: #e1e6eb; color: #222; cursor: default; }
+  .grade input.preco-manual { background: #fff8e1; border-color: #e0a800; font-weight: 700; }
   .grade .origem-preco.sem-preco { color: #c62828; font-weight: 700; }
   .grade tfoot td { font-weight: 800; background: #fff8c5; }
   .btn-rem { border: none; background: none; color: #b00020; font-size: 20px; cursor: pointer; }
@@ -301,7 +301,7 @@
       <div class="campo">
         <label>Data do pedido</label>
         <div class="data-nav">{% if not travado %}<button type="button" class="btn-mes-nav" title="Dia anterior" onclick="andarData('data_pedido', -1)">←</button>{% endif %}<input type="date" name="data_pedido" id="data_pedido" value="{{ data_pedido }}" required>{% if not travado %}<button type="button" class="btn-mes-nav" title="Dia seguinte" onclick="andarData('data_pedido', 1)">→</button>{% endif %}</div>
-        <div class="dica">O valor unitário é o preço de compra deste dia</div>
+        <div class="dica">O valor unitário vem do preço de compra deste dia — pode alterar na linha</div>
       </div>
       <div class="campo">
         <label>Data do carregamento</label>
@@ -574,7 +574,7 @@ function novaLinha(item) {
     <td class="cnpj"></td>
     <td><select name="item_produto">${opcoes(PRODUTOS, item.cod_produto, p => p.nome)}</select></td>
     <td class="num"><input name="item_quantidade" inputmode="numeric" value="${item.quantidade ? fmt(item.quantidade, 0) : ""}"></td>
-    <td class="num"><input name="item_preco" readonly tabindex="-1" class="preco-dia" title="Preço de compra do dia do pedido (Informar Preço de Compra)">
+    <td class="num"><input name="item_preco" inputmode="decimal" autocomplete="off" title="Vem do preço de compra do dia do pedido e pode ser alterado. Apague para voltar ao preço da tabela.">
         <span class="origem-preco"></span></td>
     <td class="num total-linha"></td>
     <td><input name="item_codigo" value="${esc(item.codigo || "")}" style="text-transform:uppercase" placeholder="E99-16"></td>
@@ -591,7 +591,20 @@ function novaLinha(item) {
   if (inCodigo.value && inCodigo.value === codigoCadastrado(selPosto.value)) inCodigo.dataset.auto = inCodigo.value;
   inCodigo.addEventListener("input", () => { inCodigo.dataset.auto = ""; });
   selPosto.addEventListener("change", () => { sugerirCodigo(tr); recalcular(); });
-  selProduto.addEventListener("change", () => { sugerirPreco(tr); recalcular(); });
+  // outro produto: o valor digitado era do anterior, volta ao preço da tabela
+  selProduto.addEventListener("change", () => { inPreco.dataset.manual = ""; sugerirPreco(tr); recalcular(); });
+  inPreco.addEventListener("input", () => {
+    inPreco.value = inPreco.value.replace(/[^\d.,]/g, "");
+    inPreco.dataset.manual = "1";
+    marcarPreco(tr);
+    recalcular();
+  });
+  inPreco.addEventListener("change", () => {
+    if (precoManual(tr)) inPreco.value = fmtPreco(paraNumero(inPreco.value));
+    else { inPreco.dataset.manual = ""; sugerirPreco(tr); }   // vazio, zero ou igual à tabela
+    marcarPreco(tr);
+    recalcular();
+  });
   inQtd.addEventListener("input", () => {
     inQtd.value = inQtd.value.replace(/\D/g, "").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
     recalcular();
@@ -603,8 +616,12 @@ function novaLinha(item) {
   if (TRAVADO || !document.getElementById("id_fornecedor").value)
     tr.querySelectorAll("input, select, button").forEach(el => { el.disabled = true; });
 
-  // aberto: o preço é sempre o do dia do pedido; fechado: o que foi gravado ao fechar
-  if (FECHADO) inPreco.value = item.preco_unitario ? fmtPreco(item.preco_unitario) : "";
+  // aberto: o preço digitado à mão ou o do dia do pedido; fechado: o que foi gravado
+  if (item.preco_manual) inPreco.dataset.manual = "1";
+  if (FECHADO || item.preco_manual) {
+    inPreco.value = item.preco_unitario ? fmtPreco(item.preco_unitario) : "";
+    marcarPreco(tr);
+  }
   else sugerirPreco(tr);
   if (!item.codigo) sugerirCodigo(tr);
   recalcular();
@@ -670,7 +687,7 @@ function validarCarga() {
     const qtd = paraNumero(q(CAMPO_LINHA.quantidade).replace(/\./g, ""));
     if (!(qtd > 0)) erro(`Linha ${n}: informe a quantidade.`, n, "quantidade");
     const produto = q(CAMPO_LINHA.produto);
-    if (produto && !PRECOS[produto]) erro(`Linha ${n}: não há preço de compra de ${nomeProduto(produto)} em ${dataBR(val("data_pedido"))} — informe em Carregamentos → Informar Preço de Compra.`, n, "preco");
+    if (produto && !PRECOS[produto] && !precoManual(tr)) erro(`Linha ${n}: não há preço de compra de ${nomeProduto(produto)} em ${dataBR(val("data_pedido"))} — digite o valor unitário ou informe em Carregamentos → Informar Preço de Compra.`, n, "preco");
     if (dist && posto) {
       const cadastrado = codigoCadastrado(posto);
       const codigo = q(CAMPO_LINHA.codigo).toUpperCase();
@@ -702,16 +719,35 @@ function mostrarErros(erros) {
   caixa.style.display = "";
 }
 
-// O valor unitário é obrigatoriamente o preço de compra do DIA do pedido
-// (Informar Preço de Compra). Não se digita nem se herda de dia anterior.
+// O valor unitário nasce do preço de compra do DIA do pedido (Informar Preço de
+// Compra; não herda de dia anterior) e pode ser alterado na linha. O digitado à
+// mão não é trocado pela tabela; apagar o campo volta ao preço dela.
 function sugerirPreco(tr) {
-  const cod = tr.querySelector('[name="item_produto"]').value;
   const inPreco = tr.querySelector('[name="item_preco"]');
+  if (!inPreco.dataset.manual) {
+    const p = PRECOS[tr.querySelector('[name="item_produto"]').value];
+    inPreco.value = p ? fmtPreco(p.preco) : "";
+  }
+  marcarPreco(tr);
+}
+
+// Valor > 0 digitado e diferente do da tabela
+function precoManual(tr) {
+  const inPreco = tr.querySelector('[name="item_preco"]');
+  const n = Number(paraNumero(inPreco.value).toFixed(4));
+  const p = PRECOS[tr.querySelector('[name="item_produto"]').value];
+  return !!inPreco.dataset.manual && n > 0 && !(p && p.preco === n);
+}
+
+function marcarPreco(tr) {
+  const cod = tr.querySelector('[name="item_produto"]').value;
   const origem = tr.querySelector(".origem-preco");
   const p = PRECOS[cod];
-  inPreco.value = p ? fmtPreco(p.preco) : "";
-  origem.textContent = cod && !p ? "sem preço no dia" : "";
-  origem.classList.toggle("sem-preco", !!(cod && !p));
+  const manual = precoManual(tr);
+  tr.querySelector('[name="item_preco"]').classList.toggle("preco-manual", manual);
+  origem.textContent = manual ? (p ? "alterado · tabela " + fmtPreco(p.preco) : "digitado")
+                              : (cod && !p ? "sem preço no dia" : "");
+  origem.classList.toggle("sem-preco", !!(cod && !p && !manual));
 }
 
 function recalcular() {
@@ -975,6 +1011,8 @@ function estadoDaTela() {
     cod_filial: tr.querySelector('[name="item_filial"]').value,
     cod_produto: tr.querySelector('[name="item_produto"]').value,
     quantidade: tr.querySelector('[name="item_quantidade"]').value.replace(/\./g, ""),
+    preco_manual: precoManual(tr),
+    preco_unitario: paraNumero(tr.querySelector('[name="item_preco"]').value).toFixed(4),
     codigo: tr.querySelector('[name="item_codigo"]').value.toUpperCase(),
   }));
   return dados;

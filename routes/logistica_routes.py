@@ -984,7 +984,7 @@ def _itens_do_carregamento(cur, id_carregamento):
     """Linhas gravadas, na ordem da tela. Carregamento aberto pode ter linha
     incompleta (campos nulos): ela é guardada para não se perder."""
     cur.execute("""
-        SELECT cod_filial, cod_produto, quantidade, preco_unitario, codigo
+        SELECT cod_filial, cod_produto, quantidade, preco_unitario, preco_manual, codigo
         FROM logistica_carregamentos_itens
         WHERE id_carregamento = %s
         ORDER BY ordem, id_carregamento_item
@@ -995,6 +995,7 @@ def _itens_do_carregamento(cur, id_carregamento):
             "cod_produto": str(r["cod_produto"] or "").strip(),
             "quantidade": float(r["quantidade"]) if r["quantidade"] is not None else None,
             "preco_unitario": float(r["preco_unitario"]) if r["preco_unitario"] is not None else None,
+            "preco_manual": r["preco_manual"],
             "codigo": r["codigo"] or "",
         }
         for r in cur.fetchall()
@@ -1159,6 +1160,16 @@ MAX_LINHAS_CARREGAMENTO = 200
 TIPOS_FRETE = ("FOB", "CIF")
 
 
+def _preco_digitado(it):
+    """Valor unitário alterado à mão na linha, ou None para seguir a tabela."""
+    if it.get("preco_manual") is not True:
+        return None
+    preco = _decimal_br(str(it.get("preco_unitario") or ""))
+    if preco is None or not preco.is_finite() or not 0 < preco < 10 ** 6:
+        return None
+    return preco.quantize(Decimal("0.0001")) or None
+
+
 def _ler_estado(dados):
     """Estado da tela (JSON) → cabeçalho e linhas normalizados. Linha
     incompleta fica com os campos nulos: carregamento aberto aceita."""
@@ -1179,6 +1190,7 @@ def _ler_estado(dados):
         if not any(str(it.get(c) or "").strip() for c in ("cod_filial", "cod_produto", "codigo")) and not qtd:
             continue  # linha em branco na tela não é linha do carregamento
         itens.append({
+            "preco_manual": _preco_digitado(it),
             "cod_filial": _inteiro(str(it.get("cod_filial") or "")),
             "cod_produto": str(it.get("cod_produto") or "").strip()[:20] or None,
             "quantidade": qtd if qtd else None,
@@ -1190,8 +1202,8 @@ def _ler_estado(dados):
 def _gravar_carregamento(cur, cod_empresa, id_carregamento, cab, itens):
     """Grava cabeçalho e reescreve a composição. Sem validação de negócio (é o
     salvamento da digitação); só filtra o que não é da empresa, para não
-    quebrar em FK. O preço de cada linha é o do dia do pedido (nulo se não
-    houver). Devolve (id_carregamento, numero)."""
+    quebrar em FK. O preço de cada linha é o digitado (preco_manual) ou, sem ele,
+    o do dia do pedido (nulo se não houver). Devolve (id_carregamento, numero)."""
     cur.execute("SELECT cod_filial FROM filiais WHERE cod_empresa = %s", (cod_empresa,))
     postos_validos = {r["cod_filial"] for r in cur.fetchall()}
     cur.execute("SELECT cod_produto FROM combustiveis WHERE cod_empresa = %s", (cod_empresa,))
@@ -1245,14 +1257,15 @@ def _gravar_carregamento(cur, cod_empresa, id_carregamento, cab, itens):
     for n, it in enumerate(itens, start=1):
         cod_filial = it["cod_filial"] if it["cod_filial"] in postos_validos else None
         produto = it["cod_produto"] if it["cod_produto"] in produtos_validos else None
-        preco = precos.get(produto, {}).get("preco") if produto else None
+        manual = it["preco_manual"] if produto else None
+        preco = manual or (precos.get(produto, {}).get("preco") if produto else None)
         cur.execute("""
             INSERT INTO logistica_carregamentos_itens (
                 cod_empresa, id_carregamento, cod_filial, cod_produto,
-                quantidade, preco_unitario, codigo, ordem
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                quantidade, preco_unitario, preco_manual, codigo, ordem
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (cod_empresa, id_carregamento, cod_filial, produto,
-              it["quantidade"], preco, it["codigo"], n * 10))
+              it["quantidade"], preco, manual is not None, it["codigo"], n * 10))
     return id_carregamento, numero
 
 
@@ -1339,10 +1352,11 @@ def _validar_fechamento(cur, cod_empresa, cab, itens):
             erro(f"Linha {n}: escolha o produto.", n, "produto")
         if not it["quantidade"] or it["quantidade"] <= 0:
             erro(f"Linha {n}: informe a quantidade.", n, "quantidade")
-        if produto in nomes_produtos and data_pedido and produto not in precos_dia:
+        if produto in nomes_produtos and data_pedido and produto not in precos_dia \
+                and not it["preco_manual"]:
             erro(f"Linha {n}: não há preço de compra de {nomes_produtos[produto]} "
-                 f"em {data_pedido.strftime('%d/%m/%Y')} — informe em Carregamentos → "
-                 "Informar Preço de Compra.", n, "preco")
+                 f"em {data_pedido.strftime('%d/%m/%Y')} — digite o valor unitário ou informe em "
+                 "Carregamentos → Informar Preço de Compra.", n, "preco")
         if cab.get("id_fornecedor") and cod_filial in postos_validos:
             cadastrado = codigos_dist.get(str(cod_filial))
             if not cadastrado:
@@ -1358,7 +1372,7 @@ def _validar_fechamento(cur, cod_empresa, cab, itens):
 def fechar_carregamento(id_carregamento):
     """Confere o que está GRAVADO (a tela descarrega o salvamento automático
     antes de pedir). Com erro, volta à tela com tudo marcado; sem erro, grava o
-    preço do dia em cada linha e fecha."""
+    preço do dia em cada linha sem valor digitado à mão e fecha."""
     cod_empresa = _empresa()
     conn = get_connection()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -1377,13 +1391,14 @@ def fechar_carregamento(id_carregamento):
             return redirect(url_for("logistica.carregamento_form", id_carregamento=id_carregamento))
 
         cur.execute("""
-            SELECT id_carregamento_item, cod_filial, cod_produto, quantidade, codigo
+            SELECT id_carregamento_item, cod_filial, cod_produto, quantidade, codigo, preco_manual
             FROM logistica_carregamentos_itens
             WHERE id_carregamento = %s ORDER BY ordem, id_carregamento_item
         """, (id_carregamento,))
         linhas = cur.fetchall()
         itens = [{"cod_filial": r["cod_filial"], "cod_produto": str(r["cod_produto"] or "").strip(),
-                  "quantidade": r["quantidade"], "codigo": r["codigo"]} for r in linhas]
+                  "quantidade": r["quantidade"], "codigo": r["codigo"],
+                  "preco_manual": r["preco_manual"]} for r in linhas]
 
         erros = _validar_fechamento(cur, cod_empresa, cab, itens)
         if erros:
@@ -1392,6 +1407,8 @@ def fechar_carregamento(id_carregamento):
             antes = fotografar(cur, [id_carregamento])
             precos = _precos_na_data(cur, cod_empresa, cab["data_pedido"])
             for r, it in zip(linhas, itens):
+                if it["preco_manual"]:
+                    continue        # valor alterado à mão: fica como foi digitado
                 cur.execute("""UPDATE logistica_carregamentos_itens
                                SET preco_unitario = %s, atualizado_em = NOW()
                                WHERE id_carregamento_item = %s""",
