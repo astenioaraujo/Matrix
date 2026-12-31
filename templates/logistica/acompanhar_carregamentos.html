@@ -116,6 +116,48 @@
 </style>
 
 {% set pagar = modo == 'pagar' %}
+{% if not pagar %}
+<style>
+  /* só em Acompanhar: motorista 20% mais estreito (209px nas outras listas) */
+  th.col-mot, .mot-nome { width: 167px; }
+  .col-postos { text-align: center; }
+  th.col-transp, td.col-transp { width: 1%; padding-left: 6px; padding-right: 6px; font-size: 13px; }
+  .transp-nome { display: block; max-width: 100px; overflow: hidden; text-overflow: ellipsis; }
+  .datas-ped { line-height: 1.5; }
+  th.col-placas, td.col-placas { width: 1%; padding-left: 6px; padding-right: 6px; }
+  td.col-placas { font-size: 13px; line-height: 1.5; }
+  th.col-qrtxt, td.col-qrtxt { width: 1%; text-align: center; }
+  .col-qrtxt .linha-baixo { display: block; color: #1565c0; }
+  .col-qrtxt .qr-conta { display: block; line-height: 1.6; }
+  .col-placas .cavalo { display: block; color: #1565c0; }
+  .datas-ped .carreg { display: block; color: #1565c0; }
+  th .carreg { display: block; color: #1565c0; }
+  /* descarregos lançados em Operações */
+  .desc { position: relative; display: block; width: 175px; }
+  .desc .conta { font-weight: 800; color: #9f2f2f; }
+  .desc .conta.parcial { color: #b26a00; }
+  .desc .conta.parcial .feitos { color: #1e6b34; }   /* já tem descarrego, mesmo com 0 posto completo */
+  .desc .conta.completo { color: #1e6b34; }
+  .desc .faltam { display: block; white-space: normal; font-size: 11px; color: #9f2f2f; margin-top: 2px; }
+  .desc-pop { display: none; position: absolute; right: 0; top: 100%; z-index: 600; margin-top: 4px; background: #fff;
+              border: 1px solid #c9b3d6; border-radius: 10px; padding: 8px 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+  .desc:hover .desc-pop { display: block; }
+  /* clique: a mesma tabela, numa janela no centro da tela */
+  .desc-janela { width: auto; }
+  .desc-janela .desc-pop { display: block; position: static; margin: 0; padding: 0; border: 0; box-shadow: none; }
+  .desc-janela .desc-pop .tit { font-size: 17px; margin-bottom: 12px; }
+  .desc-janela .desc-pop table { font-size: 14px; }
+  .desc-janela .fechar { display: block; margin: 16px 0 0 auto; padding: 7px 16px; border-radius: 8px;
+                         border: 1px solid #bbb; background: #fff; cursor: pointer; font-weight: 700; }
+  .desc-pop .tit { display: block; font-weight: 800; color: #4a148c; font-size: 12px; margin-bottom: 6px; }
+  .desc-pop table { min-width: 0; font-size: 12px; }
+  .desc-pop th, .desc-pop td, tbody tr:hover .desc-pop td { border: 1px solid #e3e3e3; padding: 4px 8px; background: #fff; }
+  .desc-pop th { background: #f3e9f8; }
+  .desc-pop .FEITO { color: #1e6b34; font-weight: 700; }
+  .desc-pop .PARCIAL { color: #b26a00; font-weight: 700; }
+  .desc-pop .FALTA, .desc-pop .SEM_COMPRA { color: #9f2f2f; font-weight: 700; }
+</style>
+{% endif %}
 <div class="pagina-titulo">{{ 'Pagar Carregamentos' if pagar else 'Acompanhar Carregamentos' }}</div>
 <div class="empresa"><strong>Empresa:</strong> {{ nome_empresa }}</div>
 
@@ -218,18 +260,28 @@
         <th>Nº</th>
         <th class="col-sit" title="Situação: 🔒 fechado · vazio = aberto">🔒</th>
         <th class="col-est">Estágio</th>
+        {% if pagar %}
         <th title="Postos com a imagem do QR Code / postos do carregamento">QR Code</th>
         <th title="Postos com o texto copia e cola / postos do carregamento">Texto</th>
+        {% else %}
+        <th class="col-qrtxt" title="Postos com a imagem do QR Code (em cima) e com o texto copia e cola (embaixo) / postos do carregamento">QR Code<span class="linha-baixo">Texto</span></th>
+        {% endif %}
         <th title="Postos com comprovante de pagamento / postos do carregamento — cole abrindo o carregamento">Comprovantes</th>
+        {% if pagar %}
         <th class="col-dtped">Data Pedido</th>
         <th>Carregamento</th>
+        {% else %}
+        <th class="col-dtped" title="Em cima, a data do pedido; embaixo, a do carregamento">Pedido<span class="carreg">Carregamento</span></th>
+        {% endif %}
         <th>Distribuidora</th>
         <th class="col-mot">Motorista</th>
-        <th>Carreta / Cavalo</th>
-        <th class="num">Postos</th>
+        {% if pagar %}<th>Carreta / Cavalo</th>
+        {% else %}<th class="col-placas" title="Em cima, a carreta; embaixo, o cavalo">Carreta<span class="cavalo">Cavalo</span></th>{% endif %}
+        <th class="{{ 'num' if pagar else 'col-postos' }}">Postos</th>
         <th class="num">Volume (L)</th>
         <th class="num">Valor (R$)</th>
-        <th>Transportadora</th>
+        <th class="col-transp">Transportadora</th>
+        {% if not pagar %}<th title="Postos com o pedido todo descarregado em Operações / postos do carregamento">Descarregos</th>{% endif %}
       </tr>
     </thead>
     <tbody>
@@ -246,41 +298,89 @@
           <select class="estagio e{{ c.estagio }}" data-id="{{ c.id_carregamento }}" data-numero="{{ c.numero }}"
                   data-atual="{{ c.estagio }}"
                   {% if c.situacao != 'FECHADO' %}disabled title="Aberto: só muda de estágio depois de fechado"
-                  {% elif c.estagio_travado %}disabled title="Finalizado em {{ c.estagio_travado }}: o estágio só se altera no mesmo dia da finalização"{% endif %}>
-            {% for n, nome in estagios %}<option value="{{ n }}" {% if n == c.estagio %}selected{% endif %}>{{ pos_estagio(n) }} · {{ nome }}</option>{% endfor %}
+                  {% elif c.estagio_travado %}disabled title="Finalizado em {{ c.estagio_travado }}: o estágio só se altera no mesmo dia da finalização"
+                  {% elif c.permitidos and c.permitidos | length == 1 %}disabled title="Já tem descarrego: passa a Entregue sozinho quando todos os postos descarregarem"{% endif %}>
+            {% for n, nome in estagios %}<option value="{{ n }}" {% if n == c.estagio %}selected{% elif c.permitidos and n not in c.permitidos %}disabled{% endif %}>{{ pos_estagio(n) }} · {{ nome }}</option>{% endfor %}
           </select>
+          {% if c.permitidos and c.estagio != 7 %}<span class="trava">🔒 travado: já tem descarrego</span>{% endif %}
           {% endif %}
           {% endcall %}
         </td>
-        {% for qtd, oque in [(c.qtd_qr_img, 'a imagem do QR Code'), (c.qtd_qr_txt, 'o texto copia e cola')] %}
+        {% set qr_partes = [(c.qtd_qr_img, 'a imagem do QR Code'), (c.qtd_qr_txt, 'o texto copia e cola')] %}
+        {% if not pagar %}
+        <td class="col-qr col-qrtxt">
+          {% for qtd, oque in qr_partes %}<span class="qr-conta {% if c.qtd_postos and qtd >= c.qtd_postos %}completo{% elif qtd %}parcial{% endif %}" title="Postos com {{ oque }} / postos do carregamento — anexe abrindo o carregamento">{{ qtd }}/{{ c.qtd_postos }}</span>{% endfor %}
+        </td>
+        {% else %}
+        {% for qtd, oque in qr_partes %}
         <td class="col-qr" title="Postos com {{ oque }} / postos do carregamento — anexe abrindo o carregamento">
           <span class="qr-conta {% if c.qtd_postos and qtd >= c.qtd_postos %}completo{% elif qtd %}parcial{% endif %}">{{ qtd }}/{{ c.qtd_postos }}</span>
         </td>
         {% endfor %}
+        {% endif %}
         {% set falta_comp = c.qtd_postos - c.qtd_comp %}
         <td class="col-qr" title="{% if falta_comp > 0 %}Falta{{ 'm' if falta_comp > 1 }} {{ falta_comp }} comprovante{{ 's' if falta_comp > 1 }}{% else %}Todos os comprovantes anexados{% endif %} — cole abrindo o carregamento">
           <span class="qr-conta {% if c.qtd_postos and c.qtd_comp >= c.qtd_postos %}completo{% elif c.qtd_comp %}parcial{% endif %}">{{ c.qtd_comp }}/{{ c.qtd_postos }}</span>
           {% if c.pago %}<span class="pago-tag">{{ 'pago s/ comprovante' if c.pago_forcado and c.qtd_comp < c.qtd_postos else 'pago' }}</span>
           {% elif c.qtd_postos %}<span class="falta-tag">falta{{ 'm' if falta_comp > 1 }} {{ falta_comp }}</span>{% endif %}
         </td>
+        {% set dt_carreg = c.data_carregamento.strftime('%d/%m/%Y') if c.data_carregamento else '—' %}
+        {% if pagar %}
         <td>{{ c.data_pedido.strftime('%d/%m/%Y') }}</td>
-        <td>{{ c.data_carregamento.strftime('%d/%m/%Y') if c.data_carregamento else '—' }}</td>
+        <td>{{ dt_carreg }}</td>
+        {% else %}
+        <td class="datas-ped"><span title="Data do pedido">{{ c.data_pedido.strftime('%d/%m/%Y') }}</span><span class="carreg" title="Data do carregamento">{{ dt_carreg }}</span></td>
+        {% endif %}
         <td>{{ c.distribuidora or '—' }}</td>
         <td><span class="mot-nome" title="{{ c.motorista or '' }}">{{ c.motorista or '—' }}</span></td>
+        {% if pagar %}
         <td>{{ c.placa_carreta or '—' }} / {{ c.placa_cavalo or '—' }}</td>
-        <td class="num">{{ c.qtd_postos }}</td>
+        {% else %}
+        <td class="col-placas"><span title="Carreta">{{ c.placa_carreta or '—' }}</span><span class="cavalo" title="Cavalo">{{ c.placa_cavalo or '—' }}</span></td>
+        {% endif %}
+        <td class="{{ 'num' if pagar else 'col-postos' }}">{{ c.qtd_postos }}</td>
         <td class="num">{{ '{:,.0f}'.format(c.volume).replace(',', '.') }}</td>
         <td class="num">{{ c.valor | br }}</td>
-        <td title="{{ c.transportadora_nome or '' }}">{{ c.transportadora or '' }}</td>
+        <td class="col-transp" title="{{ c.transportadora_nome or '' }}"><span class="transp-nome">{{ c.transportadora or '' }}</span></td>
+        {% if not pagar %}
+        <td class="col-desc" onclick="event.stopPropagation(); abrirDescarregos(this)">
+          {% if c.desc %}
+          {% set d = c.desc %}
+          <span class="desc">
+            <span class="conta {% if not d.faltam %}completo{% elif d.itens | selectattr('descarregado') | list %}parcial{% endif %}">{{ '✔ ' if not d.faltam }}<span class="feitos">{{ d.feitos }}</span>/{{ d.postos }} descarregado{{ 's' if d.postos > 1 }}</span>
+            {% if d.faltam %}<span class="faltam">Falta{{ 'm' if d.faltam | length > 1 }}: {% for f in d.faltam %}{{ f.filial }}{{ ' (parcial)' if f.parcial }}{{ ', ' if not loop.last }}{% endfor %}</span>{% endif %}
+            <span class="desc-pop">
+              <span class="tit">Carregamento nº {{ c.numero }} — descarregos lançados em Operações</span>
+              <table>
+                <thead><tr><th>Posto</th><th>Produto</th><th class="num">Pedido (L)</th><th class="num">Descarregado (L)</th><th>Situação</th></tr></thead>
+                <tbody>
+                  {% for i in d.itens %}
+                  <tr>
+                    <td>{{ i.filial }}</td><td>{{ i.produto }}</td>
+                    <td class="num">{{ '{:,.0f}'.format(i.qtd).replace(',', '.') }}</td>
+                    <td class="num">{{ '{:,.0f}'.format(i.descarregado).replace(',', '.') }}</td>
+                    <td class="{{ i.situacao }}">{{ {'FEITO': '✔ Descarregado', 'PARCIAL': 'Parcial', 'FALTA': 'Falta descarregar', 'SEM_COMPRA': 'Sem compra em Operações'}[i.situacao] }}
+                      {%- for dt in i.datas %}{{ ' em ' if loop.first else ', ' }}{{ dt.strftime('%d/%m') }}{% endfor %}
+                      {%- if i.outros_locais %} · em {{ i.outros_locais | join(', ') }}{% endif %}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </span>
+          </span>
+          {% else %}—{% endif %}
+        </td>
+        {% endif %}
       </tr>
       {% endfor %}
     </tbody>
     <tfoot>
       <tr>
-        <td colspan="12">TOTAL ({{ carregamentos|length }} carregamento{{ 's' if carregamentos|length > 1 }})</td>
+        <td colspan="{{ 12 if pagar else 10 }}">TOTAL ({{ carregamentos|length }} carregamento{{ 's' if carregamentos|length > 1 }})</td>
         <td class="num">{{ '{:,.0f}'.format(total_volume).replace(',', '.') }}</td>
         <td class="num">{{ total_valor | br }}</td>
         <td></td>
+        {% if not pagar %}<td></td>{% endif %}
       </tr>
     </tfoot>
   </table>
@@ -323,7 +423,30 @@
 {% endif %}
 
 {% if not pagar %}
+<div class="qr-fundo" id="desc-fundo">
+  <div class="qr-janela desc-janela" role="dialog" aria-modal="true" aria-label="Descarregos do carregamento">
+    <div id="desc-conteudo"></div>
+    <button type="button" class="fechar" id="desc-fechar">Fechar</button>
+  </div>
+</div>
 <script>
+// Clicar em Descarregos mostra a tabela no centro, sem abrir o carregamento.
+// Fecha no botão, no Esc ou clicando fora.
+function abrirDescarregos(celula) {
+  const tabela = celula.querySelector(".desc-pop");
+  if (!tabela) return;
+  document.getElementById("desc-conteudo").replaceChildren(tabela.cloneNode(true));
+  document.getElementById("desc-fundo").classList.add("aberto");
+  document.getElementById("desc-fechar").focus();
+}
+(function () {
+  const fundo = document.getElementById("desc-fundo");
+  const fechar = () => fundo.classList.remove("aberto");
+  document.getElementById("desc-fechar").addEventListener("click", fechar);
+  fundo.addEventListener("click", ev => { if (ev.target === fundo) fechar(); });
+  document.addEventListener("keydown", ev => { if (ev.key === "Escape") fechar(); });
+})();
+
 // nova linha na tabela do mouse, marcada como a última
 function acrescentarHistorico(id, d) {
   const corpo = document.querySelector("#pop-" + id + " tbody");

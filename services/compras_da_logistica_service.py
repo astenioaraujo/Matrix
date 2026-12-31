@@ -234,6 +234,65 @@ def situacao_dos_envios(cur, cod_empresa, ids):
     return envios, alterados
 
 
+def descarregos_dos_carregamentos(cur, cod_empresa, dias):
+    """{id_carregamento: {"itens", "postos", "feitos", "faltam"}} dos fechados com pedido nesses dias.
+
+    Cada item do pedido casa com a sua compra em Operações pela mesma regra da
+    conferência (`_conferir`), e a compra diz o que já foi descarregado. O posto
+    só conta como feito com todos os produtos dele descarregados. Só leitura.
+    """
+    if not dias:
+        return {}
+    pedidos, compras, _ = _ler(cur, cod_empresa, dias)
+    ids = [c["id_compra"] for c in compras if c["descarregado"]]
+    descargas = {}
+    if ids:
+        cur.execute("""
+            SELECT d.id_compra, d.data_descarrego AS data, d.cod_filial_descarga AS cod_filial,
+                   CASE WHEN d.id_venda_extra IS NOT NULL THEN 'Venda extra'
+                        ELSE COALESCE(fi.nome_filial, cg.nome) END AS local
+            FROM descarregos_combustiveis d
+            LEFT JOIN filiais fi ON fi.cod_empresa = d.cod_empresa AND fi.cod_filial = d.cod_filial_descarga
+            LEFT JOIN operacoes_coligadas cg ON cg.id_coligada = d.id_coligada
+            WHERE d.cod_empresa = %s AND d.id_compra = ANY(%s)
+            ORDER BY d.data_descarrego, d.id_descarrego
+        """, (cod_empresa, ids))
+        for d in cur.fetchall():
+            descargas.setdefault(d["id_compra"], []).append(d)
+
+    compra_do_item = {}
+    for dia in dias:
+        for l in _conferir([p for p in pedidos if p["dia"] == dia], [c for c in compras if c["dia_tela"] == dia]):
+            if l["pedido"] and l["compra"]:
+                compra_do_item[id(l["pedido"])] = l["compra"]
+
+    resultado = {}
+    for p in pedidos:
+        c = compra_do_item.get(id(p))
+        if c is None:
+            situacao = "SEM_COMPRA"
+        elif not c["descarregado"]:
+            situacao = "FALTA"
+        else:
+            situacao = "FEITO" if c["descarregado"] >= c["qtd"] else "PARCIAL"
+        feitas = descargas.get(c["id_compra"], []) if c else []
+        resultado.setdefault(p["id_carregamento"], {"itens": []})["itens"].append({
+            "cod_filial": p["cod_filial"], "filial": p["filial"], "produto": p["produto"], "qtd": p["qtd"],
+            "descarregado": c["descarregado"] if c else 0, "situacao": situacao,
+            "datas": sorted({d["data"] for d in feitas}),
+            "outros_locais": sorted({d["local"] or "—" for d in feitas if d["cod_filial"] != p["cod_filial"]}),
+        })
+    for r in resultado.values():
+        postos = {}
+        for i in r["itens"]:
+            postos.setdefault(i["cod_filial"], []).append(i)
+        r["postos"] = len(postos)
+        r["faltam"] = [{"filial": its[0]["filial"], "parcial": any(i["descarregado"] for i in its)}
+                       for its in postos.values() if any(i["situacao"] != "FEITO" for i in its)]
+        r["feitos"] = r["postos"] - len(r["faltam"])
+    return resultado
+
+
 def gravar_dia(cur, cod_empresa, dia, assinatura, id_usuario, filiais=None):
     """Inclui e altera o que a conferência mostrou. Sem commit.
 

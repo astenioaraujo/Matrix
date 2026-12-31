@@ -8,6 +8,7 @@ from calendar import monthrange
 
 from db import get_connection
 from services.estoques_service import linhas_estoque
+from services.estagio_descarregos_service import sincronizar_pela_compra
 from services.auditoria_medicoes_service import auditar_medicoes_do_dia
 from services.auditoria_descarregos_service import (
     agrupar_por_filial,
@@ -152,6 +153,9 @@ def recalcular_status_compra(cur, cod_empresa, id_compra):
           AND cod_empresa = %s
           AND status IS DISTINCT FROM %s
     """, (row["status"], id_compra, cod_empresa, row["status"]))
+
+    # o descarrego anda com o estágio do carregamento na Logística
+    sincronizar_pela_compra(cur, cod_empresa, id_compra, session.get("id_usuario"), session.get("nome_usuario"))
 
 def formatar_numero_br(valor):
     try:

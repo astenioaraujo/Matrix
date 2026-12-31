@@ -17,6 +17,15 @@ from psycopg2.extras import RealDictCursor
 from db import get_connection
 from security_helpers import permissao_obrigatoria, usuario_tem_permissao
 from services.alteracoes_carregamento_service import alteracoes, fotografar, registrar
+from services.compras_da_logistica_service import descarregos_dos_carregamentos
+from services.estagio_descarregos_service import (
+    ESTAGIO_FINALIZADO,
+    descarregos_por_id,
+    estagio_dos_descarregos,
+    estagios_permitidos,
+    fora_do_estagio,
+    sincronizar_estagios,
+)
 from services.imagem import preparar_foto_reduzida, reduzir_imagem_colada, reduzir_logo
 from services.pdf_reducao import preparar_pdf_reduzido
 from services.supabase_storage import (
@@ -697,7 +706,21 @@ def carregamentos_transportadora():
             WHERE cod_empresa = %s AND id_carregamento = ANY(%s)
             ORDER BY id_carregamento FOR UPDATE
         """, (cod_empresa, list(marcados | mostrados)))
-        antes = fotografar(cur, [r["id_carregamento"] for r in cur.fetchall()])
+        travadas = [r["id_carregamento"] for r in cur.fetchall()]
+        # com descarrego em Operações o pedido não muda mais
+        com_descarrego = {i for i, d in descarregos_por_id(cur, cod_empresa, travadas).items()
+                          if estagio_dos_descarregos(d)}
+        cur.execute("""
+            SELECT id_carregamento, numero FROM logistica_carregamentos
+            WHERE id_carregamento = ANY(%s) AND estagio <> %s
+              AND ((id_transportadora IS NULL AND id_carregamento = ANY(%s))
+                OR (id_transportadora = %s AND NOT id_carregamento = ANY(%s)))
+            ORDER BY numero
+        """, (list(com_descarrego), ESTAGIO_FINALIZADO, list(marcados), id_transportadora, list(marcados)))
+        recusados = [str(r["numero"]) for r in cur.fetchall()]
+        marcados -= com_descarrego
+        mostrados -= com_descarrego
+        antes = fotografar(cur, travadas)
 
         postos = 0
         if transp["ativo"]:      # inativa só perde carregamento, não ganha
@@ -731,6 +754,8 @@ def carregamentos_transportadora():
         partes.append(f"{tirados} desmarcado{'s' if tirados > 1 else ''}")
     flash(f"{transp['nome_curto']}: {' e '.join(partes) if partes else 'nada mudou'}.",
           "success" if partes else "error")
+    if recusados:
+        flash(f"Não alterado, já tem descarrego em Operações: nº {', '.join(recusados)}.", "error")
     return destino
 
 
@@ -1106,6 +1131,10 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, volta
         qrcodes = _qrcodes_por_filial(cur, id_carregamento) if id_carregamento else {}
         comprovantes = _comprovantes_por_filial(cur, id_carregamento) if id_carregamento else {}
         comprovantes_gerais = _comprovantes_gerais(cur, id_carregamento) if id_carregamento else []
+        permitidos = None
+        if somente_leitura and id_carregamento:
+            permitidos = estagios_permitidos(
+                descarregos_por_id(cur, cod_empresa, [id_carregamento]).get(id_carregamento))
 
     finally:
         cur.close()
@@ -1138,6 +1167,7 @@ def _tela_carregamento(id_carregamento, erros=None, somente_leitura=False, volta
         estagio_travado=(lambda t: t.strftime("%d/%m/%Y") if t else "")(
             _estagio_travado(cabecalho.get("estagio"), cabecalho.get("estagio_em"))) if cabecalho else "",
         pode_estagio=somente_leitura and _pode("ACOMPANHAR_CARREGAMENTOS"),
+        permitidos=permitidos,      # None = livre; com descarrego, só estes estágios
         motivo_nao_reabre=_motivo_nao_reabre(cabecalho, len(qrcodes), len(comprovantes) + len(comprovantes_gerais)) if cabecalho else None,
         # QR Code por posto, no resumo: 'anexar' (Acompanhar) ou 'ver' (Pagar)
         modo_qr=modo_qr if cabecalho else None,
@@ -1560,7 +1590,6 @@ ESTAGIOS_CARREGAMENTO = [
 # O código é só identidade (Impresso entrou depois, com o 8): a ORDEM é a da
 # lista acima. Nunca comparar códigos com < ou > — usar pos_estagio.
 NOMES_ESTAGIO = dict(ESTAGIOS_CARREGAMENTO)
-ESTAGIO_FINALIZADO = 7
 ESTAGIO_IMPRESSO = 8
 _POSICAO_ESTAGIO = {cod: i for i, (cod, _) in enumerate(ESTAGIOS_CARREGAMENTO, 1)}
 
@@ -1762,6 +1791,18 @@ def acompanhar_carregamentos():
     try:
         lista = _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=estagio,
                                       so_andamento=ver_andamento and not estagio)
+        dias = sorted({c["data_pedido"] for c in lista})
+        descarregos = descarregos_dos_carregamentos(cur, cod_empresa, dias)
+        # O descarrego já muda o estágio na hora em que é lançado; aqui só se
+        # acerta o que escapou (carregamento fechado depois do descarrego etc.)
+        if any(fora_do_estagio(c, descarregos.get(c["id_carregamento"])) for c in lista):
+            sincronizar_estagios(cur, cod_empresa, dias)
+            conn.commit()
+            lista = _lista_acompanhamento(cur, cod_empresa, ano, mes, estagio=estagio,
+                                          so_andamento=ver_andamento and not estagio)
+        for c in lista:
+            c["desc"] = descarregos.get(c["id_carregamento"])
+            c["permitidos"] = estagios_permitidos(c["desc"])
         em_andamento = _em_andamento(cur, cod_empresa)
     finally:
         cur.close()
@@ -1836,6 +1877,14 @@ def mudar_estagio_carregamento(id_carregamento):
         if cab["estagio"] == novo:
             conn.rollback()
             return {"ok": True, "estagio": novo, "sem_mudanca": True}
+        permitidos = estagios_permitidos(
+            descarregos_por_id(cur, cod_empresa, [id_carregamento]).get(id_carregamento))
+        if permitidos is not None and novo not in permitidos:
+            conn.rollback()
+            pode_ir = ESTAGIO_FINALIZADO in permitidos
+            return {"ok": False, "erro": f"O carregamento nº {cab['numero']} já tem descarrego em Operações e está "
+                                         "travado: " + ("só pode passar a Finalizado." if pode_ir else
+                                                        "passa a Entregue sozinho quando todos os postos descarregarem.")}, 409
 
         nome = session.get("nome_usuario", "")
         cur.execute("""
