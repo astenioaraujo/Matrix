@@ -692,11 +692,16 @@
      Operações (mesmos números da Consulta de Estoques, em R$). Só aparece
      no modo Bancos, num dia ainda editável e com as movimentações daquele
      dia BLOQUEADAS em Operações — antes disso os números ainda mudam lá. */
-  function celulaImportar(linha, dataStr, bloqueioOperacoes, importacaoCr, medicaoTooltip) {
-    return `<td class="acao-importar">${botaoImportar(linha, dataStr, bloqueioOperacoes, importacaoCr, medicaoTooltip)}</td>`;
+  function celulaImportar(linha, dataStr, bloqueioOperacoes, importacaoCr, medicaoTooltip, avisoSemOperacao) {
+    return `<td class="acao-importar">${botaoImportar(linha, dataStr, bloqueioOperacoes, importacaoCr, medicaoTooltip, avisoSemOperacao)}</td>`;
   }
 
-  function botaoImportar(linha, dataStr, bloqueioOperacoes, importacaoCr, medicaoTooltip) {
+  /* Posto que ainda não começou a operar não impede a importação: só avisa. */
+  function atributoAviso(aviso) {
+    return aviso ? ` title="${escapeHtml(aviso)}"` : "";
+  }
+
+  function botaoImportar(linha, dataStr, bloqueioOperacoes, importacaoCr, medicaoTooltip, avisoSemOperacao) {
     // Duas origens de importação, cada uma com a sua condição de liberação:
     //  - estoque (Operações): tudo bloqueado lá até a data, e a linha
     //    "Estoque" (não Compra/Trânsito) também precisa da medição de D+1;
@@ -723,7 +728,8 @@
       return `<button type="button" class="btn-importar" disabled title="${dica}">Importar</button>`;
     }
 
-    return `<button type="button" class="btn-importar" data-fonte="${fonte}" data-origem="${origem}" data-data="${dataStr}" data-acao="importar">Importar</button>`;
+    const aviso = !origemCr && linha.origem_estoque === "ESTOQUE" ? avisoSemOperacao : null;
+    return `<button type="button" class="btn-importar" data-fonte="${fonte}" data-origem="${origem}" data-data="${dataStr}" data-acao="importar"${atributoAviso(aviso)}>${aviso ? "⚠ " : ""}Importar</button>`;
   }
 
   const LARGURA_ROTULO = 220;
@@ -833,7 +839,7 @@
     return linha;
   }
 
-  function montarTabelaBloco(titulo, linhas, subtotal, tipo, dataStr, filiais, modo, editavel, mostrarCabecalho, totalGeral, mostrarBotaoDuplicar, bloqueioOperacoes, importacaoCr, medicaoTooltip, comDiferenca) {
+  function montarTabelaBloco(titulo, linhas, subtotal, tipo, dataStr, filiais, modo, editavel, mostrarCabecalho, totalGeral, mostrarBotaoDuplicar, bloqueioOperacoes, importacaoCr, medicaoTooltip, comDiferenca, avisoSemOperacao) {
     const { cols, subhead } = theadColunas(filiais, modo, comDiferenca);
 
     // Coluna de importação só existe quando há botão para mostrar: linha ligada
@@ -845,7 +851,7 @@
       corpo += `<tr><td class="rotulo">${escapeHtml(linha.label)}</td>`;
       filiais.forEach(f => { corpo += celulaLinha(linha, f, tipo, dataStr, modo, editavel); });
       corpo += celulaTotalLinha(linha, modo);
-      if (colunaImportar) corpo += celulaImportar(linha, dataStr, bloqueioOperacoes, importacaoCr, medicaoTooltip);
+      if (colunaImportar) corpo += celulaImportar(linha, dataStr, bloqueioOperacoes, importacaoCr, medicaoTooltip, avisoSemOperacao);
       corpo += "</tr>";
     });
 
@@ -923,7 +929,7 @@
     if (!dia.bloqueio_operacoes) {
       return `<button type="button" class="btn-importar" disabled title="Só depois de bloquear em Operações tudo até esta data">Importar</button>`;
     }
-    return `<button type="button" class="btn-importar" data-campo="${campo}" data-data="${dia.data}" data-acao="importar">Importar</button>`;
+    return `<button type="button" class="btn-importar" data-campo="${campo}" data-data="${dia.data}" data-acao="importar"${atributoAviso(dia.aviso_sem_operacao)}>${dia.aviso_sem_operacao ? "⚠ " : ""}Importar</button>`;
   }
 
   const CAMPOS_INFORMADOS_IMPORTAVEIS = new Set(["perdas_sobras"]);
@@ -1014,7 +1020,7 @@
     // Sem Estoques e Recebíveis não há TOTAL: ele soma os dois blocos, e sozinho
     // em cima das Contas Bancárias repetiria o SUBTOTAL delas.
     const blocoRecebiveis = MOSTRAR_RECEBIVEIS
-      ? montarTabelaBloco("Estoques e Recebíveis", dia.recebiveis, dia.subtotal_recebiveis, "recebivel", dia.data, filiais, modo, editavel, false, dia.total, podeDuplicarRecebiveis, dia.bloqueio_operacoes, dia.importacao_cr, dia.medicao_estoque_tooltip)
+      ? montarTabelaBloco("Estoques e Recebíveis", dia.recebiveis, dia.subtotal_recebiveis, "recebivel", dia.data, filiais, modo, editavel, false, dia.total, podeDuplicarRecebiveis, dia.bloqueio_operacoes, dia.importacao_cr, dia.medicao_estoque_tooltip, undefined, dia.aviso_sem_operacao)
       : "";
 
     return `
@@ -1172,6 +1178,10 @@
       if (dados.ok) {
         status.textContent = acao === "importar" ? "Valores importados de Operações." : "Importação desfeita.";
         await carregarSaldos();
+        // Depois de recarregar, que limpa a linha de status.
+        if (dados.aviso && !status.classList.contains("erro")) {
+          status.textContent = "⚠ Valores importados. " + dados.aviso;
+        }
       } else {
         status.textContent = dados.erro || "Erro na importação.";
         status.classList.add("erro");

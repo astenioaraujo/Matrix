@@ -489,8 +489,12 @@ def tanques_sem_medicao(cur, cod_empresa, data_base, codigos_filiais):
     Sem medição, `linhas_estoque` devolve estoque zero — e a importação em
     Saldos gravaria esse zero calada (foi o que aconteceu em 05/11/2026: oito
     postos lançaram a medição depois da importação). Devolve
-    [{"nome_filial", "produtos": [..], "todos"}] na ordem das filiais —
-    `todos` quando o posto não mediu tanque nenhum.
+    [{"nome_filial", "produtos": [..], "todos", "em_operacao"}] na ordem das
+    filiais — `todos` quando o posto não mediu tanque nenhum.
+
+    `em_operacao` é False no posto que ainda não abriu: até `data_base` nunca
+    mediu e antes dela nunca vendeu nem recebeu carga. Esse só gera aviso, não
+    impede a importação (ver separar_sem_operacao).
     """
     cur.execute("""
         SELECT DISTINCT f.cod_filial, f.nome_filial, c.cod_produto, c.descricao AS produto,
@@ -500,7 +504,23 @@ def tanques_sem_medicao(cur, cod_empresa, data_base, codigos_filiais):
                    AND m.cod_filial = f.cod_filial
                    AND m.cod_produto = ct.cod_produto
                    AND m.data_medicao = %s
-               ) AS medido
+               ) AS medido,
+               (EXISTS (
+                SELECT 1 FROM medicoes m
+                 WHERE m.cod_empresa = f.cod_empresa
+                   AND m.cod_filial = f.cod_filial
+                   AND m.data_medicao <= %s
+               ) OR EXISTS (
+                SELECT 1 FROM vendas_diarias v
+                 WHERE v.cod_empresa = f.cod_empresa
+                   AND v.cod_filial = f.cod_filial
+                   AND v.data < %s
+               ) OR EXISTS (
+                SELECT 1 FROM descarregos_combustiveis d
+                 WHERE d.cod_empresa = f.cod_empresa
+                   AND d.cod_filial_descarga = f.cod_filial
+                   AND d.data_descarrego < %s
+               )) AS em_operacao
           FROM filiais f
           JOIN capacidade_tanques ct
             ON ct.cod_empresa = f.cod_empresa AND ct.cod_filial = f.cod_filial
@@ -511,18 +531,34 @@ def tanques_sem_medicao(cur, cod_empresa, data_base, codigos_filiais):
            AND COALESCE(ct.capacidade_tanque, 0) > 0
            AND f.cod_filial = ANY(%s)
          ORDER BY f.cod_filial, c.cod_produto
-    """, (data_base, cod_empresa, list(codigos_filiais)))
+    """, (data_base, data_base, data_base, data_base, cod_empresa, list(codigos_filiais)))
 
     filiais = {}
     for linha in cur.fetchall():
         item = filiais.setdefault(linha["cod_filial"], {
             "nome_filial": linha["nome_filial"], "produtos": [], "todos": True,
+            "em_operacao": linha["em_operacao"],
         })
         if linha["medido"]:
             item["todos"] = False
         else:
             item["produtos"].append(linha["produto"])
     return [f for f in filiais.values() if f["produtos"]]
+
+
+def separar_sem_operacao(faltas):
+    """(faltas que impedem a importação, nomes dos postos que ainda não operam)."""
+    return (
+        [f for f in faltas if f["em_operacao"]],
+        [f["nome_filial"] for f in faltas if not f["em_operacao"]],
+    )
+
+
+def msg_postos_sem_operacao(nomes):
+    """Aviso dos postos ignorados na importação; None se não houver."""
+    if not nomes:
+        return None
+    return f"Ainda sem operação, ficam com zero: {', '.join(nomes)}."
 
 
 def msg_tanques_sem_medicao(faltas, data_base):

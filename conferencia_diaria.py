@@ -181,7 +181,8 @@ def main():
                             WHERE cod_empresa=%s AND data_descarrego <= %s""", (emp, d))
             certo = totais_estoque_rs(cur, emp, d + timedelta(1), filiais)
             sem_medicao = {x["nome_filial"] for x in
-                           tanques_sem_medicao(cur, emp, d + timedelta(1), filiais)}
+                           tanques_sem_medicao(cur, emp, d + timedelta(1), filiais)
+                           if x["em_operacao"]}
 
             cr = {}
             for origem, imp, tab, desloca in (("CARTOES", "cartoes_importacoes", "cartoes_filiais", 0),

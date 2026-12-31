@@ -18,7 +18,8 @@ from services.vendas_mb_service import (
 from security_helpers import usuario_tem_permissao, permissao_obrigatoria
 from services.dashboard_service import montar_dashboard
 from services.estoques_service import (
-    ORIGENS_COM_MEDICAO, msg_tanques_sem_medicao, tanques_sem_medicao, totais_estoque_rs,
+    ORIGENS_COM_MEDICAO, msg_postos_sem_operacao, msg_tanques_sem_medicao,
+    separar_sem_operacao, tanques_sem_medicao, totais_estoque_rs,
 )
 from services.bloqueios_service import datas_bloqueio_pendentes
 from services.emprestimos_service import gerar_parcelas
@@ -8566,9 +8567,13 @@ def api_consultar_saldos():
         # de D+1 — ver _exigir_medicao_dia_seguinte, aplicada só ao clicar em
         # Importar. Sem isso aqui, o botão aparecia ativo e a importação era
         # recusada só depois do clique, sem aviso visível na linha.
+        # Posto que ainda não começou a operar só gera aviso.
         medicao_estoque_tooltip_por_dia = {}
+        aviso_sem_operacao_por_dia = {}
         for d in datas_consultadas:
-            faltas = tanques_sem_medicao(cur, cod_empresa, d + timedelta(days=1), codigos_filiais)
+            faltas, sem_operacao = separar_sem_operacao(
+                tanques_sem_medicao(cur, cod_empresa, d + timedelta(days=1), codigos_filiais))
+            aviso_sem_operacao_por_dia[d] = msg_postos_sem_operacao(sem_operacao)
             if faltas:
                 medicao_estoque_tooltip_por_dia[d] = msg_tanques_sem_medicao(faltas, d + timedelta(days=1))
 
@@ -8625,6 +8630,7 @@ def api_consultar_saldos():
         # bloqueada lá; importado = linha travada e botão "Desfazer importação".
         bloco["bloqueio_operacoes"] = data_atual in datas_bloqueadas_operacoes
         bloco["medicao_estoque_tooltip"] = medicao_estoque_tooltip_por_dia.get(data_atual)
+        bloco["aviso_sem_operacao"] = aviso_sem_operacao_por_dia.get(data_atual)
         for linha in bloco["recebiveis"]:
             linha["importado"] = (data_atual, linha["id_indicador_recebivel"]) in importados
         # Perdas e Sobras sai da mesma Consulta de Estoques, mas mora no bloco
@@ -8867,13 +8873,19 @@ def _contexto_importacao_base(cur, cod_empresa, dados):
 
 
 def _exigir_medicao_dia_seguinte(cur, cod_empresa, data_ref, origem, codigos_filiais):
-    """Estoque e Perdas/Sobras usam a medição de D+1: sem ela, recusa (409)."""
+    """Estoque e Perdas/Sobras usam a medição de D+1: sem ela, recusa (409).
+
+    Posto que ainda não começou a operar não impede: devolve o aviso com os
+    nomes deles (ou None).
+    """
     if origem not in ORIGENS_COM_MEDICAO:
-        return
+        return None
     data_medicao = data_ref + timedelta(days=1)
-    faltas = tanques_sem_medicao(cur, cod_empresa, data_medicao, codigos_filiais)
+    faltas, sem_operacao = separar_sem_operacao(
+        tanques_sem_medicao(cur, cod_empresa, data_medicao, codigos_filiais))
     if faltas:
         raise ErroConsulta(msg_tanques_sem_medicao(faltas, data_medicao), 409)
+    return msg_postos_sem_operacao(sem_operacao)
 
 
 def _contexto_importacao_estoque(cur, cod_empresa, dados):
@@ -9061,7 +9073,7 @@ def api_importar_estoque_saldos():
             raise ErroConsulta("Já existem valores lançados nesta linha. Zere-os antes de importar.", 409)
 
         origem = str(dados.get("origem") or "").strip().upper()
-        _exigir_medicao_dia_seguinte(cur, cod_empresa, data_ref, origem, codigos_filiais)
+        aviso = _exigir_medicao_dia_seguinte(cur, cod_empresa, data_ref, origem, codigos_filiais)
 
         # A Consulta de Estoques é sempre um dia à frente do saldo: o saldo do
         # dia 10 fecha com o relatório de estoques do dia 11, que traz a
@@ -9091,7 +9103,7 @@ def api_importar_estoque_saldos():
         cur.close()
         conn.close()
 
-    return jsonify({"ok": True, "valores": valores})
+    return jsonify({"ok": True, "valores": valores, "aviso": aviso})
 
 
 @financeiro_bp.route("/api/saldos/importar-estoque", methods=["DELETE"])
@@ -9284,7 +9296,7 @@ def api_importar_informado_saldos():
         if float(cur.fetchone()["soma"] or 0) != 0:
             raise ErroConsulta("Já existem valores lançados nesta linha. Zere-os antes de importar.", 409)
 
-        _exigir_medicao_dia_seguinte(cur, cod_empresa, data_ref, ctx["origem"], codigos_filiais)
+        aviso = _exigir_medicao_dia_seguinte(cur, cod_empresa, data_ref, ctx["origem"], codigos_filiais)
 
         # Mesmo deslocamento de um dia das outras importações: o saldo do dia 10
         # fecha com a Consulta de Estoques do dia 11.
@@ -9315,7 +9327,7 @@ def api_importar_informado_saldos():
         cur.close()
         conn.close()
 
-    return jsonify({"ok": True, "valores": valores})
+    return jsonify({"ok": True, "valores": valores, "aviso": aviso})
 
 
 @financeiro_bp.route("/api/saldos/importar-informado", methods=["DELETE"])
